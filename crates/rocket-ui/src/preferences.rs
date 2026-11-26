@@ -1203,8 +1203,9 @@ impl Rocket {
                     else { tr("Uses the Hunspell dictionaries installed on this system.").to_owned() }
                 }
             } else {
-                match (&self.spelling.problem, self.spelling.language()) {
-                    (Some(problem), _) => trf!("Off: {problem}", problem),
+                match (self.spelling_problem(), self.spelling.language()) {
+                    (Some(problem), Some(_)) => problem.to_owned(),
+                    (Some(problem), None) => trf!("Off: {problem}", problem),
                     (None, Some(language)) if cfg!(windows) => trf!("Windows spell checker · {language}", language),
                     (None, Some(language)) if cfg!(target_os = "macos") => trf!("macOS spell checker · {language}", language),
                     (None, Some(language)) => trf!("Hunspell dictionary · {language}", language),
