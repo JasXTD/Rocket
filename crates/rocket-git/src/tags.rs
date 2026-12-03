@@ -144,6 +144,7 @@ pub enum TagFailure {
     InvalidName,
     InvalidMessage,
     AlreadyExists,
+    NameConflict,
     StalePreview,
     SymbolicTag,
     IdentityUnavailable,
@@ -166,6 +167,7 @@ impl TagFailure {
             Self::InvalidName => "tag_invalid_name",
             Self::InvalidMessage => "tag_invalid_message",
             Self::AlreadyExists => "tag_exists",
+            Self::NameConflict => "tag_name_conflict",
             Self::StalePreview => "tag_stale_preview",
             Self::SymbolicTag => "tag_symbolic_ref",
             Self::IdentityUnavailable => "tag_identity_unavailable",
@@ -214,6 +216,9 @@ impl TagFailure {
             }
             Self::AlreadyExists => {
                 "That tag already exists. Choose another name; Rocket never replaces existing tags."
+            }
+            Self::NameConflict => {
+                "An existing tag occupies a parent or child of this tag name. Choose a different name."
             }
             Self::StalePreview => {
                 "The selected tag or repository changed. Refresh the tag list and review again; no tag write was started."
@@ -401,10 +406,11 @@ impl Repository {
         cancel: &CancellationToken,
     ) -> Result<TagPreview> {
         self.runner.step("tag-preview", "review_create_tag", || {
-            let reference = self.tag_reference(name.as_bytes(), cancel)?;
-            if self.tag_ref(&reference, cancel)?.is_some() {
-                return refused(TagFailure::AlreadyExists);
+            if name.starts_with('-') || name.starts_with("refs/") || matches!(name, "HEAD" | "@") {
+                return refused(TagFailure::InvalidName);
             }
+            let reference = self.tag_reference(name.as_bytes(), cancel)?;
+            self.require_available_tag(&reference, cancel)?;
             if message
                 .is_some_and(|m| m.trim().is_empty() || m.len() > MESSAGE_LIMIT || m.contains('\0'))
             {
@@ -557,9 +563,7 @@ impl Repository {
         let mut signed_preview;
         let preview = if let Some(settings) = &preview.signing {
             let reference = self.tag_reference(&preview.details.entry.name, cancel)?;
-            if self.tag_ref(&reference, cancel)?.is_some() {
-                return refused(TagFailure::AlreadyExists);
-            }
+            self.require_available_tag(&reference, cancel)?;
             let signed = self.sign_tag_object(&preview.details, settings, cancel)?;
             let id = oid(&self.tag_read(
                 &["hash-object", "-t", "tag", "--stdin"],
@@ -582,10 +586,8 @@ impl Repository {
             }
             if preview.action == TagAction::Delete {
                 self.check_tag_entry(entry, cancel)
-            } else if self.tag_ref(&reference, cancel)?.is_some() {
-                refused(TagFailure::AlreadyExists)
             } else {
-                Ok(())
+                self.require_available_tag(&reference, cancel)
             }
         })?;
         let recovery = preview.recovery_reference();
@@ -687,6 +689,11 @@ impl Repository {
             }
         });
         let failure = match &result {
+            Err(Error::Git { stderr, .. }) if preview.action == TagAction::Create
+                && String::from_utf8_lossy(stderr).contains("exists; cannot create") =>
+            {
+                Some(TagFailure::NameConflict)
+            }
             Err(Error::Git { stderr, .. })
                 if String::from_utf8_lossy(stderr).contains("cannot lock ref") =>
             {
@@ -731,7 +738,8 @@ impl Repository {
             .run(self.cwd(), &raw, input, cancel)?
             .success("tag read")
     }
-    fn tag_ref(&self, reference: &[u8], cancel: &CancellationToken) -> Result<Option<TagEntry>> {
+    /// Git's ref filter returns the exact reference first, or its first descendant.
+    fn first_tag_ref(&self, reference: &[u8], cancel: &CancellationToken) -> Result<Option<TagEntry>> {
         let mut arguments = args(&[
             "--no-replace-objects",
             "for-each-ref",
@@ -745,13 +753,28 @@ impl Repository {
             .runner
             .run(self.cwd(), &arguments, vec![], cancel)?
             .success("tag ref read")?;
-        // for-each-ref also matches descendants. A prefix must never select another ref.
-        let exact = bytes
-            .split(|b| *b == b'\n')
-            .find(|row| row.split(|b| *b == 0).next() == Some(reference));
-        exact
-            .map(|row| parse_ref(row, &self.info().common_dir))
-            .transpose()
+        let row = parse::line(&bytes);
+        (!row.is_empty()).then(|| parse_ref(row, &self.info().common_dir)).transpose()
+    }
+    fn tag_ref(&self, reference: &[u8], cancel: &CancellationToken) -> Result<Option<TagEntry>> {
+        let name = reference.strip_prefix(b"refs/tags/").unwrap_or(reference);
+        Ok(self.first_tag_ref(reference, cancel)?.filter(|entry| entry.name == name))
+    }
+    fn require_available_tag(&self, reference: &[u8], cancel: &CancellationToken) -> Result<()> {
+        let name = &reference[b"refs/tags/".len()..];
+        if let Some(entry) = self.first_tag_ref(reference, cancel)? {
+            return refused(if entry.name == name {
+                TagFailure::AlreadyExists
+            } else {
+                TagFailure::NameConflict
+            });
+        }
+        for (i, &byte) in reference.iter().enumerate().skip(b"refs/tags/".len()) {
+            if byte == b'/' && self.tag_ref(&reference[..i], cancel)?.is_some() {
+                return refused(TagFailure::NameConflict);
+            }
+        }
+        Ok(())
     }
     fn check_tag_entry(&self, entry: &TagEntry, cancel: &CancellationToken) -> Result<()> {
         let reference = self.tag_reference(&entry.name, cancel)?;
@@ -766,13 +789,7 @@ impl Repository {
         Ok(())
     }
     fn tag_reference(&self, name: &[u8], cancel: &CancellationToken) -> Result<Vec<u8>> {
-        if name.is_empty()
-            || name.len() > 4096
-            || name.contains(&0)
-            || name.starts_with(b"-")
-            || name.starts_with(b"refs/")
-            || matches!(name, b"HEAD" | b"@")
-        {
+        if name.is_empty() || name.len() > 4096 || name.contains(&0) {
             return refused(TagFailure::InvalidName);
         }
         let mut reference = b"refs/tags/".to_vec();

@@ -156,22 +156,53 @@ pub(super) fn cached(repo: &Repository, p: &LfsPointer) -> Result<bool> {
 }
 pub(super) fn pin_source(
     repo: &Repository,
-    entries: &[LfsEntry],
+    objects: &[LfsPointer],
     c: &CancellationToken,
 ) -> Result<Vec<File>> {
     let mut guards = Vec::new();
-    for entry in entries {
+    for pointer in objects {
         c.check()?;
-        let path = object(repo, &entry.object);
-        guards.extend(
-            existing_directories(&repo.info().common_dir, path.parent().unwrap())?
-                .ok_or(Error::Lfs(LfsFailure::MissingObject))?,
-        );
-        guards.push(open(&path, false)?.ok_or(Error::Lfs(LfsFailure::MissingObject))?);
+        pin_source_object(repo, pointer, &mut guards)?;
     }
     Ok(guards)
 }
-pub(super) fn prepare_store(repo: &Repository, entries: &[LfsEntry]) -> Result<Vec<File>> {
+fn pin_source_object(repo: &Repository, pointer: &LfsPointer, guards: &mut Vec<File>) -> Result<()> {
+    let path = object(repo, pointer);
+    guards.extend(
+        existing_directories(&repo.info().common_dir, path.parent().unwrap())?
+            .ok_or(Error::Lfs(LfsFailure::MissingObject))?,
+    );
+    guards.push(open(&path, false)?.ok_or(Error::Lfs(LfsFailure::MissingObject))?);
+    Ok(())
+}
+/// The caller holds the destination directories. Keep each available payload open
+/// where the helper will read it, including objects already in the destination.
+pub(super) fn pin_fetch_sources(
+    destination: &Repository,
+    source: &Repository,
+    helper: &Path,
+    objects: &[LfsPointer],
+    c: &CancellationToken,
+) -> Result<Vec<File>> {
+    let mut guards = Vec::new();
+    for pointer in objects {
+        c.check()?;
+        let path = object(destination, pointer);
+        if let Some(file) = open(&path, false)?
+            && file.metadata().map_err(|e| Error::io("inspect cached LFS object", e))?.len()
+                == pointer.size
+        {
+            if helper::hash(destination, helper, &path, c)? != *pointer {
+                return fail(LfsFailure::InvalidObject);
+            }
+            guards.push(file);
+        } else {
+            pin_source_object(source, pointer, &mut guards)?;
+        }
+    }
+    Ok(guards)
+}
+pub(super) fn prepare_store(repo: &Repository, objects: &[LfsPointer]) -> Result<Vec<File>> {
     check_existing_store(repo)?;
     let root = &repo.info().common_dir;
     let mut guards = Vec::new();
@@ -182,8 +213,8 @@ pub(super) fn prepare_store(repo: &Repository, entries: &[LfsEntry]) -> Result<V
         root.join("lfs/tmp"),
         root.join("lfs/logs"),
     ];
-    for e in entries {
-        let p = object(repo, &e.object);
+    for pointer in objects {
+        let p = object(repo, pointer);
         directories.push(p.parent().unwrap().parent().unwrap().to_owned());
         directories.push(p.parent().unwrap().to_owned());
     }

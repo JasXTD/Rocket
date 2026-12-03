@@ -20,6 +20,7 @@ pub use maintenance::WorktreeMaintenance;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorktreeEntry {
     pub path: PathBuf,
+    /// None for a bare repository or a checkout whose branch has no commit yet.
     pub head: Option<ObjectId>,
     pub branch: Option<Vec<u8>>,
     pub main: bool,
@@ -1060,10 +1061,12 @@ fn parse_worktrees(bytes: &[u8], repository: &Path) -> Result<Vec<WorktreeEntry>
     let mut current: Option<WorktreeEntry> = None;
     for field in bytes.split(|b| *b == 0) {
         if field.is_empty() {
-            if let Some(e) = current.take() {
+            if let Some(mut e) = current.take() {
                 if !e.bare && e.head.is_none() {
                     return Err(Error::parse("worktrees", "missing HEAD"));
                 }
+                // Git emits a full-width null OID for an unborn branch.
+                e.head = e.head.filter(|id| id.as_str().bytes().any(|b| b != b'0'));
                 entries.push(e)
             }
             continue;

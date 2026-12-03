@@ -737,7 +737,7 @@ impl Runner {
                 .env("GIT_ALLOW_PROTOCOL", "")
                 .env("GIT_NO_REPLACE_OBJECTS", "1");
         }
-        if let ExecutionKind::Lfs { config, .. } = kind {
+        if let ExecutionKind::Lfs { executable, config } = kind {
             // Invoke the installed helper directly, never a repository alias or
             // a program found in the current directory. Its child Git processes
             // receive only the reviewed invocation's config overrides.
@@ -755,7 +755,18 @@ impl Runner {
                 command.env(format!("GIT_CONFIG_KEY_{i}"), key)
                     .env(format!("GIT_CONFIG_VALUE_{i}"), value);
             }
-            let mut paths = vec![self.executable.parent().unwrap().to_path_buf()];
+            // Local transfers start another git-lfs process. Git for Windows ships
+            // that executable and its shell outside the public cmd directory.
+            let helper_dir = executable.parent().unwrap();
+            let mut paths = vec![
+                PathBuf::from(git_path(self.executable.parent().unwrap())),
+                PathBuf::from(git_path(helper_dir)),
+            ];
+            #[cfg(windows)]
+            if ["ucrt64/bin", "mingw64/bin", "mingw32/bin"].iter().any(|dir| helper_dir.ends_with(dir)) {
+                let shell_dir = helper_dir.parent().unwrap().parent().unwrap().join("usr/bin");
+                paths.push(PathBuf::from(git_path(&shell_dir)));
+            }
             if let Some(path) = std::env::var_os("PATH") {
                 paths.extend(std::env::split_paths(&path));
             }

@@ -45,6 +45,35 @@ fn failure<T: std::fmt::Debug>(r: Result<T>, want: WorktreeFailure) {
 }
 
 #[test]
+fn regression_unborn_worktrees_keep_status_for_every_checkout() {
+    isolated("ROCKET_WORKTREE_CASE", "regression_unborn_worktrees_keep_status_for_every_checkout", || {
+        for format in ["sha1", "sha256"] {
+            let f = Fixture::with_format(format);
+            f.write("first.txt", "untracked");
+            let repo = f.repo();
+            let c = token();
+            let entries = repo.worktrees(&c).unwrap();
+            let statuses = repo.worktree_statuses(&entries, &c).unwrap();
+            assert_eq!(entries[0].head, None);
+            assert_eq!((statuses[0].changes, &statuses[0].last), (1, &None));
+
+            f.commit("First commit");
+            let orphan = f.root.join("orphan");
+            f.run(&["worktree", "add", "--orphan", "-b", "upcoming", orphan.to_str().unwrap()]);
+            fs::write(orphan.join("new.txt"), "untracked").unwrap();
+            let entries = repo.worktrees(&c).unwrap();
+            let statuses = repo.worktree_statuses(&entries, &c).unwrap();
+            assert_eq!(statuses.len(), 2);
+            let main = statuses.iter().find(|s| s.path == f.repository.canonicalize().unwrap()).unwrap();
+            assert_eq!(main.changes, 0);
+            assert_eq!(main.last.as_ref().unwrap().0, "First commit");
+            let new = statuses.iter().find(|s| s.path == orphan.canonicalize().unwrap()).unwrap();
+            assert_eq!((new.changes, &new.last), (1, &None));
+        }
+    });
+}
+
+#[test]
 fn create_open_remove_unicode_preserves_current_files_and_branch() {
     isolated(
         "ROCKET_WORKTREE_CASE",

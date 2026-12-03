@@ -97,29 +97,6 @@ impl LfsPushFailure {
         Self::Other
     }
 }
-fn unique(entries: &[LfsEntry]) -> Result<Vec<LfsEntry>> {
-    let mut objects: BTreeMap<&str, &LfsEntry> = BTreeMap::new();
-    for e in entries {
-        if let Some(old) = objects.insert(&e.object.oid, e)
-            && old.object.size != e.object.size
-        {
-            return fail(LfsFailure::InvalidObject);
-        }
-    }
-    if objects.is_empty() {
-        return fail(LfsFailure::NoObjects);
-    }
-    if objects.len() > ENTRY_LIMIT
-        || objects.values().any(|e| e.object.size > LFS_FILE_LIMIT)
-        || objects
-            .values()
-            .try_fold(0u64, |n, e| n.checked_add(e.object.size))
-            .is_none_or(|n| n > 2 * 1024 * 1024 * 1024)
-    {
-        return fail(LfsFailure::Limit);
-    }
-    Ok(objects.into_values().cloned().collect())
-}
 fn update(sender: Option<&SyncSender<FetchProgress>>, phase: FetchPhase, current: u64, total: u64) {
     if let Some(sender) = sender {
         let _ = sender.try_send(FetchProgress {
@@ -132,16 +109,18 @@ fn update(sender: Option<&SyncSender<FetchProgress>>, phase: FetchPhase, current
 pub(super) fn validate(
     repo: &Repository,
     helper: &Path,
-    entries: &[LfsEntry],
+    objects: &[LfsPointer],
     progress: Option<&SyncSender<FetchProgress>>,
     c: &CancellationToken,
 ) -> Result<()> {
-    let entries = unique(entries)?;
-    let total = entries.len() as u64;
+    if objects.is_empty() {
+        return fail(LfsFailure::NoObjects);
+    }
+    let total = objects.len() as u64;
     update(progress, FetchPhase::CheckingLfsObjects, 0, total);
-    for (i, e) in entries.iter().enumerate() {
+    for (i, object) in objects.iter().enumerate() {
         c.check()?;
-        disk::verify_cached(repo, helper, &e.object, c)?;
+        disk::verify_cached(repo, helper, object, c)?;
         update(
             progress,
             FetchPhase::CheckingLfsObjects,
@@ -159,28 +138,28 @@ pub(super) fn apply(
     c: &CancellationToken,
     outcome: &mut Option<LfsUploadOutcome>,
 ) -> Result<()> {
-    let entries = unique(&p.entries)?;
+    let objects = &p.objects;
     // Pin every local payload while hashing and while the helper reads it. On Windows
     // these handles deny both writes (including hard-link writes) and replacement.
-    let _objects = disk::pin_source(repo, &entries, c)?;
+    let _objects = disk::pin_source(repo, objects, c)?;
     repo.runner.step("lfs-push", "validate_lfs_upload", || {
-        validate(repo, &p.helper, &entries, progress, c)
+        validate(repo, &p.helper, objects, progress, c)
     })?;
     let (destination, local) = helper::destination(repo, remote, p.source_scope.as_ref(), c)?;
     if Some(&destination) != p.source.as_ref() || local != p.local_source {
         return fail(LfsFailure::Stale);
     }
-    let _cache = disk::prepare_store(repo, &entries)?;
+    let _cache = disk::prepare_store(repo, objects)?;
     let _destination = if let Some(path) = &local {
         let target = GitClient::from_runner(repo.runner.clone()).open(path, c)?;
-        let mut guards = disk::prepare_store(&target, &entries)?;
+        let mut guards = disk::prepare_store(&target, objects)?;
         // A pre-existing object with the same ID must be valid, never overwritten
         // as a way to repair arbitrary remote files.
-        for entry in &entries {
+        for object in objects {
             guards.extend(disk::validate_existing_object(
                 &target,
                 &p.helper,
-                &entry.object,
+                object,
                 c,
             )?);
         }
@@ -190,16 +169,16 @@ pub(super) fn apply(
     };
     repo.lfs_recheck(p, c)?;
     let config = helper::push_config(remote, &destination);
-    let input = entries
+    let input = objects
         .iter()
-        .map(|e| format!("{}\n", e.object.oid))
+        .map(|object| format!("{}\n", object.oid))
         .collect::<String>()
         .into_bytes();
     update(
         progress,
         FetchPhase::UploadingLfsObjects,
         0,
-        entries.len() as u64,
+        objects.len() as u64,
     );
     repo.runner.step("lfs-push", "upload_lfs", || {
         c.check()?;

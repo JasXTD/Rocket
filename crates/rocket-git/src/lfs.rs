@@ -330,6 +330,7 @@ pub struct LfsPreview {
     action: LfsAction,
     head: Head,
     entries: Vec<LfsEntry>,
+    objects: Vec<LfsPointer>,
     source: Option<String>,
     local_source: Option<PathBuf>,
     root: PathBuf,
@@ -358,20 +359,33 @@ impl LfsPreview {
         self.local_source.as_deref()
     }
     pub fn object_count(&self) -> usize {
-        self.entries
-            .iter()
-            .map(|e| &e.object.oid)
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
+        self.objects.len()
     }
     pub fn total_bytes(&self) -> u64 {
-        self.entries
-            .iter()
-            .map(|e| (&e.object.oid, e.object.size))
-            .collect::<BTreeMap<_, _>>()
-            .values()
-            .sum()
+        self.objects.iter().map(|object| object.size).sum()
     }
+}
+
+/// Files keep their own entries in the preview, but a transfer handles each OID once.
+fn reviewed_objects(entries: &[LfsEntry]) -> Result<Vec<LfsPointer>> {
+    let mut objects = BTreeMap::new();
+    for entry in entries {
+        let object = &entry.object;
+        if object.size > LFS_FILE_LIMIT {
+            return fail(LfsFailure::Limit);
+        }
+        if let Some(previous) = objects.insert(&object.oid, object)
+            && previous.size != object.size
+        {
+            return fail(LfsFailure::InvalidObject);
+        }
+    }
+    if objects.len() > ENTRY_LIMIT
+        || objects.values().map(|object| object.size).sum::<u64>() > 2 * 1024 * 1024 * 1024
+    {
+        return fail(LfsFailure::Limit);
+    }
+    Ok(objects.into_values().cloned().collect())
 }
 impl std::fmt::Debug for LfsPreview {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -575,8 +589,11 @@ impl Repository {
             // Git LFS accepts extension lines before the version and trims
             // Unicode whitespace. Detect those too, then refuse unsupported
             // forms explicitly so fetch cannot download an unreviewed object.
-            let candidate = String::from_utf8_lossy(&bytes).lines().any(|line| {
-                let mut fields = line.trim_start().split_ascii_whitespace();
+            let text = String::from_utf8_lossy(&bytes);
+            let header = text.trim_start().lines()
+                .find(|line| !line.is_empty() && !line.starts_with("ext-"));
+            let candidate = header.is_some_and(|line| {
+                let mut fields = line.split_ascii_whitespace();
                 fields.next() == Some("version")
                     && fields.next().is_some_and(|s| {
                         s.starts_with("https://git-lfs.github.com/spec/")
@@ -650,9 +667,6 @@ impl Repository {
                     let (destination, local) = helper::destination(self, remote, source_scope, c)?;
                     let id = head_id(&context.head).ok_or(Error::Lfs(LfsFailure::NoObjects))?;
                     let entries = self.lfs_entries(Some(id), &context.index, c)?;
-                    self.runner.step("lfs-preview", "validate_lfs_upload", || {
-                        upload::validate(self, &helper, &entries, None, c)
-                    })?;
                     (entries, Some(destination), local)
                 }
                 LfsAction::Checkout(path) => {
@@ -685,14 +699,11 @@ impl Repository {
                     (Vec::new(), None, None)
                 }
             };
-            if entries.iter().any(|e| e.object.size > LFS_FILE_LIMIT)
-                || (!matches!(action, LfsAction::Push(_))
-                    && entries
-                        .iter()
-                        .try_fold(0u64, |total, e| total.checked_add(e.object.size))
-                        .is_none_or(|n| n > 2 * 1024 * 1024 * 1024))
-            {
-                return fail(LfsFailure::Limit);
+            let objects = reviewed_objects(&entries)?;
+            if matches!(action, LfsAction::Push(_)) {
+                self.runner.step("lfs-preview", "validate_lfs_upload", || {
+                    upload::validate(self, &helper, &objects, None, c)
+                })?;
             }
             if self.lfs_context(c)? != context {
                 return fail(LfsFailure::Stale);
@@ -701,6 +712,7 @@ impl Repository {
                 action,
                 head: context.head.clone(),
                 entries,
+                objects,
                 source,
                 local_source,
                 root: self.info().git_dir.clone(),
@@ -768,14 +780,14 @@ impl Repository {
                     }
                     let id = head_id(&p.head).ok_or(Error::Lfs(LfsFailure::InvalidObject))?;
                     self.runner.step("lfs-fetch", "download_lfs", || {
+                        let _cache_guards = disk::prepare_store(self, &p.objects)?;
                         let _source_guards = if let Some(path) = &local {
                             let source_repo =
                                 GitClient::from_runner(self.runner.clone()).open(path, c)?;
-                            disk::pin_source(&source_repo, &p.entries, c)?
+                            disk::pin_fetch_sources(self, &source_repo, &p.helper, &p.objects, c)?
                         } else {
                             Vec::new()
                         };
-                        let _cache_guards = disk::prepare_store(self, &p.entries)?;
                         let config = helper::config(Some((remote, &source)));
                         self.runner
                             .lfs(
@@ -821,14 +833,14 @@ impl Repository {
             if !unchanged {
                 return fail(LfsFailure::Verification);
             }
-            for e in &p.entries {
-                match p.action {
-                    LfsAction::Fetch(_) => {
-                        disk::verify_cached(self, &p.helper, &e.object, &observe)?
+            match p.action {
+                LfsAction::Fetch(_) => {
+                    for object in &p.objects {
+                        disk::verify_cached(self, &p.helper, object, &observe)?;
                     }
-                    LfsAction::Checkout(_) => disk::verify_working(self, &p.helper, e, &observe)?,
-                    _ => (),
                 }
+                LfsAction::Checkout(_) => disk::verify_working(self, &p.helper, &p.entries[0], &observe)?,
+                _ => (),
             }
             if let Some(edit) = &p.attributes {
                 attributes::verify(self, edit)?;

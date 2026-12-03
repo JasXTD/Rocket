@@ -741,10 +741,11 @@ pub(crate) fn pull_check_state(c: &ForgePullCheck) -> ForgeCheckState {
     let word = c.conclusion.as_deref().unwrap_or(&c.status).to_ascii_lowercase();
     match word.as_str() {
         "success" | "successful" | "succeeded" | "passed" => ForgeCheckState::Passed,
-        "failure" | "failed" | "error" | "timed_out" => ForgeCheckState::Failed,
+        "failure" | "failed" | "error" | "timed_out" | "startup_failure" => ForgeCheckState::Failed,
         "running" | "in_progress" | "inprogress" | "pending" => ForgeCheckState::Running,
-        "queued" | "created" | "waiting" | "manual" | "scheduled" => ForgeCheckState::Queued,
+        "queued" | "created" | "waiting" | "manual" | "scheduled" | "requested" | "action_required" => ForgeCheckState::Queued,
         "cancelled" | "canceled" | "stopped" => ForgeCheckState::Cancelled,
+        "neutral" | "stale" => ForgeCheckState::Neutral,
         _ => ForgeCheckState::Skipped,
     }
 }
@@ -831,4 +832,29 @@ fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {
     ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0, BORDER()), StrokeKind::Inside);
     ui.painter().galley(rect.min + vec2(7.0, 3.0), galley, color);
     response
+}
+
+#[cfg(test)]
+mod check_display_tests {
+    use super::*;
+
+    #[test]
+    fn regression_github_checks_distinguish_required_actions_from_skips() {
+        for (status, conclusion, expected) in [
+            ("completed", Some("action_required"), ForgeCheckState::Queued),
+            ("requested", None, ForgeCheckState::Queued),
+            ("completed", Some("skipped"), ForgeCheckState::Skipped),
+            ("completed", Some("neutral"), ForgeCheckState::Neutral),
+            ("completed", Some("stale"), ForgeCheckState::Neutral),
+            ("completed", Some("startup_failure"), ForgeCheckState::Failed),
+            ("completed", Some("failure"), ForgeCheckState::Failed),
+        ] {
+            let check = ForgePullCheck {
+                name: "build".into(),
+                status: status.into(),
+                conclusion: conclusion.map(str::to_owned),
+            };
+            assert_eq!(pull_check_state(&check), expected, "{status} {conclusion:?}");
+        }
+    }
 }

@@ -94,7 +94,10 @@ const server=http.createServer(async(req,res)=>{try{
    if(route.endsWith('/reviews'))return send(200,submitted.filter(r=>r.provider===p).map(r=>r.result));
    if(route.endsWith('/check-runs'))return send(200,{total_count:0,check_runs:[]});
    if(route.endsWith('/status'))return send(200,{sha:head,statuses:[]});
-   if(route.endsWith('/statuses')||route.endsWith('/pipelines'))return mode==='checks-denied'?send(403,{message:token}):send(200,page(p,[{state:'success',status:'success',name:'Synthetic check'}]));
+   if(route.endsWith('/statuses')||route.endsWith('/pipelines')){
+     const row=p==='gitlab'?{id:18,sha:head,status:'success'}:{state:'success',status:'success'};
+     return mode==='checks-denied'?send(403,{message:token}):send(200,page(p,[{...row,name:'Synthetic check'}]));
+   }
  }
  const merge=(az(p)&&req.method==='PATCH'&&route===pr)||route===pr+'/merge';
  if(merge){const b=JSON.parse(data);assert(req.method===(gh(p)||p==='gitlab'?'PUT':az(p)?'PATCH':'POST'));

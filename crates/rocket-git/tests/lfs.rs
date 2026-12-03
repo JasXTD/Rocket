@@ -95,6 +95,80 @@ fn success(r: LfsWriteReport) {
     assert!(r.observed.is_ok(), "{:?}", r.observed);
 }
 #[test]
+fn regression_lfs_pointer_example_in_markdown() {
+    case("regression_lfs_pointer_example_in_markdown", || {
+        let f = Fixture::new();
+        let (asset, _, pointer) = entry(&f, "asset.dat", b"fixture payload");
+        let example = String::from_utf8(pointer).unwrap();
+        f.write("README.md", format!("# Pointer example\n\n```\n{example}```\n"));
+        f.commit("Document the pointer format");
+        assert_eq!(f.run(&["lfs", "ls-files", "--name-only"]), b"asset.dat\n");
+
+        let repo = f.repo();
+        let c = CancellationToken::new();
+        let status = repo.lfs_status(&c).unwrap();
+        assert_eq!(status.entries.len(), 1);
+        assert_eq!(status.entries[0].path, asset);
+        repo.preview_lfs(LfsAction::Checkout(asset), None, &c).unwrap();
+    });
+}
+
+#[test]
+fn regression_lfs_fetch_budget_counts_distinct_objects() {
+    case("regression_lfs_fetch_budget_counts_distinct_objects", || {
+        let f = Fixture::new();
+        let remote = Fixture::new();
+        f.run(&["remote", "add", "origin", remote.repository.to_str().unwrap()]);
+        let pointer = |id: usize| format!(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:{id:064x}\nsize {LFS_FILE_LIMIT}\n"
+        );
+        for i in 1..=5 {
+            f.write(&format!("asset-{i}.dat"), pointer(1));
+        }
+        f.commit("Five paths share one object");
+        let repo = f.repo();
+        let c = CancellationToken::new();
+        let review = || repo.preview_lfs(LfsAction::Fetch("origin".into()), None, &c);
+        let preview = review().unwrap();
+        assert_eq!(preview.entries().len(), 5);
+        assert_eq!((preview.object_count(), preview.total_bytes()), (1, LFS_FILE_LIMIT));
+
+        for i in 2..=5 {
+            f.write(&format!("asset-{i}.dat"), pointer(i));
+        }
+        f.commit("Five distinct objects exceed the budget");
+        assert!(matches!(review(), Err(Error::Lfs(LfsFailure::Limit))));
+    });
+}
+
+#[test]
+fn regression_lfs_fetch_keeps_cached_objects_missing_on_remote() {
+    case("regression_lfs_fetch_keeps_cached_objects_missing_on_remote", || {
+        let remote = Fixture::new();
+        let (_, remote_old, _) = entry(&remote, "old.dat", b"already cached");
+        let (_, _, new_pointer) = entry(&remote, "new.dat", b"new download");
+        fs::remove_file(remote_old).unwrap();
+        let f = Fixture::new();
+        let (_, local_old, _) = entry(&f, "old.dat", b"already cached");
+        f.run(&["remote", "add", "origin", remote.repository.to_str().unwrap()]);
+        f.run(&["fetch", "origin"]);
+        f.run(&["reset", "--hard", "origin/main"]);
+        let repo = f.repo();
+        let c = CancellationToken::new();
+        let preview = repo.preview_lfs(LfsAction::Fetch("origin".into()), None, &c).unwrap();
+        assert_eq!(preview.entries().iter().filter(|e| e.cached).count(), 1);
+        success(repo.apply_lfs(&preview, &c).unwrap());
+        assert!(repo.lfs_status(&c).unwrap().entries.iter().all(|e| e.cached));
+        assert_eq!(fs::read(&local_old).unwrap(), b"already cached");
+        assert_eq!(fs::read(f.repository.join("new.dat")).unwrap(), new_pointer);
+
+        let preview = repo.preview_lfs(LfsAction::Fetch("origin".into()), None, &c).unwrap();
+        fs::remove_file(local_old).unwrap();
+        let report = repo.apply_lfs(&preview, &c).unwrap();
+        assert!(matches!(report.result, Err(Error::Lfs(LfsFailure::MissingObject))));
+    });
+}
+#[test]
 fn normal_authentication_metadata_does_not_block_lfs_inspection() {
     case(
         "normal_authentication_metadata_does_not_block_lfs_inspection",
@@ -508,13 +582,19 @@ fn running_fetch_can_be_cancelled_and_logs_omit_private_payloads() {
             let exe = relay(&f);
             let marker = f.root.join("started");
             let gate = f.root.join("gate");
+            // Git for Windows can expose cmd/git.exe while shipping LFS in its bin directory.
+            let exec_path = String::from_utf8(f.run(&["--exec-path"])).unwrap();
+            let helper = [
+                f.git.executable().with_file_name("git-lfs.exe"),
+                Path::new(exec_path.trim_end()).join("../../bin/git-lfs.exe"),
+            ]
+            .into_iter()
+            .find(|path| path.is_file())
+            .expect("the selected Git installation must provide Git LFS");
             // This test is already isolated into a single-test subprocess.
             unsafe {
                 std::env::set_var("ROCKET_LFS_REAL_GIT", f.git.executable());
-                std::env::set_var(
-                    "ROCKET_LFS_REAL_HELPER",
-                    f.git.executable().parent().unwrap().join("git-lfs.exe"),
-                );
+                std::env::set_var("ROCKET_LFS_REAL_HELPER", helper);
                 std::env::set_var("ROCKET_LFS_STARTED", &marker);
                 std::env::set_var("ROCKET_LFS_GATE", &gate);
             }

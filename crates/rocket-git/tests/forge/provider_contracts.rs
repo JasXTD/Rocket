@@ -159,6 +159,70 @@ fn gitlab(r: &Request, attempted: &AtomicBool, revoked: bool) -> Reply {
         _ => response("[]"),
     }
 }
+case!(regression_gitlab_checks_only_describe_the_current_pipeline, {
+    let f = Fixture::new();
+    let mode = Arc::new(AtomicUsize::new(0));
+    let state = mode.clone();
+    let server = serve(Box::new(move |r| {
+        if r.path.contains("/pipelines?") {
+            return response(&format!(
+                r#"[{{"id":18,"sha":"{HEAD}","status":"success"}},{{"id":17,"sha":"{BASE}","status":"failed"}}]"#
+            ));
+        }
+        let (code, mut body, headers) = gitlab(r, &AtomicBool::new(false), false);
+        if r.path.ends_with("/merge_requests/7") {
+            let pipeline = match state.load(Ordering::Acquire) {
+                0 => Some(format!(r#"{{"id":18,"sha":"{HEAD}","status":"success"}}"#)),
+                // GitLab's merged-results pipeline runs on a temporary merge commit.
+                1 => Some(format!(r#"{{"id":19,"sha":"{MERGE}","status":"running"}}"#)),
+                2 => Some("null".into()),
+                _ => None,
+            };
+            if let Some(pipeline) = pipeline {
+                assert_eq!(body.pop(), Some('}'));
+                body.push_str(&format!(r#","head_pipeline":{pipeline}}}"#));
+            }
+        }
+        (code, body, headers)
+    }));
+    let cfg = config(ForgeProvider::GitLab, server.port);
+    let c = CancellationToken::new();
+    let session = f.git.forge_session(cfg.clone(), "", TOKEN, &c).unwrap();
+    let repo = ForgeRepository::new(cfg, "team/web").unwrap();
+    for (i, expected) in [Some("success"), Some("running"), None, Some("success")].into_iter().enumerate() {
+        mode.store(i, Ordering::Release);
+        let checks = session.pull_details(&repo, 7, &c).unwrap().checks;
+        assert_eq!(checks.error, None);
+        assert_eq!(checks.items.iter().map(|check| check.status.as_str()).collect::<Vec<_>>(),
+                   expected.into_iter().collect::<Vec<_>>());
+    }
+});
+
+case!(regression_closed_gitlab_merge_request_keeps_its_recorded_target, {
+    let f = Fixture::new();
+    let closed = Arc::new(AtomicBool::new(true));
+    let state = closed.clone();
+    let server = serve(Box::new(move |r| {
+        if r.path.contains("/repository/branches/") {
+            return (404, "{}".into(), vec![]);
+        }
+        let (code, mut body, headers) = gitlab(r, &AtomicBool::new(false), false);
+        if r.path.ends_with("/merge_requests/7") && state.load(Ordering::Acquire) {
+            body = body.replace(r#""state":"opened""#, r#""state":"closed""#);
+        }
+        (code, body, headers)
+    }));
+    let cfg = config(ForgeProvider::GitLab, server.port);
+    let c = CancellationToken::new();
+    let session = f.git.forge_session(cfg.clone(), "", TOKEN, &c).unwrap();
+    let repo = ForgeRepository::new(cfg, "team/web").unwrap();
+    let details = session.pull_details(&repo, 7, &c).unwrap();
+    assert_eq!(details.summary().base, BASE);
+    assert_eq!(details.summary().state, "closed");
+    closed.store(false, Ordering::Release);
+    fail_is(session.pull_details(&repo, 7, &c), ForgeFailure::NotFound);
+});
+
 case!(gitlab_merge_refused_for_permission_keeps_the_session, {
     let f = Fixture::new();
     for (revoked, expected) in [(false, ForgeFailure::Forbidden), (true, ForgeFailure::Unauthorized)] {

@@ -419,7 +419,7 @@ impl ForgeSession {
                 Some(hash) => self.cloud_commit(repo, hash, c)?,
                 None => self.branch_id(repo, &target, c)?,
             }
-        } else if merged {
+        } else if merged || (p == ForgeProvider::GitLab && raw_state == "closed") {
             match p {
                 ForgeProvider::GitLab => txt(j, &["diff_refs", "start_sha"]),
                 ForgeProvider::BitbucketServer => txt(j, &["toRef", "latestCommit"]),
@@ -651,31 +651,17 @@ impl ForgeSession {
             }
         };
         let inline_comments = match other_inline_comments { Some(rows)=>rows, None=>self.provider_inline_comments(&path, &reviews, c)? };
-        let endpoint = match p {
-            ForgeProvider::GitLab => format!("{path}/pipelines{suffix}"),
-            ForgeProvider::Gitea | ForgeProvider::Forgejo => format!(
-                "/repos/{}/commits/{}/statuses{suffix}",
-                repo.encoded(),
-                first.head
-            ),
-            _ => format!("{path}/statuses{suffix}"),
-        };
-        let checks = if p == ForgeProvider::BitbucketServer {
+        let checks = if p == ForgeProvider::GitLab {
+            self.gitlab_pull_checks(&raw, &first.head, &format!("{path}/pipelines{suffix}"), c)?
+        } else if p == ForgeProvider::BitbucketServer {
             unavailable()
         } else {
-            self.first_page(&endpoint, key, "read_pull_checks", c, |j| {
-                Some(ForgePullCheck {
-                    name: bounded(
-                        j.str("name")
-                            .or_else(|| j.str("context"))
-                            .or_else(|| txt(j, &["context", "name"]))
-                            .unwrap_or("Pipeline"),
-                        1024,
-                    ),
-                    status: bounded(j.str("state").or_else(|| j.str("status"))?, 64),
-                    conclusion: None,
-                })
-            })?
+            let endpoint = if p.is_gitea() {
+                format!("/repos/{}/commits/{}/statuses{suffix}", repo.encoded(), first.head)
+            } else {
+                format!("{path}/statuses{suffix}")
+            };
+            self.first_page(&endpoint, key, "read_pull_checks", c, provider_check)?
         };
         let last = self.current_pull(READ, repo, n, c)?;
         if !same_revision(&first, &last) {
@@ -692,6 +678,41 @@ impl ForgeSession {
             reviews,
             checks,
             statuses: unavailable(),
+        })
+    }
+    fn gitlab_pull_checks(
+        &self,
+        raw: &Json,
+        head: &str,
+        pipelines: &str,
+        c: &CancellationToken,
+    ) -> Result<ForgePullCollection<ForgePullCheck>> {
+        // GitLab selects this pipeline for the MR, including merged-results pipelines
+        // that run against a synthetic merge commit rather than the source SHA.
+        if let Some(pipeline) = raw.get("head_pipeline") {
+            let mut checks = ForgePullCollection::default();
+            if *pipeline != Json::Null {
+                match provider_check(pipeline) {
+                    Some(check) => checks.items.push(check),
+                    None => checks.error = Some(ForgeFailure::InvalidResponse),
+                }
+            }
+            return Ok(checks);
+        }
+        // Older or restricted responses can omit head_pipeline. Their pipelines
+        // collection includes prior revisions, so only accept rows tied to this head.
+        let page = self.first_page(pipelines, None, "read_pull_checks", c, |row| {
+            let sha = oid(row.str("sha")?)?;
+            if sha == head {
+                provider_check(row).map(Some)
+            } else {
+                Some(None)
+            }
+        })?;
+        Ok(ForgePullCollection {
+            items: page.items.into_iter().flatten().collect(),
+            limited: page.limited,
+            error: page.error,
         })
     }
     pub(super) fn provider_submit_review(
@@ -1139,6 +1160,20 @@ impl ForgeSession {
             .ok_or(Error::Forge(ForgeFailure::InvalidResponse))
     }
 }
+fn provider_check(j: &Json) -> Option<ForgePullCheck> {
+    Some(ForgePullCheck {
+        name: bounded(
+            j.str("name")
+                .or_else(|| j.str("context"))
+                .or_else(|| txt(j, &["context", "name"]))
+                .unwrap_or("Pipeline"),
+            1024,
+        ),
+        status: bounded(j.str("state").or_else(|| j.str("status"))?, 64),
+        conclusion: None,
+    })
+}
+
 fn provider_review(j: &Json, p: ForgeProvider) -> Option<ForgePullReview> {
     let actor = if p.is_azure() { j } else { j.get("user")? };
     let state = match p {

@@ -45,6 +45,44 @@ fn refused<T: std::fmt::Debug>(r: Result<T>, want: TagFailure) {
 }
 
 #[test]
+fn regression_tag_creation_reports_namespace_conflicts() {
+    isolated("ROCKET_TAG_CASE", "regression_tag_creation_reports_namespace_conflicts", || {
+        let f = setup("sha1");
+        let repo = f.repo();
+        let c = token();
+        for (existing, requested) in [("release", "release/v1"), ("stable/v2", "stable")] {
+            // Also catch a conflict introduced after a successful preview.
+            let preview = repo.preview_create_tag(requested, "HEAD", None, &c).unwrap();
+            f.run(&["tag", existing]);
+            f.run(&["pack-refs", "--all"]);
+            refused(repo.preview_create_tag(requested, "HEAD", None, &c), TagFailure::NameConflict);
+            refused(repo.apply_tag(&preview, &c), TagFailure::NameConflict);
+            assert!(repo.find_tag(existing.as_bytes(), &c).unwrap().is_some());
+            assert!(repo.find_tag(requested.as_bytes(), &c).unwrap().is_none());
+        }
+        assert!(repo.preview_create_tag("stable/v3", "HEAD", None, &c).is_ok());
+    });
+}
+
+#[test]
+fn regression_listed_tag_with_refs_prefix_can_be_inspected() {
+    isolated("ROCKET_TAG_CASE", "regression_listed_tag_with_refs_prefix_can_be_inspected", || {
+        let f = setup("sha1");
+        let name = "refs/releases/spring";
+        f.run(&["tag", "-a", name, "-m", "Release notes"]);
+        let repo = f.repo();
+        let c = token();
+        let listed = entry(&f, name);
+        let details = repo.inspect_tag(&listed, &c).unwrap();
+        assert_eq!(details.annotation.unwrap(), f.run(&["cat-file", "tag", "refs/tags/refs/releases/spring"]));
+        assert_eq!(repo.find_tag(name.as_bytes(), &c).unwrap(), Some(listed.clone()));
+        let delete = repo.preview_delete_tag(&listed, &c).unwrap();
+        ok(repo.apply_tag(&delete, &c).unwrap());
+        assert_eq!(text(&f, &["rev-parse", &delete.recovery_reference().unwrap()]), listed.id.as_str());
+    });
+}
+
+#[test]
 fn tags_roundtrip_unicode_sha1_sha256_keeps_local_changes() {
     isolated(
         "ROCKET_TAG_CASE",
@@ -257,10 +295,8 @@ fn duplicate_cross_repository_and_replaced_annotations_refuse_stale_writes() {
             let child = create(&f, "prefix/child", None);
             ok(f.repo().apply_tag(&child, &token()).unwrap());
             // Prefix lookup must not mistake a descendant for the exact ref.
-            let parent = create(&f, "prefix", None);
-            let r = f.repo().apply_tag(&parent, &token()).unwrap();
-            assert!(r.result.is_err());
-            assert!(r.observed.unwrap().is_none());
+            assert!(f.repo().find_tag(b"prefix", &token()).unwrap().is_none());
+            refused(f.repo().preview_create_tag("prefix", "HEAD", None, &token()), TagFailure::NameConflict);
             assert_eq!(tags(&f).len(), 1);
         },
     );
