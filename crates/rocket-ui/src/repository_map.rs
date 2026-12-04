@@ -25,6 +25,7 @@ mod export;
 mod lists;
 mod modules;
 mod navigation;
+mod mermaid;
 mod reference;
 pub use reference::ReferenceView;
 #[cfg(test)]
@@ -67,6 +68,8 @@ pub struct State {
     pub pages: [MapPage; 4],
     /// Code shows Modules: the Code button returns to it.
     pub modules: bool,
+    /// Code's diagram view stays open when switching between its three maps.
+    pub mermaid: bool,
 }
 pub struct MapPage {
     pub revision: String,
@@ -81,6 +84,7 @@ pub struct MapPage {
     pub neighbor_anchor: Option<Vec<u8>>,
     pub projected_links: Vec<MapLink>,
     pub export: Option<export::Export>,
+    diagram: Option<std::result::Result<mermaid::Diagram, String>>,
     pub reference: Option<ReferenceView>,
     /// Code: packages instead of folders. People: shared files instead of the grid.
     pub alternate: bool,
@@ -151,6 +155,7 @@ impl Default for MapPage {
             neighbor_anchor: None,
             projected_links: Vec::new(),
             export: None,
+            diagram: None,
             reference: None,
             alternate: false,
             condensed: true,
@@ -277,6 +282,7 @@ impl MapPage {
                     // The next visible frame rebuilds these caches. MCP must not
                     // observe indices from the prior snapshot in the meantime.
                     self.visible.clear();
+                    self.diagram = None;
                     if !self.loading_more {
                         self.display_offset = 0;
                     }
@@ -516,27 +522,16 @@ impl Rocket {
                 let p = tab.map.page_mut();
                 p.rebuild();
                 if let Some(data) = &p.data {
-                    match map_mermaid(
-                        data,
-                        &p.visible,
-                        &p.projected_links,
-                        &CancellationToken::new(),
-                    ) {
-                        Ok(text) => {
+                    let cancel = CancellationToken::new();
+                    match p.mermaid_graph(data, &cancel).and_then(|g| Ok((g.source(data, &cancel)?, g.nodes().len(), g.edges().len()))) {
+                        Ok((text, nodes, links)) => {
                             p.export = Some(export::Export::new(
                                 text,
                                 export::default_folder(scope.as_deref()),
                                 kind,
                                 p.alternate,
-                                p.visible.len(),
-                                p.projected_links
-                                    .iter()
-                                    .filter(|e| {
-                                        p.edge_kind(e.kind)
-                                            && p.visible.contains(&e.from)
-                                            && p.visible.contains(&e.to)
-                                    })
-                                    .count(),
+                                nodes,
+                                links,
                             ))
                         }
                         Err(e) => p.error = Some(map_error(&e)),
@@ -882,7 +877,8 @@ pub(crate) fn view(
     let branches = revision_choices(tab);
     let downloads = crate::preview_tab::downloads(tab);
     let views = code_views(&tab.map);
-    let s = tab.map.page_mut();
+    let mermaid = &mut tab.map.mermaid;
+    let s = &mut tab.map.pages[index(kind)];
     s.rebuild();
     let line = snapshot_line(s, kind);
     if low {
@@ -903,10 +899,10 @@ pub(crate) fn view(
             |ui| header_actions(ui, s, kind, compact, intents, widgets),
         );
     }
-    toolbar(ui, s, kind, compact, &branches, &views, intents, widgets);
+    toolbar(ui, s, kind, compact, &branches, &views, mermaid, intents, widgets);
     strips(ui, s, kind, intents, widgets);
     s.rebuild();
-    body(ui, s, kind, compact, intents, widgets, downloads.as_ref());
+    body(ui, s, kind, compact, *mermaid && matches!(kind, MapKind::Code | MapKind::Modules), intents, widgets, downloads.as_ref());
     if s.export.is_some() {
         export::dialog(ui.ctx(), s, intents, widgets);
     }
@@ -922,7 +918,7 @@ fn header_actions(
     widgets: &mut HashMap<String, UiControl>,
 ) {
     ui.spacing_mut().item_spacing.x = 8.0;
-    let ready = s.data.is_some() && !s.visible.is_empty() && !s.running();
+    let ready = s.data.is_some() && s.has_diagram_nodes() && !s.running();
     // A worded button like Insights' Export; greyed out, its tooltip says why. While a
     // read runs the old map still shows, so that case has its own reason.
     let why = if s.running() {
@@ -977,6 +973,7 @@ fn toolbar(
     compact: bool,
     branches: &[(String, bool)],
     views: &CodeViews,
+    mermaid: &mut bool,
     intents: &mut Vec<Intent>,
     widgets: &mut HashMap<String, UiControl>,
 ) {
@@ -1006,7 +1003,7 @@ fn toolbar(
                         ui.spacing_mut().item_spacing = vec2(8., 8.);
                         // Controls move to the next row instead of breaking their labels.
                         ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
-                        controls(ui, s, kind, compact, views, intents, widgets);
+                        controls(ui, s, kind, compact, views, mermaid, intents, widgets);
                     },
                 );
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -1152,6 +1149,7 @@ fn controls(
     kind: MapKind,
     compact: bool,
     views: &CodeViews,
+    mermaid: &mut bool,
     intents: &mut Vec<Intent>,
     widgets: &mut HashMap<String, UiControl>,
 ) {
@@ -1201,6 +1199,12 @@ fn controls(
                     _ => {}
                 }
             }
+            let title = "Mermaid";
+            room(ui, text_width(ui, title) + 22.);
+            let toggle = crate::activity_history::chip(ui, title, None, *mermaid, CONTROL)
+                .on_hover_text(tr("Mermaid preview"));
+            register(ui, widgets, "map-mermaid", &toggle);
+            if toggle.clicked() { *mermaid = !*mermaid; }
             if modules {
                 modules::package_picker(ui, s, &views.list, intents, widgets);
             } else if !s.alternate && s.data.is_some() {
@@ -1430,11 +1434,13 @@ fn strips(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn body(
     ui: &mut Ui,
     s: &mut MapPage,
     kind: MapKind,
     compact: bool,
+    mermaid: bool,
     intents: &mut Vec<Intent>,
     widgets: &mut HashMap<String, UiControl>,
     // A preview's downloads, for the files a map at another revision needs.
@@ -1450,16 +1456,21 @@ fn body(
         ui.allocate_rect(rect, Sense::hover());
         return;
     }
-    let wide = !compact && s.data.is_some();
+    let wide = !mermaid && !compact && s.data.is_some();
     let canvas = if wide {
         Rect::from_min_max(inner.min, pos2(inner.right() - DETAILS_WIDTH - 16., inner.bottom()))
     } else {
         inner
     };
-    let covered = compact && s.show_details && s.data.is_some();
+    let covered = !mermaid && compact && s.show_details && s.data.is_some();
     ui.painter().rect(canvas, 8., VIEW_BG(), Stroke::new(1., CARD_STROKE()), StrokeKind::Inside);
     let content = canvas.shrink(1.);
+    if kind == MapKind::Code && !s.alternate && let Some(tip) = s.data.as_ref().and_then(|d| d.tip.as_ref())
+        && let Some(read) = code_map::wanted(s, tip) {
+        emit(intents, MapIntent::CodeRead(read));
+    }
     match kind {
+        _ if mermaid => mermaid::canvas(ui, s, content, widgets),
         MapKind::History if s.condensed => lists::topology(ui, s, content, covered, widgets),
         MapKind::History => lists::commits(ui, s, content, covered, widgets),
         MapKind::People if !s.alternate => lists::grid(ui, s, content, covered, widgets),

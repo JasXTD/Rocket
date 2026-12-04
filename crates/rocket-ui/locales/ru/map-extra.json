@@ -1,4 +1,6 @@
 {
+  "Mermaid preview": "Предпросмотр Mermaid",
+  "No visible nodes to preview": "Нет видимых узлов для предпросмотра",
   "Go to reference": "Перейти к месту ссылки",
   "References": "Места ссылок",
   "This reference line is unavailable in the selected commit.": "Строка этой ссылки недоступна в выбранном коммите.",

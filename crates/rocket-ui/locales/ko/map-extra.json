@@ -1,4 +1,6 @@
 {
+  "Mermaid preview": "Mermaid 미리보기",
+  "No visible nodes to preview": "미리 볼 수 있는 노드가 없습니다",
   "Go to reference": "참조 위치로 이동",
   "References": "참조 위치",
   "This reference line is unavailable in the selected commit.": "선택한 커밋에서 이 참조 줄을 표시할 수 없습니다.",

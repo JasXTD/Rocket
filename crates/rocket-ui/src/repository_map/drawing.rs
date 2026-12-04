@@ -394,7 +394,7 @@ pub(super) fn card_text(s: &MapPage, data: &RepositoryMap, i: usize) -> (Icon, C
         MapNodeKind::Module => (Icon::Braces, TEAL(), modules::name(data, i), modules::card_detail(s, data, i)),
     }
 }
-fn arrow(painter: &Painter, end: Pos2, direction: Vec2, color: Color32) {
+pub(super) fn arrow(painter: &Painter, end: Pos2, direction: Vec2, color: Color32) {
     let direction = direction.normalized();
     let cross = vec2(-direction.y, direction.x);
     painter.add(Shape::convex_polygon(
@@ -799,7 +799,7 @@ pub(super) fn canvas(
         },
     );
 }
-fn empty(painter: &Painter, rect: Rect, text: &str) {
+pub(super) fn empty(painter: &Painter, rect: Rect, text: &str) {
     painter.text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.), MUTED());
 }
 /// What the map shows, in the corner.

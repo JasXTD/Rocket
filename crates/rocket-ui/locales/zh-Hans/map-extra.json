@@ -1,4 +1,6 @@
 {
+  "Mermaid preview": "Mermaid 预览",
+  "No visible nodes to preview": "没有可供预览的可见节点",
   "Go to reference": "转到引用位置",
   "References": "引用位置",
   "This reference line is unavailable in the selected commit.": "所选提交中无法显示此引用行。",

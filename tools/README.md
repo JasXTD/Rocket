@@ -182,6 +182,8 @@ Use `--rust-assets-only` to trace Rust embedded files in both directions, stop a
 reload a revision, and check Fit count placement in wide and compact windows.
 Use `--rust-import-references-only` to open Rust module declarations, imports and
 re-exports at two revisions after staging, editing or deleting the working source.
+Use `--mermaid-preview-only` to verify the live Code Map diagram, including
+revision and filter changes, wide and compact layouts, zoom, Fit and export parity.
 Use `--references-only` to open Rust embeds and HTML/CSS references at their committed
 lines in temporary repositories with staged and unstaged edits.
 It tests the native Code, Git history and People pages through an isolated

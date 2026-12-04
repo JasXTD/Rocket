@@ -1,4 +1,6 @@
 {
+  "Mermaid preview": "Mermaid-Vorschau",
+  "No visible nodes to preview": "Keine sichtbaren Knoten für die Vorschau",
   "Go to reference": "Zur Referenz springen",
   "References": "Referenzen",
   "This reference line is unavailable in the selected commit.": "Diese Referenzzeile ist im ausgewählten Commit nicht verfügbar.",

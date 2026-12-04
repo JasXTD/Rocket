@@ -90,7 +90,8 @@ linked-worktree repair. [Full release notes](docs/releases/0.92.7.md)
 
 - [**Repository map**](docs/wiki/Repository-map.md) reads a pinned snapshot: **Code** draws
   Cargo packages and the folder tree, **History** the branches and merges, and **People**
-  who changed which folders. Export what the map shows as Mermaid.
+  who changed which folders. In Code, choose **Mermaid** to preview the current
+  diagram live. **Export** lets you copy or save the Mermaid text.
 - **Modules** in Map → Code shows one package's modules and which uses which, for Rust,
   JavaScript and TypeScript, Python, Go, Java and Kotlin, C, C++, Objective-C,
   Objective-C++, and C#. Follow local helpers in PowerShell, Bash and Lua. For a

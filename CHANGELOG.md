@@ -12,6 +12,7 @@ keep detailed test evidence in `VALIDATION.md`.
 
 ## Unreleased
 
+- Code Map has a live Mermaid preview in Folders, Packages and Modules. It follows the selected revision and visible cards, with pan, zoom and Fit.
 - macOS checks again when its spelling service cannot confirm a commit message. Returning to a field retries an unavailable check and preserves the draft.
 
 ## 0.92.7 — Code Map references and safer Git workflows

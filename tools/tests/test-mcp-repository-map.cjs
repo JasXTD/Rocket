@@ -5,6 +5,7 @@ const {RocketHttpClient}=require('../mcp/mcp-http-client.cjs');
 const root=path.resolve('work/mcp-fixtures/repository-map-'+crypto.randomUUID().replaceAll('-',''));
 const profile=path.join(root,'http-profile'),branch='rocket-ui-test/repository-map';
 const focused=[
+ {flag:'--mermaid-preview-only',directory:'mermaid-preview',run:mermaidPreview},
  {flag:'--scripts-only',directory:'script-code-map',run:scriptLoads},
  {flag:'--native-only',directory:'native-code-map',run:nativeBridges},
  {flag:'--lua-only',directory:'lua-code-map',run:luaModules},
@@ -59,6 +60,65 @@ function diagnosticRecords(){return fs.readdirSync(root).filter(n=>n.startsWith(
 function snapshot(f){const files={};function walk(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){if(e.name==='.git')continue;const p=path.join(dir,e.name);if(e.isDirectory())walk(p);else files[path.relative(f.repo,p)]=hash(p);}}walk(f.repo);return {head:f.git(['rev-parse','HEAD']),index:hash(path.join(f.repo,'.git/index')),config:hash(path.join(f.repo,'.git/config')),files};}
 function checkBounds(){for(const c of state.controls.filter(c=>c.id.startsWith('map-')))assert(c.rect[0]>=0&&c.rect[1]>=0&&c.rect[2]<=state.viewport[0]+1&&c.rect[3]<=state.viewport[1]+1,'Offscreen '+JSON.stringify(c));}
 const FILE='应用/src/結果 🚀 é.rs';
+async function mermaidPreview(){
+ const f=fixture('Local Mermaid preview');
+ f.write('Cargo.toml',"[workspace]\nmembers=['client','engine']\n");
+ f.write('client/Cargo.toml',"[package]\nname='client'\n[dependencies]\nengine={path='../engine'}");
+ f.write('engine/Cargo.toml',"[package]\nname='engine'");
+ f.write('client/src/lib.rs','pub mod api; pub mod helper;');
+ f.write('client/src/api.rs','use crate::helper::Item;');
+ f.write('client/src/helper.rs','pub struct Item;');
+ f.write('engine/src/lib.rs','pub struct Engine;');
+ const older=f.commit('Two connected packages');
+ f.write('Cargo.toml',"[workspace]\nmembers=['client','engine','shared']\n");
+ f.write('engine/Cargo.toml',"[package]\nname='engine'\n[dependencies]\nshared={path='../shared'}");
+ f.write('shared/Cargo.toml',"[package]\nname='shared'");
+ f.write('shared/src/lib.rs','pub struct Unit;');
+ const newer=f.commit('Add a third package to the flowchart');
+ f.write('engine/Cargo.toml','# local changes');
+ const before=snapshot(f);
+ await open(f);await until(()=>map().data?.tip===newer&&map().alternate&&!map().running,'Packages graph');
+ await click('map-mermaid');await until(()=>map().mermaid_preview?.edges===2,'rendered package edges');
+ assert.deepEqual(map().mermaid_preview,{nodes:3,edges:2});assert(!map().export);
+ const card='map-mermaid-node-'+node('client').index;
+ const width=()=>control(card).rect[2]-control(card).rect[0];
+ const initial=width();await click('map-mermaid-zoom-in');assert(width()>initial);
+ await click('map-mermaid-fit');await stable();checkBounds();
+ await capture('packages-wide');fs.copyFileSync(path.join(root,'packages-wide.png'),path.join(evidence,'packages-wide.png'));
+ await type('map-search','no_matching_package');await until(()=>!map().mermaid_preview&&!control('map-mermaid-canvas'),'empty filtered preview');
+ await click('map-clear');await until(()=>map().mermaid_preview?.nodes===3,'restored preview');
+ await load(older);await until(()=>map().data?.tip===older&&map().mermaid_preview?.nodes===2,'older live diagram');
+ assert.equal(map().mermaid_preview.edges,1);
+ passed('Packages renders the committed chain inline, zooms and fits, and updates for empty search, clear and revision changes');
+ await click('map-mode-folders');await until(()=>map().code_map?.links&&!map().running&&map().mermaid_preview,'folder diagram');
+ await click('map-collapse-all');await settle();
+ const picture=map().code_map.picture;
+ assert.equal(map().mermaid_preview.nodes,picture.placed.length);
+ assert.equal(map().mermaid_preview.edges,picture.placed.filter(p=>p.parent!==null).length+picture.arrows.length);
+ await click('map-mermaid');await until(()=>control('map-canvas')&&!map().mermaid_preview,'original folder view');
+ await click('map-mermaid');await openReferenceModules('Rust',newer,'client');
+ await type('map-search','api');
+ await until(()=>map().data?.tip===newer&&map().mermaid_preview?.edges>0,'live Modules diagram');
+ const counts={...map().mermaid_preview};await click('map-export');
+ assert.equal(map().export.nodes,counts.nodes);assert.equal(map().export.links,counts.edges);
+ await click('map-export-close');assert(map().mermaid_preview&&!map().export);
+ await resize(780,620);await click('map-mermaid-fit');checkBounds();
+ await capture('modules-compact');fs.copyFileSync(path.join(root,'modules-compact.png'),path.join(evidence,'modules-compact.png'));
+ const selected=map().selected;
+ await click('map-mermaid');assert(!map().mermaid_preview);assert.equal(map().selected,selected);
+ assert.deepEqual(snapshot(f),before);
+ assert(!diagnosticRecords().some(r=>r.operation==='map-export'),'preview wrote a file');
+ passed('Folders and Modules stay live across view changes, the preview matches Export, and the compact controls return to the map without writing a file');
+ await resize(1480,920);
+ await click('map-export');await type('map-export-folder',root);await type('map-export-name','checked.mmd');
+ await click('map-export-save');await until(()=>!map().export.running&&map().export.notice,'explicit export finished');
+ const source=fs.readFileSync(path.join(root,'checked.mmd'),'utf8');
+ assert(source.includes('flowchart LR\n')&&source.includes(newer));
+ assert.equal(source.split('\n').filter(l=>/^  n\d+\["/.test(l)).length,counts.nodes);
+ assert.equal(source.split('\n').filter(l=>/^  n\d+ -->\|uses/.test(l)).length,counts.edges);
+ await click('map-export-close');assert.deepEqual(snapshot(f),before);
+ passed('An explicit Save still exports the same module nodes, directed edges and pinned commit');
+}
 async function scriptLoads(){
  const f=fixture('script helpers 資料');
  f.write('tools/build.ps1',[
@@ -416,12 +476,13 @@ async function closeReference(){
  await click('map-reference-close');
  await until(()=>!map().reference,'reference view closed');
 }
-async function openReferenceModules(language,tip){
- await click('map-mode-modules');
+async function openReferenceModules(language,tip,folder){
+ if(map().kind!=='Modules')await click('map-mode-modules');
  await until(()=>map().data?.kind==='Modules'&&!map().running);
- if(map().data.modules?.language!==language){
-  const i=map().data.module_packages.findIndex(p=>p.language===language);assert(i>=0);
+ if(map().data.modules?.language!==language||(folder!==undefined&&map().package!==folder)){
+  const i=map().data.module_packages.findIndex(p=>p.language===language&&(folder===undefined||p.folder===folder));assert(i>=0);
   await click('map-module-package');await click('map-module-package-'+i);
+  await until(()=>!map().running&&map().data.modules?.language===language&&(folder===undefined||map().package===folder),'selected module group');
  }
  await selectReferenceRevision(tip);
 }

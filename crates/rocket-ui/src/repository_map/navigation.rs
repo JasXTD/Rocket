@@ -37,7 +37,7 @@ impl MapPage {
         self.display_offset = 0;
     }
     /// The folder tree shows folders only: a file counts towards its folder.
-    fn folders_view(&self) -> bool {
+    pub(super) fn folders_view(&self) -> bool {
         self.data
             .as_ref()
             .is_some_and(|d| d.kind == MapKind::Code && !self.alternate)
@@ -64,6 +64,7 @@ impl MapPage {
             self.display_offset = 0;
         }
         self.filter_key = Some(key);
+        self.diagram = None;
         let folders = self.folders_view();
         let Some(data) = &self.data else { return };
         let mut parent = vec![None; data.nodes.len()];

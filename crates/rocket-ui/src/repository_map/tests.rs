@@ -1658,6 +1658,65 @@ fn open(s: &mut MapPage, path: &str) {
     s.collapsed.remove(&key);
     s.filter_key = None;
 }
+
+#[test]
+fn mermaid_includes_grouped_file_cards_and_their_dependency_in_both_directions() {
+    let paths: Vec<String> = (0..10).flat_map(|i| [format!("left/file{i}.rs"), format!("right/file{i}.rs")]).collect();
+    let names: Vec<_> = paths.iter().map(String::as_str).collect();
+    let mut page = code_page(&names, &[("left/file0.rs", "right/file1.rs"), ("right/file2.rs", "left/file3.rs")]);
+    open(&mut page, "left");
+    open(&mut page, "right");
+    page.rebuild();
+    let data = page.data.as_ref().unwrap();
+    let cancel = CancellationToken::new();
+    let graph = page.mermaid_graph(data, &cancel).unwrap();
+    assert_eq!(graph.nodes().len(), 4);
+    let groups: Vec<_> = graph.nodes().iter().filter(|(id, _)| *id >= data.nodes.len()).map(|(id, _)| *id).collect();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(graph.edges().iter().filter(|e| e.label == "contains").count(), 2);
+    let source = graph.source(data, &cancel).unwrap();
+    for (a, b) in [(groups[0],groups[1]), (groups[1],groups[0])] {
+        assert!(source.contains(&format!("n{a} -->|depends on| n{b}")));
+    }
+    let flat: Vec<String> = (0..10).map(|i| format!("file{i}.rs")).collect();
+    let mut page = code_page(&flat.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+    page.rebuild();
+    assert!(page.visible.is_empty() && page.has_diagram_nodes());
+    assert_eq!(page.mermaid_graph(page.data.as_ref().unwrap(), &cancel).unwrap().nodes().len(), 1);
+}
+
+#[test]
+fn live_mermaid_paints_the_visible_flowchart_and_updates_when_the_query_changes() {
+    let ctx = Context::default();
+    crate::style::install(&ctx);
+    let mut map = crates(3);
+    map.nodes[0].label = "snow 雪 <source>".as_bytes().to_vec();
+    map.links = vec![MapLink { from: 0, to: 1, kind: MapLinkKind::DependsOn, weight: 3, evidence: vec![] }];
+    let mut page = MapPage { data: Some(Arc::new(map)), alternate: true, ..Default::default() };
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(760., 420.));
+    let mut render = |query: &str| {
+        page.query = query.into();
+        page.rebuild();
+        let mut controls = HashMap::new();
+        let mut output = ctx.run_ui(RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+            mermaid::canvas(ui, &mut page, rect, &mut controls);
+        });
+        output.textures_delta.clear();
+        let text: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+            Shape::Text(t) => Some(t.galley.text().to_owned()), _ => None,
+        }).collect();
+        (controls, text)
+    };
+    let (controls, text) = render("");
+    let left = controls["map-mermaid-node-0"].rect;
+    assert!(left.right() < controls["map-mermaid-node-1"].rect.left());
+    assert!(text.iter().any(|s| s == "snow 雪 <source>"));
+    assert!(text.iter().any(|s| s == "depends on (3)"));
+    let (empty, text) = render("no package matches");
+    assert!(!empty.contains_key("map-mermaid-canvas") && !empty["map-mermaid-fit"].enabled);
+    assert!(text.iter().any(|s| s == tr("No visible nodes to preview")));
+    assert_eq!(render("").0["map-mermaid-node-0"].rect, left);
+}
 fn picture(s: &MapPage) -> Arc<code_map::Picture> {
     s.code.layout.clone().expect("a laid out code map")
 }

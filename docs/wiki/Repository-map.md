@@ -359,6 +359,15 @@ Cancellation interrupts matching and follow-up reads.
 
 ## Export as Mermaid
 
+In **Code**, choose **Mermaid** beside **Folders**, **Packages** or **Modules** to
+see a live, left-to-right flowchart. It follows the current revision and visible
+cards, including grouped files. Drag to pan, scroll or use **−** and **+** to
+zoom, and choose **Fit** to see the whole diagram. Choose **Mermaid** again to
+return to the map.
+
+The Mermaid view supports up to 240 visible cards and 12,000 connections.
+Collapse folders or narrow the scope if the view exceeds these limits.
+
 **Export** at the right of the header opens the text of what the map shows, as Mermaid,
 with line numbers. **Copy** puts it on the clipboard. **Save** writes a new `.mmd`
 file: **Save in** starts at your Documents folder (**Browse** picks another) and the
@@ -370,7 +379,6 @@ Exports include pinned commit IDs, scope, partial-data notices and the connectio
 in view. They hold names and paths only, never file contents, but they can contain
 repository names, paths, subjects and contributor names: review before sharing.
 Labels are escaped, with no active links, callbacks or embedded configuration.
-Mermaid is an export format; Rocket's map remains native Rust and does not bundle or
-run a Mermaid renderer.
+Rocket draws its generated Mermaid flowchart locally in the native app.
 
 [Back to the wiki](Home.md)

@@ -4077,6 +4077,9 @@ fn repository_map_state(state:&rocket_ui::repository_map::State)->Value {
         "visible":p.visible,"file_groups":p.file_groups.iter().map(|g|json!({"folder":g.folder,"files":g.files,"more":g.more.map(|m|format!("{m:?}"))})).collect::<Vec<_>>(),"display_offset":p.display_offset,"view_total":p.view_total,"data":data,
         "code_map":code_map_state(p)});
     result["reference"] = json!(reference);
+    if state.mermaid && matches!(state.kind, rocket_git::MapKind::Code | rocket_git::MapKind::Modules) {
+        result["mermaid_preview"] = json!(p.mermaid_counts().map(|(nodes, edges)| json!({"nodes":nodes, "edges":edges})));
+    }
     result
 }
 

@@ -654,6 +654,7 @@ pub(super) fn rebuild(s: &mut MapPage) {
         }
     }
     s.filter_key = Some((s.query.clone(), s.alternate, s.selected, s.whole));
+    s.diagram = None;
     s.positions = vec![Pos2::ZERO; data.nodes.len()];
     s.file_groups.clear();
     s.captions.clear();

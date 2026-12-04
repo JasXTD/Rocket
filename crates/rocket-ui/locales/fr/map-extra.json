@@ -1,4 +1,6 @@
 {
+  "Mermaid preview": "Aperçu Mermaid",
+  "No visible nodes to preview": "Aucun nœud visible à prévisualiser",
   "Go to reference": "Aller à la référence",
   "References": "Références",
   "This reference line is unavailable in the selected commit.": "La ligne de cette référence est indisponible dans le commit sélectionné.",

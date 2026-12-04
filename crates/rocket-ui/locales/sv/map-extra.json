@@ -1,4 +1,6 @@
 {
+  "Mermaid preview": "Mermaid-förhandsvisning",
+  "No visible nodes to preview": "Inga synliga noder att förhandsvisa",
   "Go to reference": "Gå till referensen",
   "References": "Referenser",
   "This reference line is unavailable in the selected commit.": "Referensens rad är inte tillgänglig i den valda incheckningen.",

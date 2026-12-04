@@ -730,6 +730,7 @@ pub(super) fn rebuild(s: &mut MapPage) {
         s.fit = true;
     }
     s.code.layout = Some(Arc::new(layout));
+    s.diagram = None;
     s.code.key = Some(key);
     s.filter_key = Some((s.query.clone(), false, None, false));
     s.topology = None;
@@ -1474,7 +1475,7 @@ pub fn title(data: &RepositoryMap, f: &Facts, item: Item) -> (Icon, Color32, Str
 
 /// Index visible obstacles by horizontal strip so each candidate only checks
 /// nearby cards and labels. All dimensions here are in screen points.
-struct CountSpace {
+pub(super) struct CountSpace {
     viewport: Rect,
     rows: Vec<Vec<Rect>>,
 }
@@ -1489,7 +1490,7 @@ fn compact_title(painter: &Painter, bounds: Rect, name: String) {
 impl CountSpace {
     const ROW_HEIGHT: f32 = 32.;
 
-    fn new(viewport: Rect) -> Self {
+    pub(super) fn new(viewport: Rect) -> Self {
         let rows = (viewport.height() / Self::ROW_HEIGHT).ceil().max(1.) as usize;
         Self { viewport, rows: vec![Vec::new(); rows] }
     }
@@ -1499,14 +1500,14 @@ impl CountSpace {
         row(r.top())..=row(r.bottom())
     }
 
-    fn reserve(&mut self, r: Rect) {
+    pub(super) fn reserve(&mut self, r: Rect) {
         let r = r.expand(2.).intersect(self.viewport);
         if r.is_positive() {
             for row in self.bands(r) { self.rows[row].push(r); }
         }
     }
 
-    fn place(&mut self, curve: &epaint::CubicBezierShape, size: Vec2) -> Option<Rect> {
+    pub(super) fn place(&mut self, curve: &epaint::CubicBezierShape, size: Vec2) -> Option<Rect> {
         for fraction in [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86] {
             let pill = Rect::from_center_size(curve.sample(fraction), size);
             if self.viewport.contains_rect(pill) && !self.rows[self.bands(pill)].iter().flatten().any(|r| r.intersects(pill)) {
@@ -1558,12 +1559,6 @@ pub(super) fn canvas(ui: &mut Ui, s: &mut MapPage, rect: Rect, covered: bool, in
         painter.text(rect.center(), Align2::CENTER_CENTER, if s.running() { tr("Reading the repository") } else { tr("Choose Refresh to read this map") }, FontId::proportional(13.), MUTED());
         return;
     };
-    // Reads the map needs: links first, then what the colour asks for.
-    if let Some(tip) = &data.tip
-        && let Some(read) = wanted(s, tip)
-    {
-        emit(intents, MapIntent::CodeRead(read));
-    }
     let (Some(layout), Some(facts)) = (s.code.layout.clone(), s.code.facts.clone()) else { return };
     let size = rect.size();
     if s.fit || s.last_canvas != size {

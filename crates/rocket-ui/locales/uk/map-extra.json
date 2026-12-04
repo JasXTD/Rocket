@@ -1,4 +1,6 @@
 {
+  "Mermaid preview": "Попередній перегляд Mermaid",
+  "No visible nodes to preview": "Немає видимих вузлів для попереднього перегляду",
   "Go to reference": "Перейти до місця посилання",
   "References": "Місця посилань",
   "This reference line is unavailable in the selected commit.": "Рядок цього посилання недоступний у вибраному коміті.",
