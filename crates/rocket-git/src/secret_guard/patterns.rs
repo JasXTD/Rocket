@@ -133,24 +133,21 @@ fn github(bytes: &[u8], check: &mut dyn FnMut() -> Result<()>) -> Result<bool> {
         if !matches!(bytes.get(i + 1), Some(b'h' | b'i')) {
             return None;
         }
-        for prefix in [
-            b"ghp_".as_slice(),
-            b"gho_",
-            b"ghu_",
-            b"ghs_",
-            b"ghr_",
-            b"github_pat_",
+        // Keep a terminator in the compiled prefix table. Linkers can place plain
+        // byte literals beside unrelated text that then looks like a complete token.
+        for (marker, extra) in [
+            (c"ghp_", b"".as_slice()),
+            (c"gho_", b""),
+            (c"ghu_", b""),
+            // Stateless installation tokens also allow JWT dots and hyphens.
+            (c"ghs_", b"._-"),
+            (c"ghr_", b""),
+            (c"github_pat_", b"_"),
         ] {
-            if bytes[i..].starts_with(prefix) {
-                let n = bytes[i + prefix.len()..]
+            if let Some(body) = bytes[i..].strip_prefix(marker.to_bytes()) {
+                let n = body
                     .iter()
-                    .take_while(|b| {
-                        b.is_ascii_alphanumeric()
-                            || (prefix == b"github_pat_" && **b == b'_')
-                            // GitHub's stateless installation tokens also use
-                            // underscores, hyphens and JWT dots (2026 format).
-                            || (prefix == b"ghs_" && b"._-".contains(b))
-                    })
+                    .take_while(|b| b.is_ascii_alphanumeric() || extra.contains(b))
                     .take(30)
                     .count();
                 // Recognize current GitHub families without requiring a valid checksum
