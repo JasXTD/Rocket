@@ -48,9 +48,10 @@ guide.
 
 **New in 0.92.8** — Open **Map → Code → Mermaid** for a live diagram of the
 selected revision. Choose **Go to reference** in the map to open the exact import
-or call in that commit, even when several share a line. Path History now follows
-staged renames, and AI commit drafts include staged submodule changes.
-[Full release notes](docs/releases/0.92.8.md)
+or call in that commit, even when several share a line. The 26 Git workflow fixes
+cover applying selected stash hunks, previewing diffs sent to AI, including staged
+submodules in commit drafts, fetching Git LFS objects and opening history after a
+staged rename. [Full list of fixes](docs/releases/0.92.8.md#git-workflow-fixes)
 
 ## Features
 

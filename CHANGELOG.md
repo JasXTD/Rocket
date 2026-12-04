@@ -12,7 +12,7 @@ keep detailed test evidence in `VALIDATION.md`.
 
 ## 0.92.8 — Live Code Map and more reliable Git workflows
 
-See the [release notes](docs/releases/0.92.8.md) for downloads and platform requirements.
+Three Git workflow reviews contributed 26 fixes in this version. The [release notes](docs/releases/0.92.8.md#git-workflow-fixes) list each fix and include downloads and platform requirements.
 
 ### Code Map
 
@@ -32,7 +32,7 @@ See the [release notes](docs/releases/0.92.8.md) for downloads and platform requ
 - Code Map’s **Go to reference** highlights the script, local action directory or reusable workflow named by a GitHub Actions `run` or `uses` entry in the selected commit.
 - Code Map’s **Go to reference** opens the committed line that loads a PowerShell or Bash helper. It highlights the written path, including in UTF-16 PowerShell scripts and continued commands.
 - Code Map’s **Go to reference** opens the exact committed JavaScript or TypeScript import line in Folders and Modules, including re-exports, type-only imports, `require()` and `import()`.
-- Code Map follows Rust imports to the local dependency declared by the importing package, including renamed dependencies. Packages and Folders also resolve local paths inherited from the workspace.
+- Code Map follows Rust imports to the local path declared by the importing package, including when dependencies are renamed or two local packages have the same name. Packages and Folders also resolve local paths inherited from the workspace.
 
 ### Files, history and Git operations
 
@@ -42,16 +42,21 @@ See the [release notes](docs/releases/0.92.8.md) for downloads and platform requ
 - Git LFS distinguishes a pointer file from an example embedded in Markdown. Fetch counts each distinct object once and reuses verified local objects if the remote copy is missing.
 - Tags report name conflicts between a tag and its parent path. Tags whose names begin with `refs/` open correctly. Worktrees on branches without a first commit retain their individual status.
 - Staged comparisons refresh when an empty file marked intent-to-add becomes fully staged.
+- Applying selected stash hunks preserves unchanged blank lines even when Git is configured with `diff.suppressBlankEmpty=true`.
 
 ### Pull requests, Actions and AI
 
-- Refresh updates previously loaded pages of GitHub Actions runs. GitHub checks that require action are distinguished from skipped checks. GitLab reviews preserve the recorded target commit for closed merge requests and show checks from the current pipeline.
-- On Linux and macOS, commit drafts, branch reviews and conflict suggestions find Codex and Claude in their standard installation locations. Commit drafts include staged submodule changes even when Git hides them. Branch Review identifies partial diffs even when the output ends between hunks.
+- Refresh reloads all previously opened pages of GitHub Actions runs, drops deleted runs and keeps pagination available. Workflow runs that need approval are marked in Actions, and checks requiring action show a waiting indicator in pull requests.
+- GitLab reviews show checks from the current merge request pipeline and preserve the recorded target commit of a closed merge request even after the target branch is deleted.
+- On Linux and macOS, commit drafts, Branch Review and conflict suggestions find Codex and Claude in standard installation locations, including through installer-created symlinks. Commit drafts include staged submodule changes even when Git hides them.
+- Branch Review previews the file changes it will send to the AI provider even with `diff.noprefix=true`. When the input limit is reached, it distinguishes partly included files from files omitted entirely. Commit drafts also flag partial input.
 
-### Updates and spelling
+### Updates, spelling and release checks
 
-- Windows and Linux portable updates verify the release manifest and recheck installed files before restarting Rocket.
+- Windows and Linux portable updates reject same-version installs and downgrades, verify staged files against the release manifest and recheck all installed files before restarting Rocket.
 - macOS checks again when its spelling service cannot confirm a commit message. Returning to a field retries an unavailable check and preserves the draft.
+- Release builds avoid a false credential warning caused by GitHub token prefixes in Rocket’s own scanner.
+- The MCP protocol test covers the names and annotations of all 24 advertised tools. The offline RustSec check covers all three Cargo lockfiles.
 
 ## 0.92.7 — Code Map references and safer Git workflows
 
