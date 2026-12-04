@@ -63,7 +63,12 @@ impl<'a> Lexer<'a> {
         if self.rest.get(equals) != Some(&b'[') {
             return None;
         }
-        let body = &self.rest[equals + 1..];
+        // Lua skips one initial newline in a long string. Keep the original name slice.
+        let body = match &self.rest[equals + 1..] {
+            [b'\r', b'\n', tail @ ..] | [b'\n', b'\r', tail @ ..] => tail,
+            [b'\r' | b'\n', tail @ ..] => tail,
+            rest => rest,
+        };
         let mut at = 0;
         while let Some(next) = body[at..].iter().position(|&b| b == b']') {
             let start = at + next;
@@ -265,7 +270,8 @@ fn module_name(name: &str) -> bool {
         })
 }
 
-pub(super) fn read(source: &str, cancel: &CancellationToken, mut load: impl FnMut(&str) -> bool) -> Result<()> {
+/// Each accepted module name is a slice of the source, without its string delimiters.
+pub(super) fn read<'a>(source: &'a str, cancel: &CancellationToken, mut load: impl FnMut(&'a str) -> bool) -> Result<()> {
     if !source.contains("require") {
         return cancel.check();
     }
@@ -345,6 +351,14 @@ mod tests {
             require('../dir')  require('a..b')  require('/outside')  require('C:\tool')
             require(false, 'extra'); require('first', 'second')"###;
         assert_eq!(loads(sample), ["ui.面板", "pkg/sub", "a.b", "real"]);
+    }
+
+    #[test]
+    fn long_literal_omits_only_the_opening_newline() {
+        for newline in ["\n", "\r\n", "\r", "\n\r"] {
+            let source = format!("require [==[{newline}ui.panel]==]; require [[{newline}{newline}extra]]; require [[ui.{newline}other]]");
+            assert_eq!(loads(&source), ["ui.panel"]);
+        }
     }
 
     #[test]

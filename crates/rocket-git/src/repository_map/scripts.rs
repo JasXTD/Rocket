@@ -1,9 +1,13 @@
 //! Literal helper loads from committed shell text. This is a statement reader, not
 //! a shell evaluator. Paths are checked against Git's tree by the caller.
 use super::{CancellationToken, LABEL_BYTES, ModuleLanguage, Result};
+use super::references::offset;
+use std::ops::Range;
 
-pub(super) struct Load {
+pub(super) struct Load<'a> {
     pub path: String,
+    /// The path token in the original source, before expanding a known script directory.
+    pub spelling: &'a str,
     pub beside_script: bool,
     pub command: &'static str,
 }
@@ -58,8 +62,11 @@ fn strip_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     Some(&text[prefix.len()..])
 }
 
-fn powershell(statement: &str) -> Option<Load> {
-    let (verb, rest) = word(statement);
+fn powershell(statement: &str) -> Option<Load<'_>> {
+    let (verb, rest) = if let Some(rest) = statement.strip_prefix('&') {
+        ("&", rest.trim_start())
+    } else { word(statement) };
+    let rest = continued_argument(rest, true);
     let (command, args) = if verb == "." || verb == "&" {
         (if verb == "." { "." } else { "&" }, rest)
     } else if verb.eq_ignore_ascii_case("Import-Module") {
@@ -70,7 +77,7 @@ fn powershell(statement: &str) -> Option<Load> {
                 .iter()
                 .any(|f| flag.eq_ignore_ascii_case(f))
             {
-                args = rest;
+                args = continued_argument(rest, true);
             } else {
                 break;
             }
@@ -81,7 +88,7 @@ fn powershell(statement: &str) -> Option<Load> {
         if !module.eq_ignore_ascii_case("module") {
             return None;
         }
-        ("using module", rest)
+        ("using module", continued_argument(rest, true))
     } else {
         return None;
     };
@@ -90,43 +97,47 @@ fn powershell(statement: &str) -> Option<Load> {
         return None;
     }
     let (value, expands) = unquote(arg);
-    let value = value.replace('\\', "/");
     let root = |s: &str| s.eq_ignore_ascii_case("$PSScriptRoot") || s.eq_ignore_ascii_case("${PSScriptRoot}");
-    let (path, beside_script) = if let Some(expr) =
+    let (path, spelling, beside_script) = if let Some(expr) =
         value.strip_prefix('(').and_then(|s| s.strip_suffix(')')).filter(|_| arg.starts_with('('))
     {
         let (join, args) = word(expr);
         if !join.eq_ignore_ascii_case("Join-Path") {
             return None;
         }
-        let (mut base, mut child) = word(args);
+        let (mut base, mut child) = word(continued_argument(args, true));
         if base.eq_ignore_ascii_case("-Path") {
-            (base, child) = word(child);
+            (base, child) = word(continued_argument(child, true));
         }
-        if !root(base) {
+        let (base, expands) = unquote(base);
+        if !expands || !root(base) {
             return None;
         }
+        child = continued_argument(child, true);
         let (flag, rest) = word(child);
         if flag.eq_ignore_ascii_case("-ChildPath") {
-            child = rest;
+            child = continued_argument(rest, true);
         }
         let (child, rest) = operand(child)?;
         if !rest.is_empty() {
             return None;
         }
-        (unquote(child).0, true)
-    } else if let Some(child) =
-        expands.then(|| strip_ci(&value, "$PSScriptRoot/").or_else(|| strip_ci(&value, "${PSScriptRoot}/"))).flatten()
+        let child = unquote(child).0;
+        (child, child, true)
+    } else if expands
+        && let Some(child) = strip_ci(value, "$PSScriptRoot").or_else(|| strip_ci(value, "${PSScriptRoot}"))
+            .and_then(|tail| tail.strip_prefix(['/', '\\']))
     {
-        (child, true)
+        (child, value, true)
     } else {
         // A bare module name is searched for on PSModulePath.
-        if !value.contains('/') {
+        if !value.contains(['/', '\\']) {
             return None;
         }
-        (value.as_str(), command == "using module")
+        (value, value, command == "using module")
     };
-    fixed(path).then(|| Load { path: path.into(), beside_script, command })
+    let path = path.replace('\\', "/");
+    fixed(&path).then_some(Load { path, spelling, beside_script, command })
 }
 
 /// Known spellings of the directory of the entry script or the sourced Bash file.
@@ -170,14 +181,14 @@ fn directory_binding(statement: &str) -> Option<(&str, &str)> {
     Some((name, bash_directory(dir)?))
 }
 
-fn bash(statement: &str, binding: Option<(&str, &str)>) -> Option<Load> {
+fn bash<'a>(statement: &'a str, binding: Option<(&str, &str)>) -> Option<Load<'a>> {
     let (verb, rest) = word(statement);
     let command = match verb {
         "." => ".",
         "source" => "source",
         _ => return None,
     };
-    let (arg, _) = operand(rest)?;
+    let (arg, _) = operand(continued_argument(rest, false))?;
     if arg.len() > LABEL_BYTES + 128 {
         return None;
     }
@@ -199,7 +210,7 @@ fn bash(statement: &str, binding: Option<(&str, &str)>) -> Option<Load> {
         }
         (value.to_owned(), false)
     };
-    fixed(&path).then_some(Load { path, beside_script, command })
+    fixed(&path).then_some(Load { path, spelling: value, beside_script, command })
 }
 
 /// Skip strings (including multiline ones) before looking for statement separators.
@@ -264,7 +275,7 @@ pub(super) fn read(
     language: ModuleLanguage,
     source: &str,
     cancel: &CancellationToken,
-    mut on_load: impl FnMut(Load),
+    mut on_load: impl FnMut(Load<'_>),
 ) -> Result<()> {
     let ps = language == ModuleLanguage::PowerShell;
     let mut binding = None;
@@ -310,28 +321,28 @@ fn changes_directory(verb: &str, ps: bool) -> bool {
 }
 
 /// Each Actions step starts a fresh shell at its declared working directory.
-pub(super) fn workflow_commands(ps: bool, source: &str, cancel: &CancellationToken, mut found: impl FnMut(String)) -> Result<()> {
+pub(super) fn workflow_commands(ps: bool, source: &str, cancel: &CancellationToken, mut found: impl FnMut(String, Range<usize>)) -> Result<()> {
     let mut moved = false;
     statements(ps, source, cancel, |s| {
         let s = command_position(s, ps);
         moved |= changes_directory(word(s).0, ps);
-        if !moved && let Some(path) = workflow_operand(s, ps) {
-            found(path);
+        if !moved && let Some((path, spelling)) = workflow_operand(s, ps) {
+            let start = offset(source, spelling);
+            found(path, start..start + spelling.len());
         }
     })
 }
 
-fn workflow_operand(statement: &str, ps: bool) -> Option<String> {
+fn workflow_operand<'a>(statement: &'a str, ps: bool) -> Option<(String, &'a str)> {
     let (verb, mut args) = operand(statement)?;
     let argument = |args| operand(continued_argument(args, ps));
-    let direct = |arg: &str| {
-        let value = unquote(arg).0;
-        let value = if ps { value.replace('\\', "/") } else { value.to_owned() };
-        (fixed(&value) && !value.contains('%')).then_some(value)
+    let direct = |arg: &'a str| {
+        let spelling = unquote(arg).0;
+        let path = if ps { spelling.replace('\\', "/") } else { spelling.to_owned() };
+        (fixed(&path) && !path.contains('%')).then_some((path, spelling))
     };
     if verb == "." || (!ps && verb == "source") || (ps && verb == "&") {
-        let path = direct(argument(args)?.0)?;
-        return path.contains('/').then_some(path);
+        return direct(argument(args)?.0).filter(|(path, _)| path.contains('/'));
     }
     let interpreter = if ps { verb.to_ascii_lowercase() } else { verb.to_owned() };
     let flags: &[&str] = match interpreter.as_str() {
@@ -341,8 +352,7 @@ fn workflow_operand(statement: &str, ps: bool) -> Option<String> {
         "pwsh" | "powershell" => &["-noprofile", "-noninteractive", "-file"],
         _ => {
             if ps && (verb.starts_with('"') || verb.starts_with('\'')) { return None; }
-            let path = direct(verb)?;
-            return path.contains('/').then_some(path);
+            return direct(verb).filter(|(path, _)| path.contains('/'));
         }
     };
     loop {
@@ -417,7 +427,7 @@ fn statements(ps: bool, source: &str, cancel: &CancellationToken, mut statement:
             continue;
         }
         if b == if ps { b'`' } else { b'\\' } {
-            at = (at + 2).min(bytes.len());
+            at = if ps && rest[1..].starts_with(b"\r\n") { at + 3 } else { (at + 2).min(bytes.len()) };
             continue;
         }
         if b == b'#'
@@ -517,6 +527,7 @@ IMPORT-module -Force -Name "${PSScriptRoot}\module.psm1"
 using module ./lib/entry.psd1
 . '.\child.ps1'; . "$PSScriptRoot/helper.ps1"
 . '$PSScriptRoot/fake.ps1'
+. (Join-Path '$PSScriptRoot' 'fake.ps1')
 Import-Module PSReadLine
 . "$env:HOME/fake.ps1"
 & "$PSScriptRoot/helper.ps1".Replace('a','b')

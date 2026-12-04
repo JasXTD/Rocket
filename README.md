@@ -94,15 +94,32 @@ linked-worktree repair. [Full release notes](docs/releases/0.92.7.md)
   diagram live. **Export** lets you copy or save the Mermaid text.
 - **Modules** in Map → Code shows one package's modules and which uses which, for Rust,
   JavaScript and TypeScript, Python, Go, Java and Kotlin, C, C++, Objective-C,
-  Objective-C++, and C#. Follow local helpers in PowerShell, Bash and Lua. For a
-  Rocket integration, the map connects its manifest to `main.lua`. In **Folders**,
-  follow a Rust foreign function to its native implementation. In either view,
-  select a GitHub Actions workflow to see its scripts, local actions and reusable workflows.
+  Objective-C++, and C#. Follow local helpers in PowerShell, Bash and Lua. Select a
+  Lua caller or module to open the exact `require` line. In Python, **Go to reference**
+  highlights the local module in an `import` or `from … import …` statement. Select a Go
+  package to open each import at its exact line in the calling `.go` file. Java and Kotlin
+  packages open the written import, including Java static imports and Kotlin aliases.
+  Select a C# namespace to open the exact `using` directive, including aliases and `global using static`.
+  Java, Kotlin and C# also open the line where code uses a fully qualified local type. In C and C++,
+  select a source or header to open the exact `#include` line. For a Rocket integration,
+  the map connects its manifest to `main.lua`. In **Folders**,
+  follow a Rust foreign function to its native implementation, or select the
+  native file to open its Rust declaration and calls. In either view,
+  select a GitHub Actions workflow, script or local action manifest to open the exact `run` or
+  `uses` line. Reusable workflows also link back to their callers.
   In a Rust package, select an embedded file to see which modules include it.
   Select a stylesheet in **HTML / CSS** to see every mapped page that uses it, or
   follow a page to its scripts, images and styles. **Go to reference** opens the source
-  line for a Rust module declaration, import, re-export, embed or web asset at the
-  commit shown on the map. Grouped Rust imports open on the selected member.
+  line for a Rust module declaration, import, re-export, qualified path, embed or web asset at the
+  commit shown on the map. It also highlights the module path in JavaScript and
+  TypeScript imports and re-exports, and the path that loads a PowerShell or Bash
+  helper. Grouped Rust imports open on the selected member, including imports
+  from another local Cargo package. For names brought in by a Rust wildcard import,
+  select the caller or the defining file to open each use, including repeated uses on one line.
+  In **Packages**, select either end of a Cargo
+  dependency to open its manifest line. Inherited dependencies also open the
+  workspace manifest line that supplies the path. In **Folders**, select a closed
+  folder or a grouped file card at either end of an arrow to open its committed references.
 - [**Insights**](docs/Insights.md) replaces Statistics: commit activity, a
   file treemap and pull request numbers from your hosting account, with weekly trends
   against the previous period, waiting review requests, time to first review, saved views

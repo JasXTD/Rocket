@@ -286,8 +286,8 @@ impl Budget {
 }
 
 /// A Rust crate root of a package other than its library: `main.rs` beside a library,
-/// `src/bin`, `tests`, `examples`, `benches` and `build.rs`.
-fn rust_roots(folder: &[u8], files: &BTreeSet<Vec<u8>>) -> (Option<Vec<u8>>, Vec<Vec<u8>>) {
+/// `src/bin`, `tests`, `examples`, `benches` and the selected build script.
+fn rust_roots(folder: &[u8], files: &BTreeSet<Vec<u8>>, build: Option<&[u8]>) -> (Option<Vec<u8>>, Vec<Vec<u8>>) {
     let src = packages::join(folder, b"src");
     let lib = packages::join(&src, b"lib.rs");
     let main = packages::join(&src, b"main.rs");
@@ -307,7 +307,7 @@ fn rust_roots(folder: &[u8], files: &BTreeSet<Vec<u8>>) -> (Option<Vec<u8>>, Vec
             || top(f, b"tests")
             || top(f, b"examples")
             || top(f, b"benches")
-            || *f == packages::join(folder, b"build.rs")
+            || Some(f.as_slice()) == build
         {
             others.push(f.clone());
         }
@@ -382,51 +382,35 @@ impl Repository {
                     [packages::join(&f.folder, b"tsconfig.json"), packages::join(&f.folder, b"jsconfig.json")]
                 })).chain(lua_manifests.iter().cloned()),
         );
-        let mut crates = BTreeMap::new();
+        let mut cargo_manifests = BTreeMap::new();
         let mut builds = BTreeMap::new();
         for (path, text) in self.code_texts("read-manifests", &cargo_batch, cancel)? {
-            if let (Some(name), _, build) = cargo::manifest_with_build(&text) {
-                let folder = packages::parent(&path);
-                if let Some(script) = build.and_then(|p| cargo::relative(folder, p.as_bytes()))
-                    && blobs.contains_key(script.as_slice())
-                    && within_package(&script, folder, &blobs)
-                {
-                    builds.insert(folder.to_vec(), script);
-                }
-                crates.insert(folder.to_vec(), name.replace('-', "_"));
+            let folder = packages::parent(&path);
+            let manifest = cargo::manifest(&text, folder);
+            if manifest.name.is_some()
+                && let Some(script) = manifest.build.as_ref().and_then(|p| cargo::relative(folder, p.as_bytes()))
+                && blobs.contains_key(script.as_slice())
+                && within_package(&script, folder, &blobs)
+            {
+                builds.insert(folder.to_vec(), script);
             }
+            cargo_manifests.insert(folder.to_vec(), manifest);
         }
         let small = self.code_texts("read-manifests", &small_batch, cancel)?;
         others.extend(packages::lua(&paths, &lua_manifests, &small, usize::MAX).0);
-        // A crate as `use` lines name it.
-        let crate_names: HashMap<String, Vec<u8>> = crates.iter().map(|(folder, name)| (name.clone(), folder.clone())).collect();
         // How other packages of this snapshot are named from outside them.
-        let mut javascript_names: HashMap<String, Vec<u8>> = HashMap::new();
-        let mut python_names: HashMap<String, Vec<u8>> = HashMap::new();
-        let mut go_modules: Vec<(String, Vec<u8>)> = Vec::new();
-        for f in &others {
+        let mut javascript_names: HashMap<String, Option<Vec<u8>>> = HashMap::new();
+        let python = if others.iter().any(|f| f.language == ModuleLanguage::Python) {
+            python::Modules::new(blobs.keys().copied(), cancel)?
+        } else { python::Modules::default() };
+        let go_modules = golang::Modules::new(&others, &small);
+        for f in others.iter().filter(|f| f.language == ModuleLanguage::JavaScript) {
             let text = f.manifest.as_ref().and_then(|m| small.get(m));
-            match f.language {
-                ModuleLanguage::JavaScript => {
-                    if let Some(name) = text.and_then(|t| packages::json(t)).and_then(|j| j.get("name").and_then(packages::Json::str).map(str::to_string)).filter(|n| !n.is_empty()) {
-                        javascript_names.insert(name, f.folder.clone());
-                    }
-                }
-                ModuleLanguage::Python => {
-                    python_names.entry(String::from_utf8_lossy(packages::file_name(&f.folder)).into_owned()).or_insert_with(|| f.folder.clone());
-                }
-                ModuleLanguage::Go | ModuleLanguage::Rust => {
-                    if let Some(module) = text.and_then(|t| packages::go_module(t)) {
-                        go_modules.push((module, f.folder.clone()));
-                    }
-                }
-                // Java's packages and C#'s namespaces are named by their files, once read.
-                ModuleLanguage::Java | ModuleLanguage::C | ModuleLanguage::CSharp | ModuleLanguage::PowerShell | ModuleLanguage::Bash | ModuleLanguage::Lua | ModuleLanguage::GitHubActions | ModuleLanguage::HtmlCss => {}
+            if let Some(name) = text.and_then(|t| packages::json(t)).and_then(|j| j.get("name").and_then(packages::Json::str).map(str::to_string)).filter(|n| !n.is_empty()) {
+                javascript_names.entry(name).and_modify(|target| *target = None).or_insert_with(|| Some(f.folder.clone()));
             }
         }
-        // Longest module paths first, so a nested module wins over its parent.
-        go_modules.sort_by_key(|m| std::cmp::Reverse(m.0.len()));
-        let mut order: Vec<(Vec<u8>, Option<usize>)> = crates.keys().map(|folder| (folder.clone(), None)).collect();
+        let mut order: Vec<(Vec<u8>, Option<usize>)> = cargo_manifests.iter().filter(|(_, m)| m.name.is_some()).map(|(folder, _)| (folder.clone(), None)).collect();
         order.extend(others.iter().enumerate().map(|(i, f)| (f.folder.clone(), Some(i))));
         order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
         // The packages this read takes, in path order, while they fit its limits.
@@ -468,30 +452,17 @@ impl Repository {
         }
         let mut texts = self.code_texts("read-sources", &batch, cancel)?;
         drop(batch);
+        let selected = |language| planned.iter().filter(|(p, _, _)| p.language == language).map(|(p, _, _)| p.folder.as_slice()).collect();
+        let mut reserve = |n, size| budget.reserve(n, size);
+        let jvm: jvm::Index = self.declaration_index("map-code-links", &others, &selected(ModuleLanguage::Java), &texts, &blobs, &mut reserve, false, cancel)?;
+        let csharp: csharp::Index = self.declaration_index("map-code-links", &others, &selected(ModuleLanguage::CSharp), &texts, &blobs, reserve, false, cancel)?;
         for (path, text) in &texts {
             out.lines.insert(path.clone(), text.lines().count().max(1));
         }
         let known: HashSet<&[u8]> = blobs.keys().copied().collect();
-        let go_folders: HashSet<&[u8]> = blobs.keys().filter(|p| p.ends_with(b".go")).map(|p| packages::parent(p)).collect();
         // A Go package at the top of the snapshot has no folder card: its files stand for it.
-        let top_go: Vec<Vec<u8>> = blobs.keys().filter(|p| packages::parent(p).is_empty() && p.ends_with(b".go") && !p.ends_with(b"_test.go")).map(|p| p.to_vec()).collect();
-        // Every Java package and C# namespace the read files name, by the folder most of
-        // their files are in: an import from another project finds its folder there.
-        let mut java_counts: HashMap<String, BTreeMap<Vec<u8>, usize>> = HashMap::new();
-        let mut csharp_counts: HashMap<String, BTreeMap<Vec<u8>, usize>> = HashMap::new();
-        for (reference, other, _) in &planned {
-            let (Some(i), language) = (other, reference.language) else { continue };
-            let counts = match language {
-                ModuleLanguage::Java => &mut java_counts,
-                ModuleLanguage::CSharp => &mut csharp_counts,
-                _ => continue,
-            };
-            for path in &others[*i].files {
-                let Some(text) = texts.get(path) else { continue };
-                let name = if language == ModuleLanguage::Java { jvm::package_clause(text) } else { csharp::namespace_clause(text) };
-                *counts.entry(name.join(".")).or_default().entry(packages::parent(path).to_vec()).or_default() += 1;
-            }
-        }
+        let top_go: Vec<Vec<u8>> = blobs.keys().copied().filter(|p| packages::parent(p).is_empty() && packages::go_file(p)
+            && !texts.get(*p).is_some_and(|s| golang::build_ignored(s.trim_start_matches('\u{feff}')))).map(<[u8]>::to_vec).collect();
         // Packages no file of this read names (a folder read, or past the read limits) are
         // found by their folders: `b/src/main/java/com/acme/lib` is com.acme.lib, and
         // `src/Shop.Core/Models` Shop.Core.Models, as both languages lay them out.
@@ -521,44 +492,45 @@ impl Repository {
                 .filter_map(|(name, folders)| folders.into_iter().max_by_key(|(dir, n)| (*n, std::cmp::Reverse(dir.len()), std::cmp::Reverse(dir.clone()))).map(|(dir, _)| (name, dir)))
                 .collect()
         };
-        let named = |read: HashMap<String, BTreeMap<Vec<u8>, usize>>, laid_out: HashMap<String, BTreeMap<Vec<u8>, usize>>| {
-            let mut index = main(read);
-            for (name, folder) in main(laid_out) {
-                index.entry(name).or_insert(folder);
-            }
-            index
-        };
-        let (java_packages, csharp_namespaces) = (named(java_counts, java_paths), named(csharp_counts, csharp_paths));
+        let mut java_packages = main(java_paths);
+        java_packages.extend(jvm.folders().filter(|(name, _)| !name.is_empty()).map(|(name, dir)| (name.to_owned(), dir.to_vec())));
+        let mut csharp_namespaces = main(csharp_paths);
+        csharp_namespaces.extend(csharp.folders().filter(|(name, _)| !name.is_empty()).map(|(name, dir)| (name.to_owned(), dir.to_vec())));
         // A Java package or C# namespace at the top has no folder card: its files stand for it.
         let top_files = |keep: fn(&[u8]) -> bool| -> Vec<Vec<u8>> { blobs.keys().filter(|p| packages::parent(p).is_empty() && keep(p)).map(|p| p.to_vec()).collect() };
         let (top_java, top_csharp) = (top_files(packages::java_file), top_files(packages::csharp_file));
         let headers = units::Headers::new(blobs.keys().copied());
         let mut b = Builder::default();
+        jvm.root_cards(&mut b.references);
+        csharp.root_cards(&mut b.references);
         for (reference, other, files) in planned {
             cancel.check()?;
             match other {
                 None => {
-                    let name = &crates[&reference.folder];
+                    let imports = cargo_manifests[&reference.folder].imports(&reference.folder, &cargo_manifests, |dir| {
+                        blobs.contains_key(packages::join(dir, b"Cargo.toml").as_slice())
+                    });
                     let mut read = Read {
                         texts: &mut texts,
                         budget: &mut budget,
                         lines: &mut out.lines,
                         limited: &mut out.sources_limited,
                     };
-                    self.code_rust(&reference.folder, name, builds.get(&reference.folder).map(Vec::as_slice), &files, &crate_names, &blobs, &mut read, &mut b, cancel)?;
+                    self.code_rust(&reference.folder, &imports, builds.get(&reference.folder).map(Vec::as_slice), &files, &blobs, &mut read, &mut b, cancel)?;
                 }
                 Some(i) => {
                     let names = Names {
                         javascript: &javascript_names,
-                        python: &python_names,
+                        python: &python,
                         go: &go_modules,
                         java: &java_packages,
+                        jvm: &jvm,
                         csharp: &csharp_namespaces,
+                        csharp_index: &csharp,
                         top_java: &top_java,
                         top_csharp: &top_csharp,
                         known: &known,
                         headers: &headers,
-                        go_folders: &go_folders,
                         top_go: &top_go,
                     };
                     out.sources_limited |= code_other(&others[i], &small, &names, &blobs, &texts, &mut b, cancel)?;
@@ -578,6 +550,10 @@ impl Repository {
 
     /// The UTF-8 texts of `batch`, one Git process for each BATCH_BYTES of it.
     fn code_texts(&self, step: &'static str, batch: &[(Vec<u8>, ObjectId, usize)], cancel: &CancellationToken) -> Result<BTreeMap<Vec<u8>, String>> {
+        self.source_texts("map-code-links", step, batch, cancel)
+    }
+
+    fn source_texts(&self, op: &'static str, step: &'static str, batch: &[(Vec<u8>, ObjectId, usize)], cancel: &CancellationToken) -> Result<BTreeMap<Vec<u8>, String>> {
         let mut out = BTreeMap::new();
         let mut start = 0;
         while start < batch.len() {
@@ -590,7 +566,7 @@ impl Repository {
             }
             let part = &batch[start..end];
             let input = part.iter().flat_map(|(_, id, _)| id.as_str().bytes().chain(Some(b'\n'))).collect();
-            let read = self.runner.step("map-code-links", step, || self.map_read(&args(&["cat-file", "--batch", "--buffer"]), input, cancel))?;
+            let read = self.runner.step(op, step, || self.map_read(&args(&["cat-file", "--batch", "--buffer"]), input, cancel))?;
             for ((path, _, _), blob) in part.iter().zip(parse_blobs(&read, part, cancel)?) {
                 if let Some(text) = source_text(path, blob) {
                     out.insert(path.clone(), text);
@@ -599,6 +575,47 @@ impl Repository {
             start = end;
         }
         Ok(out)
+    }
+
+    /// Read sibling declarations out of the same snapshot budget.
+    /// Selected projects already have their source and take priority.
+    pub(super) fn declaration_index<I: packages::DeclarationIndex>(
+        &self, op: &'static str, groups: &[packages::Found], selected: &HashSet<&[u8]>,
+        texts: &BTreeMap<Vec<u8>, String>, blobs: &BTreeMap<&[u8], (ObjectId, usize)>,
+        mut reserve: impl FnMut(usize, usize) -> bool, mut incomplete: bool, cancel: &CancellationToken,
+    ) -> Result<I> {
+        let mut index = I::default();
+        if selected.is_empty() { return Ok(index); }
+        let projects = || groups.iter().filter(|f| f.language == I::LANGUAGE);
+        for group in projects().filter(|g| selected.contains(g.folder.as_slice())) {
+            incomplete |= group.files.iter().any(|p| blobs.get(p.as_slice()).is_none_or(|(_, size)| *size > FILE_BYTES));
+            index.add_project(&group.folder, &group.files, texts, true, cancel)?;
+        }
+        if incomplete { index.mark_incomplete(); return Ok(index); }
+        if !index.has_imports() { return Ok(index); }
+        let others = || projects().filter(|g| !selected.contains(g.folder.as_slice()));
+        let paths = || others().flat_map(|g| &g.files);
+        // A partial sibling scan cannot establish a unique cross-project owner.
+        let (mut count, mut bytes) = (0, 0);
+        for path in paths() {
+            cancel.check()?;
+            let Some((_, size)) = blobs.get(path.as_slice()).filter(|(_, size)| *size <= FILE_BYTES) else {
+                index.mark_incomplete();
+                return Ok(index);
+            };
+            count += 1;
+            bytes += size;
+        }
+        if !reserve(count, bytes) {
+            index.mark_incomplete();
+            return Ok(index);
+        }
+        let batch: Batch = paths().filter_map(|p| readable(blobs, p)).collect();
+        let siblings = self.source_texts(op, I::READ_STEP, &batch, cancel)?;
+        for group in others() {
+            index.add_project(&group.folder, &group.files, &siblings, false, cancel)?;
+        }
+        Ok(index)
     }
 
     /// The first CODEOWNERS file found, applied to every file.
@@ -661,30 +678,30 @@ impl Repository {
     fn code_rust(
         &self,
         folder: &[u8],
-        name: &str,
+        imports: &cargo::Imports<'_>,
         build: Option<&[u8]>,
         files: &BTreeSet<Vec<u8>>,
-        crate_names: &HashMap<String, Vec<u8>>,
         blobs: &BTreeMap<&[u8], (ObjectId, usize)>,
         read: &mut Read,
         b: &mut Builder,
         cancel: &CancellationToken,
     ) -> Result<()> {
-        let mut facts: HashMap<Vec<u8>, rust::Facts> = HashMap::new();
-        for path in files {
-            cancel.check()?;
-            if let Some(text) = read.texts.get(path) {
-                facts.insert(path.clone(), rust::read_with_budget(text, &mut read.budget.rust));
-            }
-        }
-        let known = |p: &[u8]| blobs.contains_key(p);
-        let (library, others) = rust_roots(folder, files);
-        let mut roots: Vec<Vec<u8>> = library.iter().cloned().collect();
-        roots.extend(others);
         let native = match build {
             Some(script) => self.native_definitions(folder, script, blobs, read, cancel)?,
             None => BTreeMap::new(),
         };
+        let native_calls = native.values().any(Option::is_some);
+        let mut facts: HashMap<Vec<u8>, rust::Facts> = HashMap::new();
+        for path in files {
+            cancel.check()?;
+            if let Some(text) = read.texts.get(path) {
+                facts.insert(path.clone(), rust::read_for_build(text, &mut read.budget.rust, native_calls));
+            }
+        }
+        let known = |p: &[u8]| blobs.contains_key(p);
+        let (library, others) = rust_roots(folder, files, build);
+        let mut roots: Vec<Vec<u8>> = library.iter().cloned().collect();
+        roots.extend(others);
         for root in &roots {
             cancel.check()?;
             if !facts.contains_key(root) {
@@ -700,7 +717,7 @@ impl Repository {
                         continue;
                     }
                     if let Some(text) = read.texts.get(&path) {
-                        facts.insert(path.clone(), rust::read_with_budget(text, &mut read.budget.rust));
+                        facts.insert(path.clone(), rust::read_for_build(text, &mut read.budget.rust, native_calls));
                         found = true;
                     } else if let Some(entry) = readable(blobs, &path) {
                         if read.budget.reserve(1, entry.2) {
@@ -713,7 +730,7 @@ impl Repository {
                 if !missing.is_empty() {
                     for (path, text) in self.code_texts("read-sources", &missing, cancel)? {
                         read.lines.insert(path.clone(), text.lines().count().max(1));
-                        facts.insert(path.clone(), rust::read_with_budget(&text, &mut read.budget.rust));
+                        facts.insert(path.clone(), rust::read_for_build(&text, &mut read.budget.rust, native_calls));
                         read.texts.insert(path, text);
                         found = true;
                     }
@@ -723,43 +740,36 @@ impl Repository {
                 }
                 (crate_modules, wanted) = modules::tree(root, &facts, &known);
             }
-            let found = modules::links(&crate_modules, &facts, &known, cancel, |from, to, line, kind| {
-                b.references.add(&crate_modules[from].file, &crate_modules[to].file, line, kind);
-            })?;
-            if !native.is_empty() && Some(root.as_slice()) != build && root != &packages::join(folder, b"build.rs") {
-                for (m, module) in crate_modules.iter().enumerate() {
-                    cancel.check()?;
-                    if let Some(f) = facts.get(&module.file) {
-                        let declared = f.native.iter().map(|(_, _, symbol)| symbol);
-                        let used = found.native.range((m, String::new())..).take_while(|(at, _)| *at == m).map(|(_, symbol)| symbol);
-                        for symbol in declared.chain(used) {
-                            if let Some(Some(file)) = native.get(symbol) {
-                                b.link(&module.file, false, file, false, [symbol.clone()]);
-                            }
+            let is_build = Some(root.as_slice()) == build;
+            let found = modules::links(&crate_modules, &facts, &known, cancel, |from, target| {
+                let source = &crate_modules[from].file;
+                match target {
+                    modules::Reference::Module(to, site, kind) => b.references.add(source, &crate_modules[to].file, site, kind),
+                    modules::Reference::Native(symbol, site) if !is_build => {
+                        if let Some(Some(file)) = native.get(symbol)
+                            && b.link(source, false, file, false, [symbol.to_owned()])
+                            && let Some((site, kind)) = site
+                        {
+                            b.references.add(source, file, site, kind);
                         }
                     }
+                    _ => {}
                 }
-            }
+            })?;
             for ((from, to), names) in found.uses {
                 b.link(&crate_modules[from].file, false, &crate_modules[to].file, false, names);
             }
+            let own_library = library.as_deref().filter(|&lib| lib != root.as_slice());
             for (m, names) in found.outside {
-                for used in names {
-                    let Some(target) = crate_names.get(&used) else { continue };
-                    if used == name {
-                        // A test, example or program using its own package's library.
-                        if let Some(lib) = &library
-                            && Some(root) != library.as_ref()
-                        {
-                            b.link(&crate_modules[m].file, false, lib, false, [used.clone()]);
+                let source = &crate_modules[m].file;
+                for (name, sites) in names {
+                    if let Some((target, folder)) = imports.target(&name, is_build, own_library, known)
+                        && b.link(source, false, target, folder, [name])
+                    {
+                        for u in sites {
+                            cancel.check()?;
+                            b.references.add(source, target, u.site, u.kind);
                         }
-                    } else if target.is_empty() {
-                        // A package at the top has no folder card: its library stands for it.
-                        if let Some(lib) = [&b"src/lib.rs"[..], b"src/main.rs"].into_iter().find(|p| blobs.contains_key(*p)) {
-                            b.link(&crate_modules[m].file, false, lib, false, [used.clone()]);
-                        }
-                    } else {
-                        b.link(&crate_modules[m].file, false, target, true, [used.clone()]);
                     }
                 }
             }
@@ -885,23 +895,37 @@ fn code_other(
     b: &mut Builder,
     cancel: &CancellationToken,
 ) -> Result<bool> {
-    let own: BTreeMap<Vec<u8>, String> = f.files.iter().filter_map(|p| texts.get(p).map(|t| (p.clone(), t.clone()))).collect();
-    let module = names.go.iter().find(|(_, folder)| *folder == f.folder).map(|(m, _)| m.clone()).unwrap_or_default();
+    let own = if matches!(f.language, ModuleLanguage::Java | ModuleLanguage::CSharp) { BTreeMap::new() } else {
+        f.files.iter().filter_map(|p| texts.get(p).map(|t| (p.clone(), t.clone()))).collect()
+    };
     let built = match f.language {
         ModuleLanguage::JavaScript => {
             let configs = [packages::join(&f.folder, b"tsconfig.json"), packages::join(&f.folder, b"jsconfig.json")];
             let aliases = configs.iter().find_map(|c| small.get(c)).map(|text| packages::aliases(text, &f.folder)).unwrap_or_default();
-            units::javascript(&f.folder, &own, names.known, &aliases, cancel)?
+            units::javascript(f, &own, names.known, &aliases, cancel, |from, name, file, import| {
+                let (to, folder) = if file {
+                    (name.as_bytes(), false)
+                } else {
+                    let Some(target) = names.javascript.get(name).and_then(Option::as_ref).filter(|t| **t != f.folder) else { return };
+                    // The repository root has no folder card.
+                    if target.is_empty() { (b"package.json".as_slice(), false) } else { (target.as_slice(), true) }
+                };
+                if b.link(from, false, to, folder, [name.to_owned()]) {
+                    b.references.add(from, to, import.site, import.kind);
+                }
+            })?
         }
-        ModuleLanguage::Python => units::python(&f.folder, f.manifest.is_some(), &own, cancel)?,
-        ModuleLanguage::Java => units::java(&own, &f.files, cancel)?,
+        ModuleLanguage::Python => units::python(f, &own, names.python, cancel)?,
+        ModuleLanguage::Java => units::java(names.jvm, &f.folder, &f.files, cancel)?,
         ModuleLanguage::C => units::c(&f.folder, &own, &f.files, names.known, names.headers, cancel)?,
-        ModuleLanguage::CSharp => units::csharp(&own, cancel)?,
+        ModuleLanguage::CSharp => units::csharp(names.csharp_index, &f.folder, &f.files, cancel)?,
         ModuleLanguage::Lua => units::lua(f, &own, cancel)?,
         ModuleLanguage::GitHubActions | ModuleLanguage::HtmlCss => units::file_dependencies(f, &own, names.known, cancel)?,
         ModuleLanguage::PowerShell | ModuleLanguage::Bash => units::scripts(f.language, &f.folder, &own, names.known, cancel)?,
-        ModuleLanguage::Go | ModuleLanguage::Rust => units::go(&f.folder, &module, &own, &f.files, cancel)?,
+        ModuleLanguage::Go | ModuleLanguage::Rust => units::go(&f.folder, names.go.name(&f.folder), &own, &f.files, names.go, cancel)?,
     };
+    b.references.merge(built.package_references);
+    b.references.limited |= built.sites_limited;
     // A unit is a file, or a folder for a Go or Java package and a C# namespace. The
     // top folder has no card, so a package there stands as its files.
     let ends = |path: &[u8]| -> Vec<(Vec<u8>, bool)> {
@@ -928,41 +952,44 @@ fn code_other(
             }
         }
     }
+    // JavaScript cross-project links were recorded with their individual import locations.
+    if f.language == ModuleLanguage::JavaScript { return Ok(built.limited); }
+    for (caller, targets) in &built.external_files {
+        let from = &built.units[*caller].path;
+        for (target, sites) in targets {
+            let folder = !blobs.contains_key(target.as_slice());
+            if b.link(from, false, target, folder, [String::from_utf8_lossy(target).into_owned()]) {
+                for &(location, kind) in sites { b.references.add(from, target, location, kind); }
+            }
+        }
+    }
     for (u, outside) in &built.outside {
         let from = ends(&built.units[*u].path);
         for name in outside {
-            // A relative import or an include into another project names the file itself.
-            if matches!(f.language, ModuleLanguage::JavaScript | ModuleLanguage::C | ModuleLanguage::PowerShell | ModuleLanguage::Bash) && names.known.contains(name.as_bytes()) {
-                for (a, a_folder) in &from {
-                    b.link(a, *a_folder, name.as_bytes(), false, [name.clone()]);
-                }
-                continue;
-            }
             // A package or namespace by its whole name: a shorter one is a parent, and
             // `com.acme.payments` from a library is no part of `com.acme`.
-            let target: Option<Vec<u8>> = match f.language {
-                ModuleLanguage::JavaScript => names.javascript.get(name).cloned(),
-                ModuleLanguage::Python => names.python.get(name.split('.').next().unwrap_or_default()).cloned(),
+            let known = built.outside_folders.get(u).and_then(|ns| ns.get(name));
+            let fallback = || match f.language {
                 ModuleLanguage::Java => names.java.get(name).cloned(),
                 ModuleLanguage::CSharp => names.csharp.get(name).cloned(),
-                ModuleLanguage::C | ModuleLanguage::PowerShell | ModuleLanguage::Bash | ModuleLanguage::Lua | ModuleLanguage::GitHubActions | ModuleLanguage::HtmlCss => None,
-                ModuleLanguage::Go | ModuleLanguage::Rust => names.go.iter().find(|(m, _)| name == m || name.starts_with(&format!("{m}/"))).map(|(m, folder)| {
-                    let rest = name[m.len()..].trim_start_matches('/');
-                    let package = if rest.is_empty() { folder.clone() } else { packages::join(folder, rest.as_bytes()) };
-                    // The package's own folder when it holds Go files, else the module's.
-                    if names.go_folders.contains(package.as_slice()) { package } else { folder.clone() }
-                }),
+                ModuleLanguage::JavaScript | ModuleLanguage::Python | ModuleLanguage::C | ModuleLanguage::PowerShell | ModuleLanguage::Bash | ModuleLanguage::Lua | ModuleLanguage::GitHubActions | ModuleLanguage::HtmlCss => None,
+                ModuleLanguage::Go | ModuleLanguage::Rust => names.go.resolve(name).map(|(root, package)| package.unwrap_or_else(|| root.to_vec())),
             };
-            let Some(target) = target.filter(|t| *t != f.folder) else { continue };
-            // A package at the top has no card: its package.json, or its files.
-            let targets = match (target.is_empty(), f.language) {
+            let folders: Vec<_> = match known {
+                Some(dirs) => dirs.iter().cloned().collect(),
+                None => fallback().filter(|t| *t != f.folder).into_iter().collect(),
+            };
+            // Root packages use their file cards. When a declaration resolved the
+            // target, keep that namespace even if a sibling declares the same name.
+            let targets = folders.into_iter().flat_map(|target| match (target.is_empty(), f.language) {
                 (false, _) => vec![(target, true)],
-                (true, ModuleLanguage::JavaScript) => vec![(b"package.json".to_vec(), false)],
+                (true, ModuleLanguage::Java | ModuleLanguage::CSharp) if known.is_some() =>
+                    b.references.root_named_files(f.language, name).map(|p| (p.to_vec(), false)).collect(),
                 (true, ModuleLanguage::Go) => names.top_go.iter().map(|p| (p.clone(), false)).collect(),
                 (true, ModuleLanguage::Java) => names.top_java.iter().map(|p| (p.clone(), false)).collect(),
                 (true, ModuleLanguage::CSharp) => names.top_csharp.iter().map(|p| (p.clone(), false)).collect(),
                 (true, _) => Vec::new(),
-            };
+            }).collect::<Vec<_>>();
             for (a, a_folder) in &from {
                 for (z, z_folder) in &targets {
                     b.link(a, *a_folder, z, *z_folder, [name.clone()]);
@@ -974,12 +1001,14 @@ fn code_other(
 }
 
 struct Names<'a> {
-    javascript: &'a HashMap<String, Vec<u8>>,
-    python: &'a HashMap<String, Vec<u8>>,
-    go: &'a [(String, Vec<u8>)],
+    javascript: &'a HashMap<String, Option<Vec<u8>>>,
+    python: &'a python::Modules<'a>,
+    go: &'a golang::Modules<'a>,
     /// Java's packages and C#'s namespaces, by the folder most of their files are in.
     java: &'a HashMap<String, Vec<u8>>,
+    jvm: &'a jvm::Index,
     csharp: &'a HashMap<String, Vec<u8>>,
+    csharp_index: &'a csharp::Index,
     /// The Java and Kotlin files, and the C# files, at the top, which stand for a package
     /// or namespace there.
     top_java: &'a [Vec<u8>],
@@ -988,8 +1017,6 @@ struct Names<'a> {
     known: &'a HashSet<&'a [u8]>,
     /// The C and C++ files by name, for includes.
     headers: &'a units::Headers,
-    /// Folders holding Go files.
-    go_folders: &'a HashSet<&'a [u8]>,
     /// The Go files of a package at the top, which stand for it.
     top_go: &'a [Vec<u8>],
 }

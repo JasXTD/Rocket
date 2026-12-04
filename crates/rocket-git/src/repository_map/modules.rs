@@ -2,6 +2,7 @@
 //! committed files of the snapshot. Files are read as text (see `rust.rs`): nothing is
 //! compiled, no build script or macro runs, and other packages are not followed.
 use super::rust::{self, Facts};
+use super::references::SourceLocation;
 use super::*;
 use std::collections::HashSet;
 
@@ -119,16 +120,27 @@ pub(super) fn tree(
 
 /// A name found in this crate: the module whose file holds it, and whether the item
 /// itself was seen (a module, or an item its file declares or re-exports).
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Found {
-    At(usize, String, bool),
+    Module(usize, Vec<String>),
+    At(usize, String, ItemStatus),
     Native(usize, String, String),
-    Outside,
+    Unresolved,
+    /// The crate supplying this name. Cargo determines whether it has a local path.
+    Outside(String),
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ItemStatus { Unknown, Declared, Pattern }
+
+impl Found {
+    fn known(&self) -> bool {
+        matches!(self, Self::Module(..) | Self::Native(..) | Self::At(_, _, ItemStatus::Declared | ItemStatus::Pattern))
+    }
 }
 struct Index<'a> {
     modules: HashMap<Vec<String>, usize>,
     inline: HashMap<Vec<String>, usize>,
-    items: HashMap<Vec<String>, HashSet<&'a str>>,
+    items: HashMap<Vec<String>, HashMap<&'a str, ItemStatus>>,
     native: HashMap<Vec<String>, HashMap<&'a str, Option<&'a str>>>,
     uses: HashMap<Vec<String>, Vec<&'a rust::Use>>,
     /// Finished searches by module and name: many files ask for the same names.
@@ -155,16 +167,18 @@ impl<'a> Index<'a> {
             for chain in &f.inline {
                 index.inline.entry(within(m, chain)).or_insert(i);
             }
-            for (chain, name) in &f.items {
-                index.items.entry(within(m, chain)).or_default().insert(name.as_str());
+            for item in &f.items {
+                let status = if item.pattern { ItemStatus::Pattern } else { ItemStatus::Declared };
+                index.items.entry(within(m, &item.chain)).or_default().insert(&item.name, status);
             }
-            for (chain, binding, symbol) in &f.native {
-                let names = index.native.entry(within(m, chain)).or_default();
-                names.entry(binding).and_modify(|entry| {
-                    if *entry != Some(symbol.as_str()) { *entry = None; }
-                }).or_insert(Some(symbol));
+            for decl in &f.native {
+                let names = index.native.entry(within(m, &decl.chain)).or_default();
+                let symbol = decl.symbol.as_deref();
+                names.entry(&decl.binding).and_modify(|entry| {
+                    if *entry != symbol { *entry = None; }
+                }).or_insert(symbol);
             }
-            for u in &f.uses {
+            for u in f.uses.iter().filter(|u| u.block == 0) {
                 index.uses.entry(within(m, &u.chain)).or_default().push(u);
             }
         }
@@ -218,13 +232,14 @@ impl<'a> Index<'a> {
         }
         let uses = self.uses.get(module).map(Vec::as_slice).unwrap_or_default();
         for u in uses.iter().filter(|u| !u.glob) {
-            if u.alias.as_deref().or(u.segments.last().map(String::as_str)) != Some(name) {
+            if u.binding() != Some(name) || u.segments.first().is_some_and(|first| first == name) {
                 continue;
             }
             let (found, used) = self.module(&u.segments, module)?;
             let whole = used == u.segments.len() || used + 1 == u.segments.len() && u.segments[used] == "self";
             return whole.then_some(found);
         }
+        let mut candidate = None;
         for u in uses.iter().filter(|u| u.glob) {
             let Some((glob, used)) = self.module(&u.segments, module) else { continue };
             if used < u.segments.len() || glob == module {
@@ -232,37 +247,59 @@ impl<'a> Index<'a> {
             }
             let mut child = glob.clone();
             child.push(name.to_owned());
-            if self.exists(&child) {
-                return Some(child);
-            }
-            if let Some(found) = self.imported(name, &glob, depth + 1, seen) {
-                return Some(found);
+            let found = if self.exists(&child) { Some(child) } else { self.imported(name, &glob, depth + 1, seen) };
+            if let Some(found) = found {
+                if candidate.as_ref().is_some_and(|other| other != &found) { return None; }
+                candidate = Some(found);
             }
         }
-        None
+        candidate
     }
     /// The module a path names, following as many module segments as it can.
     fn module(&self, segments: &[String], current: &[String]) -> Option<(Vec<String>, usize)> {
-        let (mut base, mut i) = self.start(segments, current)?;
+        Some(self.descend(segments, self.start(segments, current)?))
+    }
+    fn descend(&self, segments: &[String], (mut base, mut i): (Vec<String>, usize)) -> (Vec<String>, usize) {
         while let Some(next) = segments.get(i) {
-            let mut child = base.clone();
-            child.push(next.clone());
-            if !self.exists(&child) {
+            base.push(next.clone());
+            if !self.exists(&base) {
+                base.pop();
                 break;
             }
-            base = child;
             i += 1;
         }
-        Some((base, i))
+        (base, i)
     }
-    fn resolve(&self, segments: &[String], current: &[String], depth: usize) -> Option<Found> {
-        let (base, i) = self.module(segments, current)?;
-        match segments.get(i).map(String::as_str) {
-            None | Some("self") => {
-                let name = base.last().cloned().unwrap_or_else(|| "crate".into());
-                Some(Found::At(self.owner(&base)?, name, true))
+    /// Return the written segment naming the resolved module or item. In
+    /// `model::Panel::new` the index can locate `Panel`, including through a re-export.
+    fn resolve(&self, segments: &[String], current: &[String], depth: usize) -> Option<(Found, usize)> {
+        let first = segments.first()?;
+        if first.is_empty() {
+            return Some((Found::Outside(segments.get(1)?.clone()), 1));
+        }
+        if let Some(start) = self.start(segments, current) {
+            return self.resolve_from(segments, start, depth);
+        }
+        if depth > 6 || matches!(first.as_str(), "crate" | "self" | "super") { return None; }
+        // A type alias can start an associated path. An unbound initial name can
+        // name a crate, whose committed Cargo dependency is checked by the caller.
+        let found = match self.find(current, first, depth) {
+            Found::At(_, name, ItemStatus::Unknown) => Found::Outside(name),
+            found => found,
+        };
+        Some((found, 0))
+    }
+    fn resolve_from(&self, segments: &[String], mut start: (Vec<String>, usize), depth: usize) -> Option<(Found, usize)> {
+        loop {
+            let (base, i) = self.descend(segments, start);
+            let found = match segments.get(i).map(String::as_str) {
+                None | Some("self") => Found::Module(self.owner(&base)?, base),
+                Some(name) => self.find(&base, name, depth),
+            };
+            match found {
+                Found::Module(_, alias) if i + 1 < segments.len() => start = (alias, i + 1),
+                _ => return Some((found, i.min(segments.len() - 1))),
             }
-            Some(name) => Some(self.find(&base, name, depth)),
         }
     }
     fn find(&self, module: &[String], name: &str, depth: usize) -> Found {
@@ -283,87 +320,200 @@ impl<'a> Index<'a> {
     /// lines can lead back to a module already searched.
     fn search(&self, module: &[String], name: &str, depth: usize, seen: &mut HashSet<Vec<String>>) -> Found {
         let owner = self.owner(module).unwrap_or(0);
-        if self.items.get(module).is_some_and(|names| names.contains(name)) {
-            return Found::At(owner, name.into(), true);
+        if let Some(&status) = self.items.get(module).and_then(|items| items.get(name)) {
+            return Found::At(owner, name.into(), status);
         }
         if let Some(symbol) = self.native.get(module).and_then(|names| names.get(name)) {
             return match symbol {
                 Some(symbol) => Found::Native(owner, name.into(), (*symbol).into()),
-                None => Found::At(owner, name.into(), true),
+                None => Found::At(owner, name.into(), ItemStatus::Declared),
             };
         }
         if depth > 6 || !seen.insert(module.to_vec()) {
-            return Found::At(owner, name.into(), false);
+            return Found::At(owner, name.into(), ItemStatus::Unknown);
         }
         let uses = self.uses.get(module).map(Vec::as_slice).unwrap_or_default();
+        let mut imports_own_name = false;
         for u in uses.iter().filter(|u| !u.glob) {
-            let shown = u.alias.as_deref().or(u.segments.last().map(String::as_str));
-            if shown == Some(name) {
+            if u.binding() == Some(name) {
+                // A use can bind the name it starts with (`use dep;`, `use dep::dep;`).
+                // Look past that binding when identifying the crate on its right-hand side.
+                if u.segments.first().is_some_and(|first| first == name) && self.start(&u.segments, module).is_none() {
+                    imports_own_name = true;
+                    continue;
+                }
                 return match self.resolve(&u.segments, module, depth + 1) {
-                    Some(found) => found,
-                    None => Found::Outside,
+                    Some((Found::At(_, _, ItemStatus::Unknown), _)) | None => Found::Unresolved,
+                    Some((found, _)) => found,
                 };
             }
         }
+        let mut candidate = None;
         for u in uses.iter().filter(|u| u.glob) {
             let Some((glob, used)) = self.module(&u.segments, module) else { continue };
             if used < u.segments.len() || glob == module {
                 continue;
             }
-            match self.search(&glob, name, depth + 1, seen) {
-                found @ (Found::At(_, _, true) | Found::Native(..) | Found::Outside) => return found,
-                Found::At(..) => {}
+            let found = self.search(&glob, name, depth + 1, seen);
+            if !matches!(found, Found::At(_, _, ItemStatus::Unknown)) {
+                if candidate.as_ref().is_some_and(|other| other != &found) { return Found::Unresolved; }
+                candidate = Some(found);
             }
         }
-        Found::At(owner, name.into(), false)
+        candidate.unwrap_or_else(|| if imports_own_name { Found::Outside(name.into()) } else { Found::At(owner, name.into(), ItemStatus::Unknown) })
+    }
+}
+
+/// Imports inside a function or nested block are visible only within that block.
+/// Module-level imports and re-exports continue to use the crate-wide index.
+struct BlockImports<'a> {
+    file: &'a Facts,
+    named: HashMap<(usize, &'a str), Option<usize>>,
+    globs: HashMap<usize, Vec<usize>>,
+}
+struct ImportSearch {
+    active: Vec<usize>,
+    remaining: usize,
+}
+
+impl<'a> BlockImports<'a> {
+    fn new(file: &'a Facts) -> Self {
+        let mut this = Self { file, named: HashMap::new(), globs: HashMap::new() };
+        for (i, u) in file.uses.iter().enumerate().filter(|(_, u)| u.block != 0) {
+            if u.glob {
+                this.globs.entry(u.block).or_default().push(i);
+            } else if let Some(name) = u.binding() {
+                this.named.entry((u.block, name)).and_modify(|owner| *owner = None).or_insert(Some(i));
+            }
+        }
+        this
+    }
+
+    fn resolve(&self, index: &Index, current: &[String], segments: &[String], block: usize) -> Option<(Found, usize)> {
+        self.binding(index, current, segments, block, false)
+    }
+
+    fn binding(&self, index: &Index, current: &[String], segments: &[String], block: usize, only_globs: bool) -> Option<(Found, usize)> {
+        // Bound branching through nested glob imports. An incomplete lookup cannot identify an owner.
+        let mut search = ImportSearch { active: Vec::new(), remaining: 64 };
+        let found = self.lookup(index, current, segments, block, &mut search, only_globs);
+        if search.remaining == 0 { None } else { found }
+    }
+
+    fn lookup(&self, index: &Index, current: &[String], segments: &[String], mut block: usize,
+        search: &mut ImportSearch, only_globs: bool) -> Option<(Found, usize)>
+    {
+        let first = segments.first()?.as_str();
+        if matches!(first, "" | "crate" | "self" | "super") { return index.resolve(segments, current, 0); }
+        while block != 0 && !(self.named.is_empty() && self.globs.is_empty()) {
+            let through = |i: usize, search: &mut ImportSearch| {
+                if search.remaining == 0 { return None; }
+                search.remaining -= 1;
+                let u = &self.file.uses[i];
+                search.active.push(i);
+                let result = self.lookup(index, current, u.prefix(), block, search, false);
+                search.active.pop();
+                match result?.0 {
+                    Found::Module(_, base) => index.resolve_from(segments, (base, usize::from(!u.glob)), 0),
+                    item if !u.glob => Some((item, 0)),
+                    _ => None,
+                }
+            };
+            if let Some(entry) = self.named.get(&(block, first)) {
+                if only_globs { return None; }
+                let i = (*entry)?;
+                if !search.active.contains(&i) { return through(i, search); }
+                if search.active.last() != Some(&i) { return None; }
+            }
+            let mut candidate = None;
+            for &i in self.globs.get(&block).into_iter().flatten() {
+                if !search.active.contains(&i)
+                    && let Some(found) = through(i, search) && (found.0.known() || matches!(found.0, Found::Outside(_)))
+                {
+                    if candidate.as_ref().is_some_and(|other| other != &found) { return None; }
+                    candidate = Some(found);
+                }
+            }
+            if candidate.is_some() { return candidate; }
+            block = self.file.block_parents[block - 1];
+        }
+        if only_globs {
+            let imports = index.uses.get(current)?;
+            if !imports.iter().any(|u| u.glob) || imports.iter().any(|u| !u.glob && u.binding() == Some(first))
+                || index.items.get(current).is_some_and(|own| own.contains_key(first))
+                || index.native.get(current).is_some_and(|own| own.contains_key(first)) {
+                return None;
+            }
+            return Some((index.find(current, first, 0), 0));
+        }
+        index.resolve(segments, current, 0)
     }
 }
 
 /// Which module's file uses which, with the names it uses, and how many paths into
 /// the crate were followed and how many of those ended at a module but no known item;
 /// also the other crates each module's `use` lines name.
-pub(super) struct Links {
+pub(super) struct Links<'a> {
     pub uses: BTreeMap<(usize, usize), BTreeSet<String>>,
-    pub native: BTreeSet<(usize, String)>,
     pub followed: usize,
     pub unknown: usize,
-    pub outside: BTreeMap<usize, BTreeSet<String>>,
+    /// Written imports grouped by calling module and external crate. The parser owns the spans.
+    pub outside: BTreeMap<usize, BTreeMap<String, Vec<&'a rust::Use>>>,
 }
-pub(super) fn links(
-    modules: &[Module], facts: &HashMap<Vec<u8>, Facts>, known: &dyn Fn(&[u8]) -> bool, cancel: &CancellationToken,
-    mut reference: impl FnMut(usize, usize, super::references::SourceLocation, &'static str),
-) -> Result<Links> {
+pub(super) enum Reference<'a> {
+    Module(usize, SourceLocation, &'static str),
+    /// The native build owns the target lookup. Imports and other non-call uses
+    /// still contribute their symbol to the arrow without a call location.
+    Native(&'a str, Option<(SourceLocation, &'static str)>),
+}
+
+impl Links<'_> {
+    fn add(&mut self, from: usize, found: Found, call: Option<SourceLocation>,
+        reference: &mut impl FnMut(usize, Reference<'_>)) -> Option<usize>
+    {
+        let (to, name, known) = match found {
+            Found::Module(to, mut path) => (to, path.pop().unwrap_or_else(|| "crate".into()), true),
+            Found::At(to, name, status) => (to, name, status != ItemStatus::Unknown),
+            Found::Native(to, binding, symbol) => {
+                reference(from, Reference::Native(&symbol, call.map(|s| (s, "native call"))));
+                (to, binding, true)
+            }
+            Found::Outside(_) | Found::Unresolved => return None,
+        };
+        self.followed += 1;
+        if !known { self.unknown += 1; }
+        if from != to { self.uses.entry((from, to)).or_default().insert(name); }
+        (known && from != to).then_some(to)
+    }
+}
+
+pub(super) fn links<'a>(
+    modules: &[Module], facts: &'a HashMap<Vec<u8>, Facts>, known: &dyn Fn(&[u8]) -> bool, cancel: &CancellationToken,
+    mut reference: impl FnMut(usize, Reference<'_>),
+) -> Result<Links<'a>> {
     let index = Index::new(modules, facts);
+    // Bare identifiers also include local variables. Only declared or imported names
+    // can produce a link, and aliases use the spelling in the consuming file.
+    let glob_names: HashSet<&str> = if facts.values().any(|f| !f.glob_uses.is_empty()) {
+        index.items.values().flat_map(|items| items.keys().copied()).chain(index.uses.values().flatten().filter_map(|u| u.binding()))
+            .chain(index.native.values().flat_map(|ns| ns.keys().copied())).collect()
+    } else { HashSet::new() };
     let by_file: HashMap<&[u8], usize> = modules.iter().enumerate().map(|(i, m)| (m.file.as_slice(), i)).collect();
     let mut out = Links {
         uses: BTreeMap::new(),
-        native: BTreeSet::new(),
         followed: 0,
         unknown: 0,
         outside: BTreeMap::new(),
     };
-    let add = |from: usize, found: Found, out: &mut Links| {
-        let (to, name, known) = match found {
-            Found::At(to, name, known) => (to, name, known),
-            Found::Native(to, binding, symbol) => {
-                out.native.insert((from, symbol));
-                (to, binding, true)
-            }
-            Found::Outside => return None,
-        };
-        out.followed += 1;
-        if !known {
-            out.unknown += 1;
-        }
-        if from != to {
-            out.uses.entry((from, to)).or_default().insert(name);
-        }
-        (known && from != to).then_some(to)
-    };
     for (m, module) in modules.iter().enumerate() {
         cancel.check()?;
         let Some(f) = facts.get(&module.file) else { continue };
+        let block_imports = BlockImports::new(f);
         let within = |chain: &[String]| [module.path.as_slice(), chain].concat();
+        for decl in &f.native {
+            cancel.check()?;
+            if let Some(symbol) = &decl.symbol { reference(m, Reference::Native(symbol, Some((decl.site, "extern fn")))); }
+        }
         for d in &f.declarations {
             cancel.check()?;
             let candidates = module.declaration_files(d);
@@ -372,62 +522,72 @@ pub(super) fn links(
             if let Some((path, _)) = present.next() && present.next().is_none()
                 && let Some(&to) = by_file.get(path.as_slice()) && m != to
             {
-                reference(m, to, d.site, "mod");
+                reference(m, Reference::Module(to, d.site, "mod"));
             }
         }
-        for u in f.uses.iter().filter(|u| !u.glob) {
-            if let Some(found) = index.resolve(&u.segments, &within(&u.chain), 0)
-                && let Some(to) = add(m, found, &mut out)
-            {
-                reference(m, to, u.site, u.kind);
-            }
-        }
-        // `use std::…`, `use egui::…`: a first name that is no module or item here is a crate.
         for u in &f.uses {
+            cancel.check()?;
             let current = within(&u.chain);
-            let Some(first) = u.segments.first() else { continue };
-            let krate = if first.is_empty() {
-                // `use ::serde::X` names the crate after the leading `::`.
-                match u.segments.get(1).filter(|k| !k.is_empty()) {
-                    Some(k) => k,
-                    None => continue,
+            let Some((found, _)) = block_imports.resolve(&index, &current, &u.segments, u.block) else { continue };
+            if let Found::Outside(name) = found {
+                let names = out.outside.entry(m).or_default();
+                if names.len() < 256 || names.contains_key(&name) {
+                    names.entry(name).or_default().push(u);
                 }
-            } else {
-                // Not found here at all: a module, an item, or a name another use line
-                // brings in (`use std::fmt; use fmt::Write;`) is no crate.
-                if ["crate", "self", "super"].contains(&first.as_str()) || index.start(&u.segments, &current).is_some() || !matches!(index.find(&current, first, 0), Found::At(_, _, false)) {
-                    continue;
-                }
-                first
-            };
-            let names = out.outside.entry(m).or_default();
-            if names.len() < 256 {
-                names.insert(krate.clone());
-            }
-        }
-        for p in &f.paths {
-            if let Some(found) = index.resolve(&p.segments, &within(&p.chain), 0) {
-                add(m, found, &mut out);
-            }
-        }
-        // Names a `use …::*` brings in, matched by name. A name the module declares
-        // itself is its own.
-        for u in f.uses.iter().filter(|u| u.glob) {
-            let current = within(&u.chain);
-            let Some((glob, used)) = index.module(&u.segments, &current) else { continue };
-            if used < u.segments.len() || glob == current {
                 continue;
             }
-            if let Some(to) = index.owner(&glob) && m != to {
-                reference(m, to, u.site, u.kind);
+            if !u.glob {
+                if let Some(to) = out.add(m, found, None, &mut reference) { reference(m, Reference::Module(to, u.site, u.kind)); }
+                continue;
+            }
+            // Qualified prefixes and opaque macro input can still supply graph hints.
+            let Found::Module(to, glob) = found else { continue };
+            if glob == current { continue; }
+            if m != to {
+                reference(m, Reference::Module(to, u.site, u.kind));
             }
             let mut seen = HashSet::new();
             for (chain, name) in f.names.iter().filter(|(chain, _)| chain.starts_with(&u.chain)) {
-                if !seen.insert(name.as_str()) || index.items.get(&within(chain)).is_some_and(|own| own.contains(name.as_str())) {
+                if !seen.insert(name.as_str()) || index.items.get(&within(chain)).is_some_and(|own| own.contains_key(name.as_str())) {
                     continue;
                 }
-                if let found @ (Found::At(_, _, true) | Found::Native(..)) = index.find(&glob, name, 0) {
-                    add(m, found, &mut out);
+                let found = index.find(&glob, name, 0);
+                if found.known() {
+                    out.add(m, found, None, &mut reference);
+                }
+            }
+        }
+        for ((chain, block), names) in &f.glob_uses {
+            let current = within(chain);
+            for (name, sites) in names {
+                cancel.check()?;
+                if !glob_names.contains(name.as_str()) { continue; }
+                let Some((found, _)) = block_imports.binding(&index, &current, std::slice::from_ref(name), *block, true) else { continue };
+                if !found.known() { continue; }
+                let pattern = matches!(found, Found::At(_, _, ItemStatus::Pattern));
+                let mut sites = sites.iter().filter(|s| !s.requires_pattern_item || pattern).peekable();
+                if sites.peek().is_some() && let Some(to) = out.add(m, found, None, &mut reference) {
+                    for site in sites {
+                        cancel.check()?;
+                        reference(m, Reference::Module(to, site.location, "path"));
+                    }
+                }
+            }
+        }
+        for p in &f.paths {
+            cancel.check()?;
+            let Some((found, segment)) = block_imports.resolve(&index, &within(&p.chain), &p.segments, p.block) else { continue };
+            let site = p.sites.get(segment).copied();
+            let call = site.filter(|_| p.call && segment + 1 == p.segments.len());
+            if let Some(to) = out.add(m, found, call, &mut reference) && let Some(site) = site {
+                reference(m, Reference::Module(to, site, "path"));
+            }
+        }
+        if !index.native.is_empty() {
+            for call in &f.bare_calls {
+                cancel.check()?;
+                if let Some((Found::Native(_, _, symbol), _)) = block_imports.resolve(&index, &within(&call.chain), std::slice::from_ref(&call.name), call.block) {
+                    reference(m, Reference::Native(&symbol, Some((call.site, "native call"))));
                 }
             }
         }
@@ -526,17 +686,16 @@ impl Repository {
                 manifests.push((path.to_vec(), id.clone(), *size));
             }
         }
-        let mut packages: Vec<(Vec<u8>, String)> = Vec::new();
+        let mut cargo_manifests = BTreeMap::new();
         if !manifests.is_empty() {
             let bytes = self.runner.step(op, "read-manifests", || {
                 let input = manifests.iter().flat_map(|(_, id, _)| id.as_str().bytes().chain(Some(b'\n'))).collect();
                 self.map_read(&args(&["cat-file", "--batch", "--buffer"]), input, cancel)
             })?;
             for ((path, _, _), blob) in manifests.iter().zip(parse_blobs(&bytes, &manifests, cancel)?) {
-                if let Ok(text) = std::str::from_utf8(blob)
-                    && let (Some(name), _) = cargo::manifest(text)
-                {
-                    packages.push((directory(path).to_vec(), name));
+                if let Ok(text) = std::str::from_utf8(blob) {
+                    let folder = directory(path);
+                    cargo_manifests.insert(folder.to_vec(), cargo::manifest(text, folder));
                 }
             }
         }
@@ -547,6 +706,7 @@ impl Repository {
             .collect();
         let src_of = |folder: &[u8]| join(folder, b"src");
         let inside = |path: &[u8], folder: &[u8]| folder.is_empty() || path.len() > folder.len() && path.starts_with(folder) && path[folder.len()] == b'/';
+        let mut packages: Vec<_> = cargo_manifests.iter().filter_map(|(folder, m)| m.name.as_ref().map(|name| (folder.clone(), name.clone()))).collect();
         packages.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         for (folder, name) in &packages {
             let mut n = node(MapNodeKind::Crate, [b"package:".as_slice(), folder].concat(), name.clone().into_bytes(), b"Cargo package".to_vec());
@@ -569,7 +729,7 @@ impl Repository {
         // The other languages' packages, found by their paths.
         let blobs: BTreeMap<&[u8], (ObjectId, usize)> = entries.iter().map(|(path, _, id, size)| (*path, (id.clone(), *size))).collect();
         let paths: Vec<_> = blobs.keys().copied().collect();
-        let (mut others, limited) = packages::find(&paths);
+        let (mut others, limited) = packages::find_up_to(&paths, packages::PACKAGES);
         let lua_manifests = packages::lua_manifests(&blobs);
         // The manifests that name a package or say how it is imported.
         let wanted: Vec<Vec<u8>> = others
@@ -582,7 +742,7 @@ impl Repository {
         let (lua, lua_limited) = packages::lua(&paths, &lua_manifests, &small, packages::PACKAGES);
         others.extend(lua);
         // A cut list of packages leaves the package read whole: a note, not a partial map.
-        if limited || lua_limited {
+        if !limited.is_empty() || lua_limited {
             map.notes.push(format!("More than {} packages of one language: the first {} by folder are listed.", packages::PACKAGES, packages::PACKAGES));
         }
         for f in &others {
@@ -658,9 +818,8 @@ impl Repository {
         if map.module_packages[chosen].language != ModuleLanguage::Rust {
             let found = &others[chosen - packages.len()];
             let package = map.module_packages[chosen].node.unwrap_or_default();
-            // A Go module's path, as its imports start; empty when go.mod names none.
-            let module = (found.language == ModuleLanguage::Go).then(|| found.manifest.as_ref().and_then(|m| small.get(m)).and_then(|t| packages::go_module(t)).unwrap_or_default());
-            return self.map_other(map, package, found, module, &blobs, cancel);
+            let go = if found.language == ModuleLanguage::Go { golang::Modules::new(&others, &small) } else { golang::Modules::default() };
+            return self.map_other(map, package, found, &others, limited.contains(&found.language), &go, &blobs, cancel);
         }
         map.notes.push("Read from the committed Rust files of one package. Connections follow use lines, paths into the package and literal files embedded by include_str! or include_bytes!. Names from use …::* are matched by name. Macro expansion and cfg evaluation are outside this analysis.".into());
         let package = chosen;
@@ -783,8 +942,8 @@ impl Repository {
             }
         }
         let shown = map.nodes.len() - base;
-        let found = self.runner.step(op, "connect-modules", || links(&modules, &facts, &known, cancel, |from, to, line, kind| {
-            if from < shown && to < shown {
+        let found = self.runner.step(op, "connect-modules", || links(&modules, &facts, &known, cancel, |from, target| {
+            if let Reference::Module(to, line, kind) = target && from < shown && to < shown {
                 details.references.add(&modules[from].file, &modules[to].file, line, kind);
             }
         }))?;
@@ -817,9 +976,19 @@ impl Repository {
                 details.followed += 1;
             }
         }
+        let folder = &packages[package].0;
+        let imports = cargo_manifests[folder].imports(folder, &cargo_manifests, |dir| blobs.contains_key(join(dir, b"Cargo.toml").as_slice()));
         for (m, names) in found.outside {
             if m < shown {
-                details.outside.insert(base + m, names.into_iter().map(String::into_bytes).collect());
+                for (name, sites) in &names {
+                    if let Some((target, _)) = imports.target(name, false, None, known) {
+                        for u in sites {
+                            cancel.check()?;
+                            details.references.add(&modules[m].file, target, u.site, u.kind);
+                        }
+                    }
+                }
+                details.outside.insert(base + m, names.into_keys().map(String::into_bytes).collect());
             }
         }
         for ((from, to), names) in uses {
@@ -870,7 +1039,8 @@ impl Repository {
 
     /// One JavaScript, Python or Go package: its files read as text within Rust's limits,
     /// then its units, connections, outline and outside imports.
-    fn map_other(&self, map: &mut RepositoryMap, package: usize, found: &packages::Found, module: Option<String>, blobs: &BTreeMap<&[u8], (ObjectId, usize)>, cancel: &CancellationToken) -> Result<()> {
+    fn map_other(&self, map: &mut RepositoryMap, package: usize, found: &packages::Found, groups: &[packages::Found], catalog_limited: bool,
+        go: &golang::Modules, blobs: &BTreeMap<&[u8], (ObjectId, usize)>, cancel: &CancellationToken) -> Result<()> {
         let op = "map-modules";
         let mut details = ModuleMap {
             package,
@@ -919,23 +1089,42 @@ impl Repository {
                 let small = self.map_small(&configs, blobs, cancel)?;
                 let aliases = configs.iter().find_map(|c| small.get(c)).map(|text| packages::aliases(text, &found.folder)).unwrap_or_default();
                 let known: HashSet<&[u8]> = blobs.keys().copied().collect();
-                units::javascript(&found.folder, &texts, &known, &aliases, cancel)
+                units::javascript(found, &texts, &known, &aliases, cancel, |_, _, _, _| {})
             }
-            ModuleLanguage::Python => units::python(&found.folder, found.manifest.is_some(), &texts, cancel),
-            ModuleLanguage::Java => units::java(&texts, &found.files, cancel),
+            ModuleLanguage::Python => units::python(found, &texts, &python::Modules::new(blobs.keys().copied(), cancel)?, cancel),
+            ModuleLanguage::Java | ModuleLanguage::CSharp => {
+                let selected = HashSet::from([found.folder.as_slice()]);
+                let reserve = |n, bytes| {
+                    let fits = n <= FILES - batch.len() && bytes <= TOTAL_BYTES - total;
+                    map.limited |= !fits;
+                    fits
+                };
+                let incomplete = catalog_limited || details.unlinked.iter().any(|(_, reason)| *reason == UnlinkedReason::Limit);
+                let built = if found.language == ModuleLanguage::Java {
+                    let index = self.declaration_index(op, groups, &selected, &texts, blobs, reserve, incomplete, cancel)?;
+                    let mut built = units::java(&index, &found.folder, &found.files, cancel)?;
+                    index.root_cards(&mut built.package_references);
+                    built
+                } else {
+                    let index = self.declaration_index(op, groups, &selected, &texts, blobs, reserve, incomplete, cancel)?;
+                    let mut built = units::csharp(&index, &found.folder, &found.files, cancel)?;
+                    index.root_cards(&mut built.package_references);
+                    built
+                };
+                Ok(built)
+            }
             ModuleLanguage::C => {
                 let known: HashSet<&[u8]> = blobs.keys().copied().collect();
                 let headers = units::Headers::new(blobs.keys().copied());
                 units::c(&found.folder, &texts, &found.files, &known, &headers, cancel)
             }
-            ModuleLanguage::CSharp => units::csharp(&texts, cancel),
             ModuleLanguage::Lua => units::lua(found, &texts, cancel),
             ModuleLanguage::GitHubActions | ModuleLanguage::HtmlCss => units::file_dependencies(found, &texts, &blobs.keys().copied().collect(), cancel),
             ModuleLanguage::PowerShell | ModuleLanguage::Bash => {
                 let known = blobs.keys().copied().collect();
                 units::scripts(found.language, &found.folder, &texts, &known, cancel)
             }
-            ModuleLanguage::Go | ModuleLanguage::Rust => units::go(&found.folder, module.as_deref().unwrap_or_default(), &texts, &found.files, cancel),
+            ModuleLanguage::Go | ModuleLanguage::Rust => units::go(&found.folder, go.name(&found.folder), &texts, &found.files, go, cancel),
         })?;
         map.notes.push(
             match found.language {
@@ -979,8 +1168,8 @@ mod tests {
             .collect()
     }
 
-    fn connections(modules: &[Module], facts: &HashMap<Vec<u8>, Facts>) -> Links {
-        links(modules, facts, &|p| facts.contains_key(p), &CancellationToken::new(), |_, _, _, _| {}).unwrap()
+    fn connections<'a>(modules: &[Module], facts: &'a HashMap<Vec<u8>, Facts>) -> Links<'a> {
+        links(modules, facts, &|p| facts.contains_key(p), &CancellationToken::new(), |_, _| {}).unwrap()
     }
 
     #[test]
@@ -1097,6 +1286,44 @@ mod tests {
     }
 
     #[test]
+    fn qualified_paths_use_the_alias_visible_at_each_occurrence() {
+        let source = [
+            "use crate::one as api;",
+            "use crate::one::Widget as View;",
+            "fn outer() { api::paint(); View::new(); }",
+            "fn inner() { use crate::two as api; { api::paint(); } }",
+            "fn later() { api::paint(); }",
+            "fn other() { use crate::two::Widget as View; View::new(); }",
+            "fn group() { use crate::two::{self as group}; use group::*; Widget::new(); }",
+            "fn ambiguous() { use crate::one::*; use crate::two::*; Widget::new(); }",
+            "fn chained() { use crate::two as local; use local::Widget as Choice; Choice::new(); }",
+            "fn external() { use std::io as stream; use stream::Read; }",
+            "fn reexported() { crate::bridge::api::paint(); }",
+            "mod clash { use crate::one::*; use crate::two::*; fn run() { Widget::new(); shared::draw(); } }",
+        ].join("\n");
+        let (modules, facts) = build(&[
+            ("src/lib.rs", "pub mod one; pub mod two; mod client; pub mod bridge { pub use crate::two as api; }"),
+            ("src/one.rs", "pub fn paint() {} pub struct Widget; pub mod shared { pub fn draw() {} }"),
+            ("src/two.rs", "pub fn paint() {} pub struct Widget; pub mod shared { pub fn draw() {} }"),
+            ("src/client.rs", &source),
+        ]);
+        let mut actual = Vec::new();
+        let found = links(&modules, &facts, &|p| facts.contains_key(p), &CancellationToken::new(), |from, target| {
+            if let Reference::Module(to, site, "path") = target && modules[from].file == b"src/client.rs" {
+                let line = source.lines().nth(site.line as usize - 1).unwrap();
+                actual.push((site.line, &line[site.columns.0 as usize..site.columns.1 as usize], modules[to].file.as_slice()));
+            }
+        }).unwrap();
+        assert_eq!(actual, [
+            (3, "paint", b"src/one.rs".as_slice()), (3, "View", b"src/one.rs"),
+            (4, "paint", b"src/two.rs"), (5, "paint", b"src/one.rs"), (6, "View", b"src/two.rs"),
+            (7, "Widget", b"src/two.rs"), (9, "Choice", b"src/two.rs"), (11, "paint", b"src/two.rs"),
+        ]);
+        let client = modules.iter().position(|m| m.file == b"src/client.rs").unwrap();
+        assert_eq!(found.outside[&client].keys().map(String::as_str).collect::<Vec<_>>(), ["std"]);
+    }
+
+    #[test]
     fn a_name_a_module_declares_itself_is_not_matched_through_a_glob() {
         let (modules, facts) = build(&[
             ("src/lib.rs", "mod a;\nmod b;\n"),
@@ -1139,8 +1366,21 @@ mod tests {
             ("src/a.rs", "use ::serde::Serialize;\nuse std::fmt;\nuse fmt::Write;\nuse std::cmp::Ordering;\nuse Ordering::*;\nenum Mode { A }\nuse Mode::*;\n"),
         ]);
         let found = connections(&modules, &facts);
-        let outside: Vec<&str> = found.outside.get(&1).map(|n| n.iter().map(String::as_str).collect()).unwrap_or_default();
+        let outside: Vec<&str> = found.outside.get(&1).map(|n| n.keys().map(String::as_str).collect()).unwrap_or_default();
         assert_eq!(outside, ["serde", "std"]);
+    }
+
+    #[test]
+    fn repeated_crate_imports_keep_their_sites_after_the_name_limit() {
+        let mut source = (0..257).map(|i| format!("use dep{i}::Item as Item{i};\n")).collect::<String>();
+        source.push_str("pub use dep0::{First, Second};");
+        let (modules, facts) = build(&[("src/lib.rs", &source)]);
+        let found = connections(&modules, &facts);
+        let crates = &found.outside[&0];
+        assert_eq!(crates.len(), 256);
+        assert!(!crates.contains_key("dep256"));
+        let sites: Vec<_> = crates["dep0"].iter().map(|u| (u.site.line, u.site.columns, u.kind)).collect();
+        assert_eq!(sites, [(1, (10, 14), "use"), (258, (15, 20), "pub use"), (258, (22, 28), "pub use")]);
     }
 
     #[test]

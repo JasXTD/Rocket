@@ -26,7 +26,7 @@ pub use code_map::{
     CODE_HISTORY_COMMITS, CODE_MAP_FILES, CODE_MAP_PACKAGES, ChangesOutcome, CodeChanges, CodeEnd, CodeHistory, CodeLink, CodeLinks, FileKind, HistoryCommit, OwnerRules, file_kind,
 };
 pub use mermaid::{MermaidGraph, map_mermaid};
-pub use references::{AssetReference, AssetReferences};
+pub use references::{AssetReference, AssetReferences, ReferenceSites};
 pub use owners::{CODEOWNERS_BYTES, CODEOWNERS_FILES, CodeOwners, Ownership};
 
 pub const MAP_COMMITS: usize = 500;
@@ -40,17 +40,21 @@ const EVIDENCE: usize = 24;
 const LABEL_BYTES: usize = 4096;
 
 fn is_binary_source(path: &[u8], bytes: &[u8]) -> bool {
-    (path.ends_with(b".lua") && lua::binary(bytes)) || (web::format(path).is_some() && bytes.contains(&0))
+    (path.ends_with(b".lua") && lua::binary(bytes))
+        || ((packages::javascript_file(path) || packages::python_file(path) || packages::java_file(path) || packages::csharp_file(path) || web::format(path).is_some()) && bytes.contains(&0))
 }
 
-/// Windows PowerShell also writes scripts as BOM-marked UTF-16. Other source
-/// readers keep their original UTF-8 contract. Git read budgets use the blob size.
+/// C# and PowerShell source can be BOM-marked UTF-16. Git budgets use the blob size.
 fn source_text(path: &[u8], bytes: &[u8]) -> Option<String> {
-    if is_binary_source(path, bytes) { return None; }
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return Some(text.to_owned());
+    if matches!(bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) {
+        return source_utf16(path, bytes);
     }
-    if packages::script_language(path) != Some(ModuleLanguage::PowerShell) { return None; }
+    if is_binary_source(path, bytes) { return None; }
+    std::str::from_utf8(bytes).ok().map(str::to_owned)
+}
+
+fn source_utf16(path: &[u8], bytes: &[u8]) -> Option<String> {
+    if !packages::csharp_file(path) && packages::script_language(path) != Some(ModuleLanguage::PowerShell) { return None; }
     let (little, body) = match bytes {
         [0xff, 0xfe, rest @ ..] => (true, rest),
         [0xfe, 0xff, rest @ ..] => (false, rest),
@@ -59,7 +63,7 @@ fn source_text(path: &[u8], bytes: &[u8]) -> Option<String> {
     let words = body.chunks_exact(2);
     if !words.remainder().is_empty() { return None; }
     char::decode_utf16(words.map(|p| if little { u16::from_le_bytes([p[0], p[1]]) } else { u16::from_be_bytes([p[0], p[1]]) }))
-        .collect::<std::result::Result<String, _>>().ok()
+        .collect::<std::result::Result<String, _>>().ok().filter(|s| !s.contains('\0'))
 }
 
 #[derive(Default)]
@@ -251,6 +255,8 @@ pub struct RepositoryMap {
     pub excluded_base: Option<ObjectId>,
     pub nodes: Vec<MapNode>,
     pub links: Vec<MapLink>,
+    /// Cargo manifest locations for each endpoint of a Packages dependency arrow.
+    pub package_sites: BTreeMap<usize, BTreeSet<AssetReference>>,
     pub scanned: usize,
     pub limited: bool,
     pub notes: Vec<String>,
@@ -266,6 +272,13 @@ pub struct RepositoryMap {
     /// them all, with their nodes.
     pub module_packages: Vec<ModulePackage>,
 }
+
+impl RepositoryMap {
+    pub fn package_reference_sites(&self, node: usize) -> Option<ReferenceSites<'_>> {
+        ReferenceSites::pair(self.package_sites.get(&node), None)
+    }
+}
+
 /// A Modules read. Its nodes are the snapshot's packages, then the chosen package's
 /// modules; Contains links join a module to the modules it holds (for Go, a folder to
 /// the packages in it, for the list only) and DependsOn links join a module's file to
@@ -273,6 +286,8 @@ pub struct RepositoryMap {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModuleMap {
     pub references: AssetReferences,
+    /// Exact import sites for each declared JVM package or C# namespace, keyed by node.
+    pub package_sites: BTreeMap<usize, BTreeSet<AssetReference>>,
     /// The package read, by node.
     pub package: usize,
     pub language: ModuleLanguage,
@@ -293,6 +308,15 @@ pub struct ModuleMap {
     /// at no file (an import of a file not in the snapshot).
     pub followed: usize,
     pub unknown: usize,
+}
+
+impl ModuleMap {
+    pub fn reference_sites(&self, node: usize, path: &[u8]) -> Option<ReferenceSites<'_>> {
+        if matches!(self.language, ModuleLanguage::Java | ModuleLanguage::CSharp) {
+            return ReferenceSites::pair(self.package_sites.get(&node), None);
+        }
+        self.references.for_node(path)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutlineItem {

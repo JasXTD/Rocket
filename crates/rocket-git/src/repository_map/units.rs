@@ -3,12 +3,14 @@
 //! each declares and what each imports from outside the package. Rust's tree comes
 //! from its own module rules (modules.rs).
 use super::packages::{Aliases, file_name, inside, join, parent, within};
+use super::references::{SourceLines, SourceLocation};
 use super::*;
 use std::collections::{HashMap, HashSet};
 
 /// Names kept per connection.
 const NAMES: usize = 64;
 const OUTSIDE_NAMES: usize = 256;
+type Sites = Vec<(SourceLocation, &'static str)>;
 
 #[derive(Clone, Debug)]
 pub(super) struct Unit {
@@ -31,15 +33,40 @@ pub(super) struct Built {
     pub units: Vec<Unit>,
     pub root: Option<usize>,
     pub links: BTreeMap<(usize, usize), BTreeSet<String>>,
-    pub(super) sites: BTreeMap<(usize, usize), Vec<(super::references::SourceLocation, &'static str)>>,
+    pub sites: BTreeMap<(usize, usize), Sites>,
+    /// Locations whose caller is a file inside a package node.
+    pub package_references: AssetReferences,
+    /// Declared packages and namespaces can share a directory or span several directories.
+    pub package_sites: BTreeMap<usize, BTreeSet<AssetReference>>,
+    /// Resolved files outside this group, keyed by caller and committed target path.
+    pub external_files: BTreeMap<usize, BTreeMap<Vec<u8>, Sites>>,
+    pub sites_limited: bool,
     pub outline: BTreeMap<usize, Vec<OutlineItem>>,
     pub outside: BTreeMap<usize, BTreeSet<String>>,
+    /// Known destination directories for names that occur in sibling projects.
+    pub outside_folders: BTreeMap<usize, BTreeMap<String, BTreeSet<Vec<u8>>>>,
     pub unlinked: Vec<(Vec<u8>, UnlinkedReason)>,
     pub followed: usize,
     pub unknown: usize,
     pub limited: bool,
 }
 impl Built {
+    fn package_reference(&mut self, from: usize, to: Option<usize>, source: &[u8], target: &packages::ImportTarget<'_>,
+        language: ModuleLanguage, location: SourceLocation, kind: &'static str) {
+        let dest = if target.path.is_empty() { b"." } else { target.path };
+        let Some(site) = self.package_references.insert(source, dest, location, kind) else { return };
+        for dir in [parent(source), &self.units[from].path, target.folder] {
+            if !dir.is_empty() { self.package_references.group(dir, &site); }
+        }
+        let target_parent = parent(target.path);
+        if target.path != target.folder && !target_parent.is_empty() && target_parent != target.folder {
+            self.package_references.group(target_parent, &site);
+        }
+        if target.path.is_empty() { self.package_references.root_named_import(language, target.name, &site); }
+        self.package_references.package_link(&self.units[from].path, target.folder, &site);
+        self.package_sites.entry(from).or_default().insert(site.clone());
+        if let Some(to) = to { self.package_sites.entry(to).or_default().insert(site); }
+    }
     fn add(&mut self, unit: Unit) -> usize {
         self.units.push(unit);
         self.units.len() - 1
@@ -60,6 +87,20 @@ impl Built {
         if set.len() < OUTSIDE_NAMES {
             set.insert(name);
         }
+    }
+    fn outside_package(&mut self, from: usize, target: &packages::ImportTarget<'_>) {
+        self.outside(from, target.name.to_owned());
+        if self.outside[&from].contains(target.name) {
+            self.outside_folders.entry(from).or_default().entry(target.name.to_owned()).or_default().insert(target.folder.to_vec());
+        }
+    }
+    fn external_sites(&mut self, from: usize, target: &[u8]) -> Option<&mut Sites> {
+        let targets = self.external_files.entry(from).or_default();
+        if targets.len() == OUTSIDE_NAMES && !targets.contains_key(target) {
+            self.sites_limited = true;
+            return None;
+        }
+        Some(targets.entry(target.to_vec()).or_default())
     }
 }
 fn text(bytes: &[u8]) -> String {
@@ -130,7 +171,7 @@ const PROBES: [&str; 9] = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs"
 enum Target {
     Local(usize),
     Missing,
-    Outside(String),
+    Outside { name: String, file: bool },
     /// A JSON, CSS or other file that is not a module.
     Data,
 }
@@ -171,23 +212,44 @@ fn file_units<'a>(folder: &[u8], texts: &'a BTreeMap<Vec<u8>, String>, detail: i
 
 /// A JavaScript project: one unit per file and per folder; imports by relative path,
 /// tsconfig paths, else from outside.
-pub(super) fn javascript(folder: &[u8], texts: &BTreeMap<Vec<u8>, String>, known: &HashSet<&[u8]>, aliases: &Aliases, cancel: &CancellationToken) -> Result<Built> {
-    let (mut built, file_unit) = file_units(folder, texts, |p| if packages::typescript_file(p) { b"TypeScript module" } else { b"JavaScript module" }, cancel)?;
+pub(super) fn javascript(
+    project: &packages::Found, texts: &BTreeMap<Vec<u8>, String>, known: &HashSet<&[u8]>, aliases: &Aliases,
+    cancel: &CancellationToken, mut outside_import: impl FnMut(&[u8], &str, bool, &javascript::Import),
+) -> Result<Built> {
+    let (mut built, file_unit) = file_units(&project.folder, texts, |p| if packages::typescript_file(p) { b"TypeScript module" } else { b"JavaScript module" }, cancel)?;
+    let mut site_count = 0;
     for (path, source) in texts {
         cancel.check()?;
         let facts = javascript::read(source);
         let from = file_unit[path.as_slice()];
         for import in facts.imports {
-            match javascript_target(&import.specifier, path, folder, &file_unit, known, aliases) {
+            cancel.check()?;
+            match javascript_target(&import.specifier, path, project, &file_unit, known, aliases) {
                 Target::Local(to) => {
                     built.followed += 1;
                     built.uses(from, to, import.names);
+                    if from != to {
+                        if site_count < MAP_LINKS {
+                            built.sites.entry((from, to)).or_default().push((import.site, import.kind));
+                            site_count += 1;
+                        } else {
+                            built.sites_limited = true;
+                        }
+                    }
                 }
                 Target::Missing => {
                     built.followed += 1;
                     built.unknown += 1;
                 }
-                Target::Outside(name) => built.outside(from, name),
+                Target::Outside { name, file } => {
+                    let outside = built.outside.entry(from).or_default();
+                    if outside.len() < OUTSIDE_NAMES || outside.contains(&name) {
+                        outside_import(path, &name, file, &import);
+                        outside.insert(name);
+                    } else {
+                        built.limited = true;
+                    }
+                }
                 Target::Data => {}
             }
         }
@@ -209,7 +271,7 @@ fn package_name(spec: &str) -> String {
     }
 }
 
-fn javascript_target(spec: &str, from: &[u8], project: &[u8], units: &HashMap<&[u8], usize>, known: &HashSet<&[u8]>, aliases: &Aliases) -> Target {
+fn javascript_target(spec: &str, from: &[u8], project: &packages::Found, units: &HashMap<&[u8], usize>, known: &HashSet<&[u8]>, aliases: &Aliases) -> Target {
     let probe = |base: &[u8]| -> Option<Target> {
         let mut candidates: Vec<Vec<u8>> = Vec::new();
         // The top folder is the empty path: it has an index, never a name of its own.
@@ -232,8 +294,12 @@ fn javascript_target(spec: &str, from: &[u8], project: &[u8], units: &HashMap<&[
                 if !packages::javascript_file(candidate) {
                     return Some(Target::Data);
                 }
-                // A project file left unread (too large), or another project's file.
-                return Some(if inside(candidate, project) { Target::Missing } else { Target::Outside(text(candidate)) });
+                // A nested package owns its own files. An unread or excluded source has no jump.
+                return Some(if project.files.binary_search(candidate).is_ok() || packages::skipped(candidate, ModuleLanguage::JavaScript) {
+                    Target::Missing
+                } else {
+                    Target::Outside { name: text(candidate), file: true }
+                });
             }
         }
         (!base.is_empty() && known.contains([base, b".json"].concat().as_slice())).then_some(Target::Data)
@@ -256,7 +322,7 @@ fn javascript_target(spec: &str, from: &[u8], project: &[u8], units: &HashMap<&[
     if let Some(found) = aliases.base.as_ref().and_then(|base| cargo::relative(base, spec.as_bytes())).and_then(|place| probe(&place)) {
         return found;
     }
-    Target::Outside(package_name(spec))
+    Target::Outside { name: package_name(spec), file: false }
 }
 
 fn script_units<'a>(folder: &[u8], texts: &'a BTreeMap<Vec<u8>, String>, detail: impl Fn(&[u8]) -> &'static [u8], cancel: &CancellationToken) -> Result<(Built, HashMap<&'a [u8], usize>)> {
@@ -278,7 +344,7 @@ pub(super) fn file_dependencies(group: &packages::Found, texts: &BTreeMap<Vec<u8
     let mut remaining = MAP_LINKS;
     for (path, source) in texts {
         let from = files[path.as_slice()];
-        let mut link = |kind: &'static str, path: Vec<u8>, line: Option<super::references::SourceLocation>| {
+        let mut link = |kind: &'static str, path: Vec<u8>, site: SourceLocation| {
             if built.followed >= MAP_LINKS { built.limited = true; return; }
             built.followed += 1;
             let to = if let Some(&id) = targets.get(&path) { id } else {
@@ -289,15 +355,16 @@ pub(super) fn file_dependencies(group: &packages::Found, texts: &BTreeMap<Vec<u8
                 id
             };
             built.uses(from, to, [kind.to_owned()]);
-            if from != to && let Some(line) = line {
-                built.sites.entry((from, to)).or_default().push((line, kind));
+            if from != to {
+                built.sites.entry((from, to)).or_default().push((site, kind));
             }
         };
-        let complete = if page_assets { web::read(path, source, known, &mut remaining, cancel, |kind, path, line| link(kind, path, Some(line)))? }
-            else { workflows::read(source, known, cancel, |kind, path| link(kind, path, None))? };
+        let complete = if page_assets { web::read(path, source, known, &mut remaining, cancel, &mut link)? }
+            else { workflows::read(source, known, cancel, &mut link)? };
         built.limited |= !complete;
         if built.limited && (built.followed >= MAP_LINKS || remaining == 0) { break; }
     }
+    built.sites_limited = built.limited;
     Ok(built)
 }
 
@@ -319,8 +386,13 @@ pub(super) fn lua(group: &packages::Found, texts: &BTreeMap<Vec<u8>, String>, ca
     for (path, source) in texts.iter().filter(|(p, _)| p.ends_with(b".lua")) {
         cancel.check()?;
         let from = files[path.as_slice()];
+        let lines = SourceLines::new(source);
         lua::read(source, cancel, |name| {
-            if built.followed >= MAP_LINKS { built.limited = true; return false; }
+            if built.followed >= MAP_LINKS {
+                built.limited = true;
+                built.sites_limited = true;
+                return false;
+            }
             built.followed += 1;
             let stem = name.replace('.', "/");
             let direct = join(&group.folder, format!("{stem}.lua").as_bytes());
@@ -328,7 +400,12 @@ pub(super) fn lua(group: &packages::Found, texts: &BTreeMap<Vec<u8>, String>, ca
             let mut candidates = [&direct, &init].into_iter().filter(|p| known.contains(p.as_slice()));
             match (candidates.next(), candidates.next()) {
                 (Some(path), None) => match files.get(path.as_slice()) {
-                    Some(&to) => built.uses(from, to, [name.to_owned()]),
+                    Some(&to) => {
+                        if from != to {
+                            built.uses(from, to, [name.to_owned()]);
+                            built.sites.entry((from, to)).or_default().push((lines.token(name), "require"));
+                        }
+                    }
                     None => built.unknown += 1,
                 },
                 (None, _) => {
@@ -340,7 +417,7 @@ pub(super) fn lua(group: &packages::Found, texts: &BTreeMap<Vec<u8>, String>, ca
             }
             true
         })?;
-        if built.limited && built.followed >= MAP_LINKS { break; }
+        if built.sites_limited { break; }
     }
     Ok(built)
 }
@@ -357,9 +434,11 @@ pub(super) fn scripts(language: ModuleLanguage, folder: &[u8], texts: &BTreeMap<
             continue; // Module manifests contain data.
         }
         let from = files[path.as_slice()];
+        let lines = SourceLines::new(source);
         scripts::read(language, source, cancel, |load| {
             if built.followed >= MAP_LINKS {
                 built.limited = true;
+                built.sites_limited = true;
                 return;
             }
             built.followed += 1;
@@ -374,16 +453,18 @@ pub(super) fn scripts(language: ModuleLanguage, folder: &[u8], texts: &BTreeMap<
             let Some(target) = target else { built.unknown += 1; return; };
             let target_language = packages::script_language(&target);
             if ps && target_language != Some(language) { return; }
+            let site = || (lines.token(load.spelling), load.command);
             if let Some(&to) = files.get(target.as_slice()) {
-                built.uses(from, to, [load.command.to_owned()]);
+                if from != to {
+                    built.uses(from, to, [load.command.to_owned()]);
+                    built.sites.entry((from, to)).or_default().push(site());
+                }
             } else if target_language == Some(language) && packages::top_folder(&target) == folder {
                 built.unknown += 1; // Same group, outside this read's source limits.
             } else {
-                let Ok(name) = std::str::from_utf8(&target) else { built.unknown += 1; return; };
-                let set = built.outside.entry(from).or_default();
-                if set.len() < OUTSIDE_NAMES {
-                    set.insert(name.to_owned());
-                } else if !set.contains(name) {
+                if let Some(sites) = built.external_sites(from, &target) {
+                    sites.push(site());
+                } else {
                     built.limited = true;
                 }
             }
@@ -397,8 +478,10 @@ pub(super) fn scripts(language: ModuleLanguage, folder: &[u8], texts: &BTreeMap<
 
 /// A Python package (`package`: the folder has `__init__.py`, its root) or a folder of
 /// scripts: one unit per module and per folder; imports by their dotted paths.
-pub(super) fn python(folder: &[u8], package: bool, texts: &BTreeMap<Vec<u8>, String>, cancel: &CancellationToken) -> Result<Built> {
+pub(super) fn python(group: &packages::Found, texts: &BTreeMap<Vec<u8>, String>, index: &python::Modules<'_>, cancel: &CancellationToken) -> Result<Built> {
     let mut built = Built::default();
+    let folder = group.folder.as_slice();
+    let package = group.manifest.is_some();
     let name = text(file_name(folder));
     let own_init = join(folder, b"__init__.py");
     let root = package.then(|| {
@@ -419,7 +502,6 @@ pub(super) fn python(folder: &[u8], package: bool, texts: &BTreeMap<Vec<u8>, Str
     let mut keys: HashSet<String> = HashSet::new();
     let dotted = |rel: &[u8]| text(rel.strip_suffix(b".py").unwrap_or(rel)).replace('/', ".");
     let mut folders = Folders { at: HashMap::new() };
-    let mut modules: HashMap<Vec<u8>, usize> = HashMap::new();
     let mut file_unit: HashMap<&[u8], usize> = HashMap::new();
     if let Some(r) = root {
         file_unit.insert(own_init.as_slice(), r);
@@ -463,101 +545,65 @@ pub(super) fn python(folder: &[u8], package: bool, texts: &BTreeMap<Vec<u8>, Str
             files: 1,
             lines: lines(source),
         });
-        modules.insert(path.strip_suffix(b".py").unwrap_or(path).to_vec(), at);
         file_unit.insert(path.as_slice(), at);
     }
-    let folder_at: HashMap<Vec<u8>, usize> = folders.at.iter().map(|(k, v)| (k.clone(), *v)).chain(root.map(|r| (folder.to_vec(), r))).collect();
-    let details: Vec<&'static [u8]> = built.units.iter().map(|u| u.detail).collect();
-    let built_detail = |unit: usize| details[unit];
-    // The deepest module or package along a dotted path from `base`, and how many of
-    // the path's names it took.
-    let locate = |base: &[u8], segments: &[String]| -> (Option<usize>, usize) {
-        let mut current = base.to_vec();
-        let mut found = folder_at.get(base).copied();
-        for (i, s) in segments.iter().enumerate() {
-            let next = join(&current, s.as_bytes());
-            // Python takes a package (with __init__.py) before a module of its name, and
-            // the module before a folder without one.
-            let package = folder_at.get(&next).filter(|&&f| built_detail(f) == b"Python package");
-            if let (Some(&m), None) = (modules.get(&next), package) {
-                return (Some(m), i + 1);
-            }
-            match folder_at.get(&next) {
-                Some(&f) => {
-                    found = Some(f);
-                    current = next;
-                }
-                None => return (found, i),
-            }
-        }
-        (found, segments.len())
-    };
-    let is_folder = |unit: usize, built: &Built| built.units[unit].detail != b"Python module";
+    let mut site_count = 0;
     for (path, source) in texts {
         cancel.check()?;
         let Some(&from) = file_unit.get(path.as_slice()) else { continue };
+        let lines = SourceLines::new(source);
         let facts = python::read(source);
         for import in facts.imports {
-            // Where the dotted path starts.
-            let base: Option<Vec<u8>> = if import.level > 0 {
-                let mut base = parent(path).to_vec();
-                let mut ok = true;
-                for _ in 1..import.level {
-                    if base.as_slice() == folder || base.is_empty() {
-                        ok = false;
-                        break;
-                    }
-                    base = parent(&base).to_vec();
-                }
-                ok.then_some(base)
-            } else if package {
-                (import.module.first().map(String::as_bytes) == Some(file_name(folder))).then(|| parent(folder).to_vec())
-            } else {
-                // A script's own folder first, then the folder of scripts.
-                [parent(path), folder]
-                    .into_iter()
-                    .find(|b| locate(b, &import.module[..1.min(import.module.len())]).1 >= 1)
-                    .map(<[u8]>::to_vec)
-            };
-            let Some(base) = base else {
+            cancel.check()?;
+            let Some(base) = index.base(path, folder, package, &import) else {
                 if import.level > 0 {
                     built.followed += 1;
                     built.unknown += 1;
                 } else if let Some(first) = import.module.first() {
-                    built.outside(from, first.clone());
+                    built.outside(from, (*first).to_owned());
                 }
                 continue;
             };
             built.followed += 1;
-            let (found, used) = locate(&base, &import.module);
-            let Some(target) = found.filter(|_| used == import.module.len()) else {
-                built.unknown += 1;
-                continue;
+            let Some(target) = index.locate(base, &import.module) else { built.unknown += 1; continue };
+            let kind = if import.names.is_empty() { "import" } else { "from" };
+            let mut link = |target: &[u8], spelling: &str, evidence: &[&str]| {
+                let local = file_unit.get(target).or_else(|| folders.at.get(target)).copied();
+                if let Some(to) = local {
+                    if from == to { return; }
+                    if built.units[to].files == 0 && packages::python_file(target) { built.unknown += 1; return; }
+                    built.uses(from, to, evidence.iter().map(|&n| n.to_owned()));
+                } else if group.files.binary_search_by(|p| p.as_slice().cmp(target)).is_ok() {
+                    // An unread source in this group cannot supply a module node.
+                    built.unknown += 1;
+                    return;
+                }
+                if site_count >= MAP_LINKS { built.sites_limited = true; return; }
+                let sites = if let Some(to) = local {
+                    built.sites.entry((from, to)).or_default()
+                } else {
+                    let Some(sites) = built.external_sites(from, target) else { return };
+                    sites
+                };
+                sites.push((lines.token(spelling), kind));
+                site_count += 1;
             };
             if import.names.is_empty() {
-                // import email.utils: the module, named by its last part.
-                let shown = import.module.last().cloned().unwrap_or_else(|| text(file_name(&base)));
-                built.uses(from, target, [shown]);
+                link(target, import.spelling, std::slice::from_ref(import.module.last().unwrap()));
                 continue;
             }
-            // from email import errors: errors when it is a module, else the names in the package.
+            // A child module is named after "import", possibly on a later line.
+            // Attributes and "*" refer to the module named after "from", once per statement.
             let mut own = Vec::new();
-            for n in import.names {
-                let module = (n != "*" && is_folder(target, &built))
-                    .then(|| {
-                        let at = if target == root.unwrap_or(usize::MAX) { folder.to_vec() } else { built.units[target].path.clone() };
-                        let dir = if file_name(&at) == b"__init__.py" { parent(&at).to_vec() } else { at };
-                        locate(&dir, std::slice::from_ref(&n))
-                    })
-                    .and_then(|(m, used)| m.filter(|_| used == 1));
-                match module {
-                    Some(m) => built.uses(from, m, [n]),
-                    None => own.push(n),
+            let dir = python::directory(target);
+            for name in import.names {
+                if let Some(child) = dir.filter(|_| name != "*").and_then(|d| index.locate(d, &[name])) {
+                    link(child, name, &[name]);
+                } else {
+                    own.push(name);
                 }
             }
-            if !own.is_empty() {
-                built.uses(from, target, own);
-            }
+            if !own.is_empty() { link(target, import.spelling, &own); }
         }
         if !facts.outline.is_empty() {
             built.outline.insert(from, facts.outline);
@@ -575,7 +621,7 @@ pub(super) fn python(folder: &[u8], package: bool, texts: &BTreeMap<Vec<u8>, Str
 type GoFile<'a> = (&'a Vec<u8>, golang::Facts, usize);
 /// `files` are all the module's Go files, read or not: a package left unread by the read
 /// limits is still the module's own, never outside it.
-pub(super) fn go(folder: &[u8], module: &str, texts: &BTreeMap<Vec<u8>, String>, files_of_module: &[Vec<u8>], cancel: &CancellationToken) -> Result<Built> {
+pub(super) fn go(folder: &[u8], module: &str, texts: &BTreeMap<Vec<u8>, String>, files_of_module: &[Vec<u8>], modules: &golang::Modules, cancel: &CancellationToken) -> Result<Built> {
     let mut built = Built::default();
     let own_folders: HashSet<&[u8]> = files_of_module.iter().map(|f| parent(f)).collect();
     let mut files: BTreeMap<Vec<u8>, Vec<GoFile>> = BTreeMap::new();
@@ -586,7 +632,9 @@ pub(super) fn go(folder: &[u8], module: &str, texts: &BTreeMap<Vec<u8>, String>,
             built.unlinked.push((path.clone(), UnlinkedReason::BuildIgnore));
             continue;
         }
-        files.entry(parent(path).to_vec()).or_default().push((path, facts, lines(source)));
+        let dir = parent(path);
+        if dir.is_empty() { built.package_references.root_go_file(path); }
+        files.entry(dir.to_vec()).or_default().push((path, facts, lines(source)));
     }
     let rel_of = |dir: &[u8]| text(if dir == folder { b"" } else { within(dir, folder) });
     // The package clause most of a folder's files have.
@@ -670,22 +718,25 @@ pub(super) fn go(folder: &[u8], module: &str, texts: &BTreeMap<Vec<u8>, String>,
         let from = unit_at[dir];
         let mut outline: Vec<OutlineItem> = Vec::new();
         let mut methods: HashMap<String, usize> = HashMap::new();
-        for (_, facts, _) in list {
+        for (path, facts, _) in list {
             cancel.check()?;
             for import in &facts.imports {
-                let Some(target) = local(&import.path).filter(|_| module == "std" || !module.is_empty()) else {
-                    built.outside(from, import.path.clone());
-                    continue;
-                };
-                let Some(&to) = unit_at.get(&target).filter(|&&to| !built.units[to].folder) else {
+                let target = local(&import.path).filter(|_| !module.is_empty());
+                let to = target.as_ref().and_then(|t| unit_at.get(t)).copied().filter(|&to| !built.units[to].folder);
+                let Some(to) = to else {
                     // A path with none of the module's files is outside it: std's `C` (cgo) and
                     // vendored paths, or a nested module with its own go.mod. A package the read
                     // limits left unread is the module's own all the same.
-                    if !own_folders.contains(target.as_slice()) {
-                        built.outside(from, import.path.clone());
-                    } else {
+                    if target.is_some_and(|t| own_folders.contains(t.as_slice())) {
                         built.followed += 1;
                         built.unknown += 1;
+                    } else {
+                        if let Some((root, Some(package))) = modules.resolve(&import.path)
+                            && root != folder
+                        {
+                            built.package_references.go_import(path, &package, import.site);
+                        }
+                        built.outside(from, import.path.clone());
                     }
                     continue;
                 };
@@ -693,10 +744,11 @@ pub(super) fn go(folder: &[u8], module: &str, texts: &BTreeMap<Vec<u8>, String>,
                 if from == to {
                     continue;
                 }
+                built.package_references.go_import(path, &built.units[to].path, import.site);
                 let name = match import.alias.as_deref() {
                     Some("_" | ".") => None,
                     Some(alias) => Some(alias.to_owned()),
-                    None => declared.get(&target).cloned(),
+                    None => declared.get(&built.units[to].path).cloned(),
                 };
                 let names: BTreeSet<String> = name
                     .map(|name| facts.selectors.iter().filter(|(x, y)| *x == name && golang::exported(y)).map(|(_, y)| y.clone()).collect())
@@ -722,25 +774,15 @@ pub(super) fn go(folder: &[u8], module: &str, texts: &BTreeMap<Vec<u8>, String>,
 
 /// The names two sets share, sorted, up to what a connection keeps: the smaller set is
 /// the one walked.
-fn shared_names(used: &BTreeSet<String>, declared: &HashSet<String>) -> Vec<String> {
+fn shared_names<'a>(used: &BTreeSet<String>, declared: impl ExactSizeIterator<Item = &'a String>, contains: impl Fn(&String) -> bool) -> Vec<String> {
     let mut out: Vec<String> = if declared.len() < used.len() {
-        declared.iter().filter(|d| used.contains(*d)).cloned().collect()
+        declared.filter(|d| used.contains(*d)).cloned().collect()
     } else {
-        used.iter().filter(|u| declared.contains(*u)).cloned().collect()
+        used.iter().filter(|u| contains(u)).cloned().collect()
     };
     out.sort();
     out.truncate(NAMES);
     out
-}
-
-/// The folder most of `files` are in; the shallowest, then the first by name, of those
-/// that hold as many.
-fn main_folder<'a>(files: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
-    let mut counts: BTreeMap<&[u8], usize> = BTreeMap::new();
-    for f in files {
-        *counts.entry(parent(f)).or_default() += 1;
-    }
-    counts.into_iter().max_by_key(|(dir, n)| (*n, std::cmp::Reverse(dir.len()), std::cmp::Reverse(*dir))).map(|(d, _)| d.to_vec()).unwrap_or_default()
 }
 
 /// Units for dotted names, Java's packages and C#'s namespaces, each standing alone:
@@ -853,31 +895,14 @@ fn java_package(import: &jvm::Import) -> Vec<String> {
 /// its package (`com.acme.store.Db`) connects the two as well. `files_of_project` are
 /// all the project's files, read or not: an import of a package the read limits left
 /// unread is still the project's own, never outside it.
-pub(super) fn java(texts: &BTreeMap<Vec<u8>, String>, files_of_project: &[Vec<u8>], cancel: &CancellationToken) -> Result<Built> {
+pub(super) fn java(index: &jvm::Index, project: &[u8], files_of_project: &[Vec<u8>], cancel: &CancellationToken) -> Result<Built> {
     let mut built = Built::default();
-    let mut files: Vec<(&Vec<u8>, jvm::Facts, usize)> = Vec::new();
-    for (path, source) in texts {
-        cancel.check()?;
-        files.push((path, jvm::read(source, packages::kotlin_file(path)), lines(source)));
-    }
-    let mut by_package: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (i, (_, f, _)) in files.iter().enumerate() {
-        by_package.entry(f.package.join(".")).or_default().push(i);
-    }
-    let names: BTreeMap<String, (Vec<u8>, usize, usize)> = by_package
-        .iter()
-        .map(|(name, list)| (name.clone(), (main_folder(list.iter().map(|&i| files[i].0)), list.len(), list.iter().map(|&i| files[i].2).sum())))
-        .collect();
+    let names = index.project(project).map(|(name, pkg)| (name.clone(), (pkg.folder.clone(), pkg.files, pkg.lines))).collect();
     let unit_of = dotted_units(&mut built, &names, b"Java package", b"(default package)");
-    // What each package declares, in all its files.
-    let mut declared: HashMap<usize, HashSet<String>> = HashMap::new();
-    for (_, f, _) in &files {
-        declared.entry(unit_of[&f.package.join(".")]).or_default().extend(f.outline.iter().map(|o| text(&o.name)));
-    }
+    let packages_by_unit: HashMap<_, _> = index.project(project).map(|(name, pkg)| (unit_of[name], (name, pkg))).collect();
     let firsts: HashSet<&str> = names.keys().filter_map(|n| n.split('.').next()).filter(|n| !n.is_empty()).collect();
     // The folders of the project's files that were not read, as their names.
-    let read: HashSet<&[u8]> = texts.keys().map(Vec::as_slice).collect();
-    let unread: Vec<Vec<&[u8]>> = files_of_project.iter().filter(|p| !read.contains(p.as_slice())).map(|p| parent(p).split(|b| *b == b'/').collect()).collect();
+    let unread: Vec<Vec<&[u8]>> = files_of_project.iter().filter(|p| !index.files.contains_key(*p)).map(|p| parent(p).split(|b| *b == b'/').collect()).collect();
     let own_unread = |package: &[String]| {
         unread
             .iter()
@@ -893,34 +918,46 @@ pub(super) fn java(texts: &BTreeMap<Vec<u8>, String>, files_of_project: &[Vec<u8
             unit_of.get(&parts[..n].join(".")).filter(|_| class).map(|&u| (u, n))
         })
     };
-    let empty = HashSet::new();
-    for (_, f, _) in &files {
+    for path in files_of_project {
         cancel.check()?;
+        let Some(f) = index.files.get(path) else { continue };
         let from = unit_of[&f.package.join(".")];
-        let own = declared.get(&from).unwrap_or(&empty);
+        let own = &packages_by_unit[&from].1.declarations;
         for import in &f.imports {
             if import.module {
                 built.outside(from, import.path.join("."));
                 continue;
             }
-            let max = if import.all { import.path.len() } else { import.path.len().saturating_sub(1) };
-            match local(&import.path, max) {
+            let linked = if let Some((target, prefix)) = index.resolve(project, import, packages::kotlin_file(path)) {
+                let to = (target.project == project).then(|| unit_of[target.name]);
+                let kind = if import.is_static { "import static" } else { "import" };
+                built.package_reference(from, to, path, &target, ModuleLanguage::Java, import.site, kind);
+                let Some(to) = to else {
+                    built.outside_package(from, &target);
+                    continue;
+                };
+                Some((to, prefix))
+            } else {
+                // A known package can still supply graph evidence for an unresolved name.
+                local(&import.path, import.path.len() - usize::from(!import.all))
+            };
+            match linked {
                 Some((to, n)) => {
                     built.followed += 1;
                     if to == from {
                         continue;
                     }
-                    let theirs = declared.get(&to).unwrap_or(&empty);
+                    let theirs = &packages_by_unit[&to].1.declarations;
                     let used: Vec<String> = if n < import.path.len() {
                         // A type (or a Kotlin function), or with `*` a class's members.
                         let name = import.path[n].clone();
-                        if !theirs.contains(&name) {
+                        if !theirs.contains_key(&name) {
                             built.unknown += 1;
                         }
                         vec![name]
                     } else {
                         // `*`: what the file uses that the package declares, and its own package does not.
-                        let mut used: Vec<String> = shared_names(&f.names, theirs).into_iter().filter(|x| !own.contains(x)).collect();
+                        let mut used: Vec<String> = shared_names(&f.names, theirs.keys(), |s| theirs.contains_key(s)).into_iter().filter(|x| !own.contains_key(x)).collect();
                         if used.is_empty() {
                             used.push("*".into());
                         }
@@ -940,13 +977,19 @@ pub(super) fn java(texts: &BTreeMap<Vec<u8>, String>, files_of_project: &[Vec<u8
                 }
             }
         }
-        for q in f.qualified.iter().filter(|q| firsts.contains(q[0].as_str())) {
-            if let Some((to, n)) = local(q, q.len() - 1)
-                && to != from
-                && declared.get(&to).is_some_and(|d| d.contains(&q[n]))
+        for q in &f.qualified {
+            let parts = &q.parts;
+            if !firsts.contains(parts[0].as_str()) { continue; }
+            let Some((to, n)) = local(parts, parts.len() - 1) else { continue };
+            let (name, package) = packages_by_unit[&to];
+            let Some(declaration) = package.declarations.get(&parts[n]) else { continue };
+            if to == from { continue; }
+            built.uses(from, to, [parts[n].clone()]);
+            if let Some(file) = declaration.file.as_deref()
+                && (declaration.is_type || packages::kotlin_file(path) && q.ends_at(n))
             {
-                built.links.entry((from, to)).or_default();
-                built.uses(from, to, [q[n].clone()]);
+                let target = packages::ImportTarget { project, name, folder: &package.folder, path: file };
+                built.package_reference(from, Some(to), path, &target, ModuleLanguage::Java, q.site(n), "qualified name");
             }
         }
         if !f.outline.is_empty() {
@@ -1033,6 +1076,7 @@ pub(super) fn c(folder: &[u8], texts: &BTreeMap<Vec<u8>, String>, files_of_proje
         .iter()
         .map(|(path, f)| (file_unit[path.as_slice()], f.outline.iter().map(|o| text(&o.name)).chain(f.constants.iter().cloned()).collect()))
         .collect();
+    let mut site_count = 0;
     for (path, f) in &facts {
         cancel.check()?;
         let from = file_unit[path.as_slice()];
@@ -1044,30 +1088,33 @@ pub(super) fn c(folder: &[u8], texts: &BTreeMap<Vec<u8>, String>, files_of_proje
             let target: Option<Vec<u8>> = beside
                 .or_else(|| plain.then(|| headers.find(spec, path, Some(&own))).flatten().map(<[u8]>::to_vec))
                 .or_else(|| (plain && (!include.angle || spec.contains(&b'/'))).then(|| headers.find(spec, path, None)).flatten().map(<[u8]>::to_vec));
-            match target {
-                Some(t) => match file_unit.get(t.as_slice()) {
-                    Some(&to) => {
-                        built.followed += 1;
-                        let used = declared.get(&to).map(|d| shared_names(&f.names, d)).unwrap_or_default();
-                        built.links.entry((from, to)).or_default();
-                        built.uses(from, to, used);
-                    }
-                    // Generated tables and the like (`.inc`, `.def`) are no C file.
-                    None if !packages::c_file(&t) => {}
-                    // A project file the read limits left unread.
-                    None if own.contains(t.as_slice()) => {
-                        built.followed += 1;
-                        built.unknown += 1;
-                    }
-                    None => built.outside(from, text(&t)),
-                },
-                None if include.angle => built.outside(from, library(&include.path)),
-                // A quoted include no committed file ends with: generated, or from outside.
-                None => {
+            let Some(target) = target else {
+                if include.angle {
+                    built.outside(from, library(&include.path));
+                } else {
                     built.followed += 1;
                     built.unknown += 1;
                 }
+                continue;
+            };
+            let site = (site_count < MAP_LINKS).then_some((include.site, include.kind));
+            if let Some(&to) = file_unit.get(target.as_slice()) {
+                built.followed += 1;
+                let used = declared.get(&to).map(|d| shared_names(&f.names, d.iter(), |s| d.contains(s))).unwrap_or_default();
+                built.uses(from, to, used);
+                if let Some(site) = site { built.sites.entry((from, to)).or_default().push(site); }
+            } else if own.contains(target.as_slice()) {
+                // A project file beyond the source read's limit.
+                built.followed += 1;
+                built.unknown += 1;
+                continue;
+            } else {
+                // Another project's header or an explicitly included file such as a .inc table.
+                let Some(sites) = built.external_sites(from, &target) else { continue };
+                sites.extend(site);
             }
+            site_count += 1;
+            built.sites_limited |= site.is_none();
         }
         if !f.outline.is_empty() {
             built.outline.insert(from, f.outline.clone());
@@ -1084,69 +1131,67 @@ pub(super) fn c(folder: &[u8], texts: &BTreeMap<Vec<u8>, String>, files_of_proje
 /// connect it to the namespace that declares them, looked for as C# does: its own
 /// namespace, its parents, then the namespaces its using lines (and the project's
 /// `global using` lines) open. A name written out with its namespace connects too.
-pub(super) fn csharp(texts: &BTreeMap<Vec<u8>, String>, cancel: &CancellationToken) -> Result<Built> {
+pub(super) fn csharp(index: &csharp::Index, project: &[u8], paths: &[Vec<u8>], cancel: &CancellationToken) -> Result<Built> {
     let mut built = Built::default();
-    let mut files: Vec<(&Vec<u8>, csharp::Facts, usize)> = Vec::new();
-    for (path, source) in texts {
-        cancel.check()?;
-        files.push((path, csharp::read(source), lines(source)));
-    }
-    // Each namespace's own files; a namespace only a second block of a file declares has that file's folder.
-    let mut members: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    let mut types: BTreeMap<String, Vec<(usize, OutlineItem)>> = BTreeMap::new();
-    for (i, (_, f, _)) in files.iter().enumerate() {
-        members.entry(f.namespace.join(".")).or_default().push(i);
-        for (namespace, item) in &f.outline {
-            types.entry(namespace.join(".")).or_default().push((i, item.clone()));
-        }
-    }
-    let mut names: BTreeMap<String, (Vec<u8>, usize, usize)> = BTreeMap::new();
-    for name in members.keys().chain(types.keys()) {
-        if names.contains_key(name) {
-            continue;
-        }
-        let own: Vec<usize> = members.get(name).cloned().unwrap_or_else(|| types[name].iter().map(|(i, _)| *i).collect());
-        let counted = members.get(name).map(Vec::as_slice).unwrap_or_default();
-        names.insert(name.clone(), (main_folder(own.iter().map(|&i| files[i].0)), counted.len(), counted.iter().map(|&i| files[i].2).sum()));
-    }
-    let unit_of = dotted_units(&mut built, &names, b"C# namespace", b"(global namespace)");
+    let files = || paths.iter().filter_map(|p| index.files.get(p).map(|f| (p, f)));
+    let names = index.layout(project);
+    let unit_of = dotted_units(&mut built, names, b"C# namespace", b"(global namespace)");
     // A partial type declared in several files is one: its methods add up.
-    for (name, items) in types {
-        let mut merged: Vec<OutlineItem> = Vec::new();
-        for (_, item) in items {
+    for (_, f) in files() {
+        cancel.check()?;
+        for (namespace, item) in &f.outline {
+            let merged = built.outline.entry(unit_of[&namespace.join(".")]).or_default();
             match merged.iter_mut().find(|m| m.kind == item.kind && m.name == item.name) {
                 Some(m) => {
                     m.functions += item.functions;
                     m.exported |= item.exported;
                     if m.visibility.is_empty() {
-                        m.visibility = item.visibility;
+                        m.visibility.clone_from(&item.visibility);
                     }
                 }
-                None => merged.push(item),
+                None => merged.push(item.clone()),
             }
         }
-        built.outline.insert(unit_of[&name], merged);
     }
     let declared: HashMap<usize, HashSet<String>> = built.outline.iter().map(|(u, items)| (*u, items.iter().map(|o| text(&o.name)).collect())).collect();
     // The project's `global using` namespaces open for every file: they connect another
     // file only through the names it uses, or every namespace would point at them.
-    let global: Vec<usize> = files
-        .iter()
-        .flat_map(|(_, f, _)| f.usings.iter().filter(|u| u.global && !u.members && u.alias.is_none()))
+    let global: Vec<usize> = files()
+        .flat_map(|(_, f)| f.usings.iter().filter(|u| u.global && !u.members && u.alias.is_none()))
         .filter_map(|u| unit_of.get(&u.path.join(".")).copied())
         .collect();
     let firsts: HashSet<&str> = names.keys().filter_map(|n| n.split('.').next()).filter(|n| !n.is_empty()).collect();
     let local = |parts: &[String], max: usize| (1..=max.min(parts.len())).rev().find_map(|n| unit_of.get(&parts[..n].join(".")).map(|&u| (u, n)));
     let empty = HashSet::new();
-    for (_, f, _) in &files {
+    for (path, f) in files() {
         cancel.check()?;
         let from = unit_of[&f.namespace.join(".")];
         let own = declared.get(&from).unwrap_or(&empty);
         // The namespaces the using lines open, in order.
         let mut opened: Vec<usize> = Vec::new();
         for u in &f.usings {
-            let whole = unit_of.get(&u.path.join(".")).copied();
-            if u.members || u.alias.is_some() && whole.is_none() {
+            let primary = from;
+            let from = if u.scope.is_empty() { primary } else { unit_of[&u.scope.join(".")] };
+            let mut whole = unit_of.get(&u.path.join(".")).copied();
+            if let Some((target, is_type)) = index.resolve(project, path, u) {
+                let to = (target.project == project).then(|| unit_of[target.name]);
+                let kind = match (u.global, u.members) {
+                    (false, false) => "using", (false, true) => "using static",
+                    (true, false) => "global using", (true, true) => "global using static",
+                };
+                built.package_reference(from, to, path, &target, ModuleLanguage::CSharp, u.site, kind);
+                let Some(to) = to else {
+                    built.outside_package(from, &target);
+                    continue;
+                };
+                if is_type {
+                    built.followed += 1;
+                    let name = u.path.iter().find(|n| declared.get(&to).is_some_and(|d| d.contains(*n))).unwrap_or_else(|| u.path.last().unwrap());
+                    built.uses(from, to, [name.clone()]);
+                    continue;
+                }
+                whole = Some(to);
+            } else if u.members || u.alias.is_some() && whole.is_none() {
                 // A type: `using static A.B.C;`, `using X = A.B.C;`. Namespaces and types are
                 // both named with capitals: a shorter namespace counts only for a type it declares.
                 let n = u.path.len() - 1;
@@ -1173,7 +1218,7 @@ pub(super) fn csharp(texts: &BTreeMap<Vec<u8>, String>, cancel: &CancellationTok
                 Some(to) => {
                     built.followed += 1;
                     if to != from {
-                        opened.push(to);
+                        if from == primary && u.alias.is_none() { opened.push(to); }
                         built.links.entry((from, to)).or_default();
                     }
                 }
@@ -1202,12 +1247,17 @@ pub(super) fn csharp(texts: &BTreeMap<Vec<u8>, String>, cancel: &CancellationTok
                 used.entry(ns).or_default().push(name.clone());
             }
         }
-        for q in f.qualified.iter().filter(|q| firsts.contains(q[0].as_str())) {
-            if let Some((to, n)) = local(q, q.len() - 1)
-                && to != from
-                && declared.get(&to).is_some_and(|d| d.contains(&q[n]))
-            {
-                used.entry(to).or_default().push(q[n].clone());
+        for q in &f.qualified {
+            let parts = &q.name.parts;
+            if !firsts.contains(parts[0].as_str()) { continue; }
+            let Some((candidate, n)) = local(parts, parts.len() - 1) else { continue };
+            let target = index.qualified_type(project, path, q, n).filter(|t| t.project == project);
+            let to = target.as_ref().map_or(candidate, |t| unit_of[t.name]);
+            let caller = unit_of.get(&q.scope.join(".")).copied().unwrap_or(from);
+            if to == caller || !declared.get(&to).is_some_and(|d| d.contains(&parts[n])) { continue; }
+            built.uses(caller, to, [parts[n].clone()]);
+            if let Some(target) = target {
+                built.package_reference(caller, Some(to), path, &target, ModuleLanguage::CSharp, q.name.site(n), "qualified name");
             }
         }
         for (to, names) in used {
@@ -1222,6 +1272,8 @@ pub(super) fn csharp(texts: &BTreeMap<Vec<u8>, String>, cancel: &CancellationTok
 /// connections, outline and outside imports.
 pub(super) fn push(map: &mut RepositoryMap, details: &mut ModuleMap, built: Built) {
     map.limited |= built.limited;
+    details.references.merge(built.package_references);
+    details.references.limited |= built.sites_limited;
     let base = map.nodes.len();
     let mut shown = 0;
     for u in &built.units {
@@ -1241,6 +1293,9 @@ pub(super) fn push(map: &mut RepositoryMap, details: &mut ModuleMap, built: Buil
         if let Some(p) = u.parent.filter(|&p| p < shown) {
             map.links.push(link(base + p, base + i, MapLinkKind::Contains));
         }
+    }
+    for (i, sites) in built.package_sites {
+        if i < shown { details.package_sites.insert(base + i, sites); }
     }
     for ((from, to), names) in built.links {
         if from >= shown || to >= shown || map.links.len() >= MAP_LINKS {
@@ -1267,6 +1322,18 @@ pub(super) fn push(map: &mut RepositoryMap, details: &mut ModuleMap, built: Buil
             details.outside.insert(base + i, names.into_iter().map(String::into_bytes).collect());
         }
     }
+    for (i, targets) in built.external_files {
+        if i >= shown { continue; }
+        let names = details.outside.entry(base + i).or_default();
+        for (target, sites) in targets {
+            for (location, kind) in sites {
+                details.references.add(&built.units[i].path, &target, location, kind);
+            }
+            names.push(target);
+        }
+        names.sort_unstable();
+        names.dedup();
+    }
     map.limited |= details.references.limited;
     details.root = built.root.filter(|&r| r < shown).map(|r| base + r);
     details.unlinked.extend(built.unlinked);
@@ -1277,9 +1344,17 @@ pub(super) fn push(map: &mut RepositoryMap, details: &mut ModuleMap, built: Buil
 #[cfg(test)]
 mod tests {
     use super::*;
+    use packages::DeclarationIndex;
 
     fn texts(files: &[(&str, &str)]) -> BTreeMap<Vec<u8>, String> {
         files.iter().map(|(p, s)| (p.as_bytes().to_vec(), s.to_string())).collect()
+    }
+    fn python_modules(folder: &[u8], package: bool, files: &BTreeMap<Vec<u8>, String>) -> Built {
+        let group = packages::Found { folder: folder.to_vec(), language: ModuleLanguage::Python, dialect: None,
+            manifest: package.then(|| join(folder, b"__init__.py")), files: files.keys().cloned().collect() };
+        let cancel = CancellationToken::new();
+        let index = python::Modules::new(files.keys().map(Vec::as_slice), &cancel).unwrap();
+        python(&group, files, &index, &cancel).unwrap()
     }
     fn links(built: &Built) -> Vec<(String, String, Vec<String>)> {
         let key = |i: usize| if built.units[i].key.is_empty() { "(root)".to_owned() } else { built.units[i].key.clone() };
@@ -1299,7 +1374,7 @@ mod tests {
         ]);
         let known: HashSet<&[u8]> = ["web/src/app.tsx", "web/src/view/card.ts", "web/src/view/index.ts", "web/src/view/util.ts", "web/src/data.json", "other/lib.js"].iter().map(|p| p.as_bytes()).collect();
         let aliases = packages::aliases(r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}"#, b"web");
-        let built = javascript(b"web", &files, &known, &aliases, &CancellationToken::new()).unwrap();
+        let built = js_modules(b"web", &files, &known, &aliases);
         let keys: Vec<(&str, Option<&str>)> = built.units.iter().map(|u| (u.key.as_str(), u.parent.map(|p| built.units[p].key.as_str()))).collect();
         // Every file sits in web/src, so the project starts there.
         assert_eq!(keys, [("app.tsx", None), ("view", None), ("view/card.ts", Some("view")), ("view/index.ts", Some("view")), ("view/util.ts", Some("view"))]);
@@ -1317,6 +1392,53 @@ mod tests {
         assert_eq!((built.followed, built.unknown), (5, 1));
     }
 
+    fn js_modules(folder: &[u8], files: &BTreeMap<Vec<u8>, String>, known: &HashSet<&[u8]>, aliases: &Aliases) -> Built {
+        let project = packages::Found {
+            folder: folder.to_vec(), language: ModuleLanguage::JavaScript, files: files.keys().cloned().collect(), manifest: None, dialect: None,
+        };
+        javascript(&project, files, known, aliases, &CancellationToken::new(), |_, _, _, _| {}).unwrap()
+    }
+
+    #[test]
+    fn workflow_reference_limit_is_shared_across_files() {
+        let header = "jobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n";
+        let command = "          bash helper.sh\n";
+        let a = b".github/workflows/a.yml".to_vec();
+        let b = b".github/workflows/b.yml".to_vec();
+        let sources = BTreeMap::from([
+            (a.clone(), format!("{header}{}", command.repeat(MAP_LINKS / 2))),
+            (b.clone(), format!("{header}{}", command.repeat(MAP_LINKS / 2 + 1))),
+        ]);
+        let group = packages::Found {
+            language: ModuleLanguage::GitHubActions, folder: workflows::FOLDER.to_vec(),
+            files: vec![a, b], manifest: None, dialect: None,
+        };
+        let known = HashSet::from([b"helper.sh".as_slice()]);
+        let built = file_dependencies(&group, &sources, &known, &CancellationToken::new()).unwrap();
+        let mut map = RepositoryMap::default();
+        let mut details = ModuleMap::default();
+        push(&mut map, &mut details, built);
+        assert!(map.limited && details.references.limited);
+        assert_eq!(details.references.for_file(b"helper.sh").unwrap().len(), MAP_LINKS);
+        assert_eq!(map.links.iter().filter(|e| e.kind == MapLinkKind::DependsOn).count(), 2);
+    }
+
+    #[test]
+    fn javascript_reference_limit_keeps_later_dependency_links() {
+        let mut files = texts(&[("a.js", ""), ("b.js", ""), ("c.js", "")]);
+        let source = files.get_mut(b"a.js".as_slice()).unwrap();
+        *source = "import './b';\n".repeat(MAP_LINKS);
+        source.push_str("import './c';");
+        let known = files.keys().map(Vec::as_slice).collect();
+        let built = js_modules(b"", &files, &known, &Aliases::default());
+        let mut map = RepositoryMap::default();
+        let mut details = ModuleMap::default();
+        push(&mut map, &mut details, built);
+        assert!(map.limited && details.references.limited);
+        assert_eq!(details.references.for_file(b"a.js").unwrap().len(), MAP_LINKS);
+        assert_eq!(map.links.iter().filter(|e| e.kind == MapLinkKind::DependsOn).count(), 2);
+    }
+
     #[test]
     fn python_packages_resolve_absolute_relative_and_module_names() {
         let files = texts(&[
@@ -1331,7 +1453,7 @@ mod tests {
             ("Lib/email/mime/nonmultipart.py", "from email.mime import base\n"),
             ("Lib/email/mime/base.py", "import email.policy\n"),
         ]);
-        let built = python(b"Lib/email", true, &files, &CancellationToken::new()).unwrap();
+        let built = python_modules(b"Lib/email", true, &files);
         assert_eq!(built.root, Some(0));
         let keys: Vec<&str> = built.units.iter().map(|u| u.key.as_str()).collect();
         // Folders first, then modules.
@@ -1363,12 +1485,12 @@ mod tests {
         let files = texts(&[("index.js", "module.exports = {};\n"), ("test/x.js", "require('..');\nimport B from 'components/Button';\n"), ("components/Button.js", "")]);
         let known: HashSet<&[u8]> = ["index.js", "test/x.js", "components/Button.js"].iter().map(|p| p.as_bytes()).collect();
         let aliases = packages::aliases(r#"{"compilerOptions":{"baseUrl":"."}}"#, b"");
-        let built = javascript(b"", &files, &known, &aliases, &CancellationToken::new()).unwrap();
+        let built = js_modules(b"", &files, &known, &aliases);
         assert_eq!(links(&built), [row("test/x.js", "components/Button.js", &["default"]), row("test/x.js", "index.js", &[])]);
         assert_eq!(built.unknown, 0);
         // a.py beside the package a/: the package keeps the dotted name and wins an import.
         let files = texts(&[("pkg/__init__.py", ""), ("pkg/a.py", ""), ("pkg/a/__init__.py", ""), ("pkg/b.py", "from pkg import a\n")]);
-        let built = python(b"pkg", true, &files, &CancellationToken::new()).unwrap();
+        let built = python_modules(b"pkg", true, &files);
         let keys: Vec<&str> = built.units.iter().map(|u| u.key.as_str()).collect();
         assert_eq!(keys, ["", "a", "a.py", "b"]);
         assert_eq!(links(&built), [row("b", "a", &["a"])]);
@@ -1377,9 +1499,89 @@ mod tests {
     #[test]
     fn python_scripts_import_beside_themselves() {
         let files = texts(&[("tools/release.py", "import helpers\nimport os\nfrom lib import util\n"), ("tools/helpers.py", ""), ("tools/lib/util.py", "")]);
-        let built = python(b"tools", false, &files, &CancellationToken::new()).unwrap();
+        let built = python_modules(b"tools", false, &files);
         assert_eq!(built.root, None);
         assert_eq!(links(&built), [row("release", "helpers", &["helpers"]), row("release", "lib.util", &["util"])]);
+    }
+
+    #[test]
+    fn python_import_locations_reach_the_budget_before_marking_the_read_partial() {
+        let mut imports = "import helper\n".repeat(MAP_LINKS);
+        for partial in [false, true] {
+            let files = texts(&[("run.py", &imports), ("helper.py", ""), ("other.py", "")]);
+            let built = python_modules(b"", false, &files);
+            assert_eq!(built.sites_limited, partial);
+            let sites = built.sites.values().next().unwrap();
+            assert_eq!(sites.len(), MAP_LINKS);
+            assert_eq!(sites.last().unwrap().0.line, MAP_LINKS as u32);
+            assert_eq!(built.links.len(), if partial { 2 } else { 1 });
+            imports.push_str("from other import Thing\n");
+        }
+    }
+
+    #[test]
+    fn qualified_jvm_annotations_and_extension_receivers_keep_the_type_spelling() {
+        let source = "@file:model.Tag\npackage client\nfun model.\n    `Panel`.read() = model.Panel()\nval ambiguous = model.Twin()";
+        let files = texts(&[
+            ("client/Read.kt", source), ("model/Panel.kt", "package model\nclass Panel"),
+            ("model/Tag.kt", "package model\nannotation class Tag"),
+            ("a/Twin.kt", "package model\nclass Twin"), ("b/Twin.kt", "package model\nclass Twin"),
+        ]);
+        let paths: Vec<_> = files.keys().cloned().collect();
+        let mut index = jvm::Index::default();
+        index.add_project(b"", &paths, &files, true, &CancellationToken::new()).unwrap();
+        let built = java(&index, b"", &paths, &CancellationToken::new()).unwrap();
+        let sites = built.package_references.for_file(b"client/Read.kt").unwrap();
+        let marked: Vec<_> = sites.iter().map(|s| {
+            let line = source.lines().nth(s.line as usize - 1).unwrap();
+            (s.line, &line[s.columns.0 as usize..s.columns.1 as usize], s.target.as_ref())
+        }).collect();
+        assert_eq!(marked, [(1, "model.Tag", b"model/Tag.kt".as_slice()),
+            (4, "`Panel`", b"model/Panel.kt"), (4, "model.Panel", b"model/Panel.kt")]);
+    }
+
+    #[test]
+    fn qualified_csharp_types_use_the_declaring_scope_and_generic_arity() {
+        let source = "namespace A { class One { string s = nameof(Domain.Widget); } }\n\
+            namespace B { class Two { string s = nameof(global::Domain.Box<int>); string t = nameof(alias::Domain.Box); } }";
+        let files = texts(&[
+            ("src/Use.cs", source), ("base/Widget.cs", "namespace Domain; public class Widget {}"),
+            ("other/Shadow.cs", "namespace A.Domain; public class Widget {}"),
+            ("base/Box.cs", "namespace Domain; public class Box {}"),
+            ("base/Generic.cs", "namespace Domain; public class Box<T> {}"),
+        ]);
+        let paths: Vec<_> = files.keys().cloned().collect();
+        let mut index = csharp::Index::default();
+        index.add_project(b"", &paths, &files, true, &CancellationToken::new()).unwrap();
+        let built = csharp(&index, b"", &paths, &CancellationToken::new()).unwrap();
+        for (namespace, target, row, mark) in [("A","other/Shadow.cs",1,"Domain.Widget"), ("B","base/Generic.cs",2,"global::Domain.Box")] {
+            let node = built.units.iter().position(|u| u.key == namespace).unwrap();
+            let sites = &built.package_sites[&node];
+            assert_eq!(sites.len(), 1);
+            let site = sites.first().unwrap();
+            assert_eq!((site.target.as_ref(), site.line), (target.as_bytes(), row));
+            let line = source.lines().nth(row as usize - 1).unwrap();
+            assert_eq!(&line[site.columns.0 as usize..site.columns.1 as usize], mark);
+        }
+    }
+
+    #[test]
+    fn a_trailing_generic_method_does_not_select_a_generic_receiver_at_the_name_limit() {
+        let namespace = ["q"; 31].join(".");
+        let plain = format!("namespace {namespace}; public class Box {{ public static void Run<T>() {{}} }}");
+        let generic = format!("namespace {namespace}; public class Box<T> {{}}");
+        let used = format!("{namespace}.Box");
+        let source = format!("namespace Client; class Use {{ void Read() {{ {used}.Run<int>(); }} }}");
+        let files = texts(&[("client/Use.cs", &source), ("api/Box.cs", &plain), ("api/Generic.cs", &generic)]);
+        let paths: Vec<_> = files.keys().cloned().collect();
+        let mut index = csharp::Index::default();
+        index.add_project(b"", &paths, &files, true, &CancellationToken::new()).unwrap();
+        let built = csharp(&index, b"", &paths, &CancellationToken::new()).unwrap();
+        let sites = built.package_references.for_file(b"client/Use.cs").unwrap();
+        assert_eq!(sites.len(), 1);
+        let site = sites.first().unwrap();
+        assert_eq!(site.target.as_ref(), b"api/Box.cs");
+        assert_eq!(&source[site.columns.0 as usize..site.columns.1 as usize], used);
     }
 
     #[test]
@@ -1395,7 +1597,13 @@ mod tests {
             ("app/src/main/java/com/acme/app/web/api/Api.java", "package com.acme.app.web.api;\nimport com.acme.app.missing.Thing;\nimport com.acme.app.store.Nope;\nclass Api {}\n"),
             ("app/src/main/kotlin/com/acme/app/util/Strings.kt", "package com.acme.app.util\nobject Strings { fun trim(s: String) = s }\nfun helper() = 1\n"),
         ]);
-        let built = java(&files, &[], &CancellationToken::new()).unwrap();
+        let read = |files: &BTreeMap<Vec<u8>, String>, mut paths: Vec<Vec<u8>>| {
+            paths.extend(files.keys().cloned());
+            let mut index = jvm::Index::default();
+            index.add_project(b"", &paths, files, true, &CancellationToken::new()).unwrap();
+            java(&index, b"", &paths, &CancellationToken::new()).unwrap()
+        };
+        let built = read(&files, vec![]);
         let keys: Vec<(&str, &str, Option<&str>)> = built.units.iter().map(|u| (u.key.as_str(), std::str::from_utf8(&u.label).unwrap(), u.parent.map(|p| built.units[p].key.as_str()))).collect();
         // The list starts below com.acme.app, which every name shares; api sits in web.
         assert_eq!(
@@ -1426,9 +1634,30 @@ mod tests {
         assert_eq!(web, [("Router".to_owned(), true), ("Hidden".into(), false)]);
         // A package of the project the read limits left unread is its own, not outside.
         let files = texts(&[("src/com/acme/App.java", "package com.acme;\nimport com.acme.big.Huge;\nclass App {}\n")]);
-        let built = java(&files, &[b"src/com/acme/App.java".to_vec(), b"src/com/acme/big/Huge.java".to_vec()], &CancellationToken::new()).unwrap();
+        let built = read(&files, vec![b"src/com/acme/big/Huge.java".to_vec()]);
         assert!(built.outside.is_empty());
         assert_eq!((built.followed, built.unknown), (1, 1));
+    }
+
+    #[test]
+    fn c_reference_limit_preserves_later_edges_and_raw_git_paths() {
+        let caller = b"repo\xff/app/main.c".to_vec();
+        let local = b"repo\xff/app/a.h".to_vec();
+        let peer = b"repo\xff/sdk/b.h".to_vec();
+        let last = b"repo\xff/sdk/c.h".to_vec();
+        let source = format!("#include \"../sdk/b.h\"\n{}#include \"../sdk/c.h\"\n", "#include \"a.h\"\n".repeat(MAP_LINKS - 1));
+        let files = BTreeMap::from([(caller.clone(), source), (local.clone(), String::new())]);
+        let known = [&caller, &local, &peer, &last].map(|p| p.as_slice()).into_iter().collect::<HashSet<_>>();
+        let built = c(b"repo\xff/app", &files, &[], &known, &Headers::new(known.iter().copied()), &CancellationToken::new()).unwrap();
+        let mut map = RepositoryMap::default();
+        let mut details = ModuleMap::default();
+        push(&mut map, &mut details, built);
+        assert!(map.limited && details.references.limited);
+        assert_eq!(details.references.for_file(&caller).unwrap().len(), MAP_LINKS);
+        assert_eq!(details.references.for_file(&peer).unwrap().first().unwrap().source.as_ref(), caller);
+        assert!(details.references.for_file(&last).is_none());
+        let node = map.nodes.iter().position(|n| n.path.as_ref() == Some(&caller)).unwrap();
+        assert_eq!(details.outside[&node], [peer, last]);
     }
 
     #[test]
@@ -1465,10 +1694,13 @@ mod tests {
                 row("src/acme.c", "src/internal.h", &["helper"]),
             ]
         );
-        // config.h is no committed file; table.inc is no C file; <zlib.h> names no folder.
+        // An explicit include can name a committed table outside the C module tree.
         assert_eq!((built.followed, built.unknown), (4, 1));
         let outside: Vec<Vec<String>> = built.outside.values().map(|s| s.iter().cloned().collect()).collect();
-        assert_eq!(outside, [vec!["stdio.h".to_owned()], vec!["other/shared.h".to_owned(), "zlib.h".into()]]);
+        assert_eq!(outside, [vec!["stdio.h".to_owned()], vec!["zlib.h".to_owned()]]);
+        let resolved = &built.external_files[&5];
+        assert_eq!(resolved.keys().map(Vec::as_slice).collect::<Vec<_>>(), [b"lib/src/table.inc".as_slice(), b"other/shared.h"]);
+        assert_eq!(resolved[b"lib/src/table.inc".as_slice()][0].0.line, 5);
         let rows: Vec<(String, bool)> = built.outline[&3].iter().map(|o| (text(&o.name), o.exported)).collect();
         assert_eq!(rows, [("acme_handle".to_owned(), true), ("acme_mode".into(), true)]);
     }
@@ -1490,7 +1722,10 @@ mod tests {
         // header never includes itself.
         assert!(built.links.is_empty(), "{:?}", links(&built));
         let outside: BTreeMap<String, Vec<String>> = built.outside.iter().map(|(u, s)| (built.units[*u].key.clone(), s.iter().cloned().collect())).collect();
-        assert_eq!(outside, BTreeMap::from([("compat/stdint.h".to_owned(), vec!["stdint.h".to_owned()]), ("tools/a.c".into(), vec!["c/include/cdemo_api.h".to_owned()])]));
+        assert_eq!(outside, BTreeMap::from([("compat/stdint.h".to_owned(), vec!["stdint.h".to_owned()])]));
+        let (&caller, targets) = built.external_files.first_key_value().unwrap();
+        assert_eq!(built.units[caller].key, "tools/a.c");
+        assert_eq!(targets[b"c/include/cdemo_api.h".as_slice()], [(SourceLocation { line: 1, columns: (10, 21) }, "#include")]);
         assert_eq!((built.followed, built.unknown), (0, 0));
     }
 
@@ -1508,7 +1743,10 @@ mod tests {
             ("GlobalUsings.cs", "global using Acme.Core.Models;\nglobal using System;\n"),
             ("Web/Pages/Index.cs", "namespace Acme.Web.Pages;\nclass IndexPage { User u; Acme.Core.Util.Strings s; }\n"),
         ]);
-        let built = csharp(&files, &CancellationToken::new()).unwrap();
+        let paths: Vec<_> = files.keys().cloned().collect();
+        let mut index = csharp::Index::default();
+        index.add_project(b"", &paths, &files, true, &CancellationToken::new()).unwrap();
+        let built = csharp(&index, b"", &paths, &CancellationToken::new()).unwrap();
         let keys: Vec<(&str, &str, bool, Option<&str>)> = built.units.iter().map(|u| (u.key.as_str(), std::str::from_utf8(&u.label).unwrap(), u.folder, u.parent.map(|p| built.units[p].key.as_str()))).collect();
         assert_eq!(
             keys,
@@ -1551,7 +1789,7 @@ mod tests {
             ("src/io/io.go", "package io\nfunc Copy() {}\n"),
             ("src/archive/tar/reader.go", "package tar\nimport \"io\"\nvar _ = io.EOF\n"),
         ]);
-        let built = go(b"src", "std", &files, &[], &CancellationToken::new()).unwrap();
+        let built = go(b"src", "std", &files, &[], &Default::default(), &CancellationToken::new()).unwrap();
         let keys: Vec<(&str, bool, Option<&str>)> = built.units.iter().map(|u| (u.key.as_str(), u.folder, u.parent.map(|p| built.units[p].key.as_str()))).collect();
         assert_eq!(keys, [("archive/tar", false, Some("archive")), ("io", false, None), ("net/http", false, Some("net")), ("net/url", false, Some("net")), ("archive", true, None), ("net", true, None)]);
         assert_eq!(links(&built), [row("archive/tar", "io", &["EOF"]), row("net/http", "io", &["Copy", "ReadAll"]), row("net/http", "net/url", &["Parse"])]);
@@ -1562,18 +1800,18 @@ mod tests {
         assert_eq!(built.outside.get(&2).map(|s| s.iter().cloned().collect::<Vec<_>>()), Some(vec!["golang.org/x/net/idna".to_owned()]));
         // A module with its own path: imports start with it.
         let files = texts(&[("app/main.go", "package main\nimport \"example.com/app/store\"\nfunc main() { store.Open() }\n"), ("app/store/db.go", "package store\nfunc Open() {}\n")]);
-        let built = go(b"app", "example.com/app", &files, &[], &CancellationToken::new()).unwrap();
+        let built = go(b"app", "example.com/app", &files, &[], &Default::default(), &CancellationToken::new()).unwrap();
         assert_eq!(links(&built), [row("(root)", "store", &["Open"])]);
         assert_eq!(built.units[0].label, b"main");
         // A std package the read limits left unread is the module's own: unresolved, not outside.
         let files = texts(&[("src/net/url/url.go", "package url\nimport (\n\t\"unicode/utf8\"\n\t\"C\"\n)\n")]);
         let module_files = [b"src/net/url/url.go".to_vec(), b"src/unicode/utf8/utf8.go".to_vec()];
-        let built = go(b"src", "std", &files, &module_files, &CancellationToken::new()).unwrap();
+        let built = go(b"src", "std", &files, &module_files, &Default::default(), &CancellationToken::new()).unwrap();
         assert_eq!(built.outside.values().flatten().cloned().collect::<Vec<_>>(), ["C".to_owned()]);
         assert_eq!((built.followed, built.unknown), (1, 1));
         // A nested module (its own go.mod, so none of these files) is outside this one.
         let files = texts(&[("app/main.go", "package main\nimport \"example.com/app/tools/gen\"\n")]);
-        let built = go(b"app", "example.com/app", &files, &[b"app/main.go".to_vec()], &CancellationToken::new()).unwrap();
+        let built = go(b"app", "example.com/app", &files, &[b"app/main.go".to_vec()], &Default::default(), &CancellationToken::new()).unwrap();
         assert_eq!(built.outside.values().flatten().cloned().collect::<Vec<_>>(), ["example.com/app/tools/gen".to_owned()]);
         assert_eq!(built.unknown, 0);
     }

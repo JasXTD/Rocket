@@ -1,7 +1,6 @@
 use super::*;
 use crate::tree::{Content, path_label};
 use std::{
-    collections::BTreeSet,
     ops::Range,
     time::{Duration, Instant},
 };
@@ -14,27 +13,32 @@ const ROW: f32 = 52.;
 const COPIED_FOR: Duration = Duration::from_millis(1600);
 
 impl MapPage {
-    pub(super) fn reference_sites(
-        &self,
-        commit: &ObjectId,
-        path: &[u8],
-    ) -> Option<&BTreeSet<AssetReference>> {
+    /// The selected card's path for the viewer and the source locations it can open.
+    pub(super) fn references_for(&self, commit: &ObjectId, item: CodeItem) -> Option<(&[u8], ReferenceSites<'_>)> {
         let data = self.data.as_ref()?;
         if data.tip.as_ref() != Some(commit) {
             return None;
         }
-        let index = match data.kind {
-            MapKind::Modules => &data.modules.as_ref()?.references,
-            MapKind::Code if !self.alternate => {
+        let path = item.path(data)?;
+        let sites = match (data.kind, item) {
+            (MapKind::Modules, CodeItem::Node(node)) => data.modules.as_ref()?.reference_sites(node, path),
+            (MapKind::Code, CodeItem::Node(node)) if self.alternate => data.package_reference_sites(node),
+            (MapKind::Code, _) if !self.alternate => {
                 let links = self.code.links.as_ref()?;
                 if links.tip.as_ref() != Some(commit) {
                     return None;
                 }
-                &links.references
+                let projected = self.code.layout.as_ref().and_then(|p| p.grouped_sites.get(&item));
+                match (item, projected) {
+                    // A folder's own files share its path, but have their own arrows.
+                    (CodeItem::Files(_), sites) => ReferenceSites::pair(sites, None),
+                    (CodeItem::Node(_), Some(sites)) => ReferenceSites::pair(links.references.for_file(path), Some(sites)),
+                    (CodeItem::Node(_), None) => links.references.for_node(path),
+                }
             }
-            _ => return None,
-        };
-        index.for_file(path)
+            _ => None,
+        }?;
+        Some((path, sites))
     }
 }
 
@@ -113,7 +117,7 @@ impl ReferenceView {
         let Some(site) = self.sites.get(index).cloned() else {
             return;
         };
-        let revision = FileSearchSource::Commit(self.commit.clone());
+        let commit = self.commit.clone();
         self.selected = Some(index);
         self.listing = false;
         self.task = None;
@@ -126,7 +130,7 @@ impl ReferenceView {
             backend.log.request("map-open-reference", |log| {
                 let blob = repo
                     .with_log(log.clone())
-                    .search_file(&revision, &site.source, site.line.into(), &cancel)?;
+                    .map_reference_file(&commit, &site, &cancel)?;
                 reference_content(blob, &site, &cancel)
             })
         }) {
@@ -291,7 +295,7 @@ impl ReferenceView {
                     (format!("{source}:{} → {target}", site.line), format!("{line} · {}", self.snapshot))
                 }
                 None => {
-                    let file = path_label(&self.file);
+                    let file = if self.file.is_empty() { ".".to_owned() } else { path_label(&self.file) };
                     crate::tree::append_path(&mut job, &file, 14.);
                     let count = trn!(self.sites.len(), "{n} reference", "{n} references");
                     (file, format!("{count} · {}", self.snapshot))
@@ -471,14 +475,16 @@ fn reference_content(file: rocket_git::SearchFileContent, site: &AssetReference,
     let (from, to) = site.columns;
     let columns = HashMap::from([(line, vec![from as usize..to as usize])]);
     let mut content = crate::tree::prepare_search(file, line, &columns, cancel)?;
-    if site.kind != "mod" && !site.kind.ends_with("use")
+    let embed = matches!(site.kind, "include_str!" | "include_bytes!");
+    let web_asset = matches!(site.kind, "stylesheet" | "script" | "image" | "font" | "srcset" | "@import" | "url()");
+    if (embed || web_asset)
         && let Some(i) = (site.line as usize).checked_sub(content.first)
         && let Some(range) = content.marks.get_mut(&i).and_then(|marks| marks.first_mut())
     {
         // Keep the source token for aliases and escapes. When it spells the
         // filename, narrow the mark within that occurrence to its basename.
         let token: String = content.lines[i].chars().skip(range.start).take(range.len()).collect();
-        let spelling = if matches!(site.kind, "include_str!" | "include_bytes!") {
+        let spelling = if embed {
             token.as_str()
         } else {
             token.split(['?', '#']).next().unwrap_or_default()
@@ -610,6 +616,9 @@ mod tests {
             ("use crate::model::Thing;", "Thing", "src/model/mod.rs", "use"),
             ("use crate::model::Thing as Alias;", "Alias", "src/model.rs", "use"),
             ("<link href='a%2Ecss'>", "a%2Ecss", "a.css", "stylesheet"),
+            ("export { view } from './ui/view.js';", "./ui/view.js", "src/ui/view.js", "export from"),
+            (r#". "$PSScriptRoot\tools\one.ps1""#, r"$PSScriptRoot\tools\one.ps1", "tools/one.ps1", "."),
+            ("source './lib/a#b.sh'", "./lib/a#b.sh", "lib/a#b.sh", "source"),
         ] {
             let mut selected = site("source", 1, target, kind);
             let at = line.find(spelling).unwrap();

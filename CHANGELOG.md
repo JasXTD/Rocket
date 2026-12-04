@@ -13,6 +13,22 @@ keep detailed test evidence in `VALIDATION.md`.
 ## Unreleased
 
 - Code Map has a live Mermaid preview in Folders, Packages and Modules. It follows the selected revision and visible cards, with pan, zoom and Fit.
+- In Folders and Modules, **Go to reference** opens each use of a Rust name brought in by a local wildcard import. Select the caller or the defining file to see the written name, including aliases and repeated uses on one line.
+- Code Map opens the exact Rust `use` or `pub use` line for local Cargo dependencies in Folders and Modules, including renamed dependencies and multiline grouped imports.
+- In Packages, **Go to reference** opens the exact `Cargo.toml` dependency line from either package, including both the member entry and the workspace path for inherited dependencies.
+- In Folders, **Go to reference** opens the committed lines behind dependency arrows from closed folders and grouped file cards. In Folders and Modules, it also opens qualified Java, Kotlin and C# names on the line that uses the local declaration.
+- Selecting a native implementation in Code Map’s Folders view opens the exact Rust foreign-function declaration and direct calls, including calls through imported aliases.
+- In Code Map, **Go to reference** opens qualified Rust paths in Folders and Modules. A multiline path opens on the name that resolves to the selected file, and repeated uses on one line have distinct highlights.
+- Code Map’s **Go to reference** opens the committed C# `using` line in Folders and Modules. It highlights the namespace or type named by ordinary, global, static and aliased directives.
+- Code Map’s **Go to reference** opens the exact Java or Kotlin import in Folders and Modules. It highlights the written name for named imports, wildcards, Java static imports and Kotlin aliases.
+- Code Map’s **Go to reference** opens the committed C or C++ `#include` line and highlights the written header path. Local Objective-C `#import` directives and continued includes also have exact locations.
+- Code Map’s **Go to reference** opens the exact Go source file and highlights the local package path in direct and grouped imports, including named, blank and dot imports.
+- Code Map’s **Go to reference** highlights the local Python module named by an `import` or `from … import …` in the selected commit. Each child in a multiline import opens on its own line.
+- Code Map’s **Go to reference** opens the committed Lua `require` call for a local module and highlights its written name, including multiline and repeated calls.
+- Code Map’s **Go to reference** highlights the script, local action directory or reusable workflow named by a GitHub Actions `run` or `uses` entry in the selected commit.
+- Code Map’s **Go to reference** opens the committed line that loads a PowerShell or Bash helper. It highlights the written path, including in UTF-16 PowerShell scripts and continued commands.
+- Code Map’s **Go to reference** opens the exact committed JavaScript or TypeScript import line in Folders and Modules, including re-exports, type-only imports, `require()` and `import()`.
+- Code Map follows Rust imports to the local dependency declared by the importing package, including renamed dependencies. Packages and Folders also resolve local paths inherited from the workspace.
 - macOS checks again when its spelling service cannot confirm a commit message. Returning to a field retries an unavailable check and preserves the draft.
 
 ## 0.92.7 — Code Map references and safer Git workflows

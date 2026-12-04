@@ -13,6 +13,21 @@ const focused=[
  {flag:'--web-only',directory:'web-code-map',run:webAssets},
  {flag:'--references-only',directory:'code-map-references',run:assetReferences},
  {flag:'--rust-import-references-only',directory:'rust-import-references',run:rustImportReferences},
+ {flag:'--rust-glob-references-only',directory:'rust-glob-references',run:rustGlobReferences},
+ {flag:'--rust-crate-references-only',directory:'rust-crate-references',run:rustCrateReferences},
+ {flag:'--cargo-package-references-only',directory:'cargo-package-references',run:cargoPackageReferences},
+ {flag:'--folder-references-only',directory:'collapsed-folder-references',run:collapsedFolderReferences},
+ {flag:'--grouped-file-references-only',directory:'grouped-file-references',run:groupedFileReferences},
+ {flag:'--qualified-type-references-only',directory:'qualified-type-references',run:qualifiedTypeReferences},
+ {flag:'--js-import-references-only',directory:'js-import-references',run:javascriptImportReferences},
+ {flag:'--python-import-references-only',directory:'python-import-references',run:pythonImportReferences},
+ {flag:'--go-import-references-only',directory:'go-import-references',run:goImportReferences},
+ {flag:'--c-include-references-only',directory:'c-include-references',run:cIncludeReferences},
+ {flag:'--jvm-import-references-only',directory:'jvm-import-references',run:jvmImportReferences},
+ {flag:'--csharp-using-references-only',directory:'csharp-using-references',run:csharpUsingReferences},
+ {flag:'--shell-load-references-only',directory:'shell-load-references',run:shellLoadReferences},
+ {flag:'--workflow-references-only',directory:'workflow-references',run:workflowReferences},
+ {flag:'--lua-references-only',directory:'lua-references',run:luaReferences},
  {flag:'--rust-assets-only',directory:'rust-embedded-code-map',run:rustAssets},
 ].find(test=>process.argv.includes(test.flag));
 const evidence=path.resolve('tools/maintenance',focused?.directory??'repository-map-redesign-20261105');
@@ -450,10 +465,11 @@ async function openReferencesFor(file){
 }
 // The first reference opens at once; rows and arrows each read another committed source.
 function reads(n=1){report.reference_reads=(report.reference_reads??0)+n;}
-async function expectReference(tip,source,target,line,kind,text){
+async function expectReference(tip,source,target,line,kind,text,expectedMark,occurrence=0){
  const ref=map().reference;
  assert.equal(ref?.commit,tip);
- const index=ref.sites.findIndex(s=>s.source===source&&s.target===target&&s.line===line&&s.kind===kind);
+ const matches=ref.sites.filter(s=>s.source===source&&s.target===target&&s.line===line&&s.kind===kind);
+ const index=ref.sites.indexOf(matches[occurrence]);
  assert(index>=0,JSON.stringify({source,target,line,sites:ref.sites}));
  if(ref.selected!==index){
   if(!control('map-reference-'+index)&&control('map-reference-list'))await click('map-reference-list');
@@ -464,7 +480,8 @@ async function expectReference(tip,source,target,line,kind,text){
  assert.equal(map().reference.text,text);
  // Asset references mark the target's name in the line; module ones mark it only where the line spells it.
  const marked=map().reference.marked;
- if(['include_str!','include_bytes!','srcset','url()','@import','stylesheet','script','image','font'].includes(kind))assert.equal(marked,target.split('/').pop());
+ if(expectedMark!==undefined)assert.equal(marked,expectedMark);
+ else if(['include_str!','include_bytes!','srcset','url()','@import','stylesheet','script','image','font'].includes(kind))assert.equal(marked,target.split('/').pop());
  else if(marked!==null)assert(text.includes(marked),JSON.stringify({marked,text}));
  await until(()=>!!control('map-reference-source-line-'+line),'highlighted row in viewport');
  checkBounds();
@@ -546,34 +563,329 @@ async function assetReferences(){
  assert.deepEqual(snapshot(web),unchanged);
  passed('A single CSS import opens directly. A compact window shows the selected commit and highlighted HTML line, returns to the same module and preserves local files, index, config and HEAD');
 }
+async function javascriptImportReferences(){
+ const f=fixture('JS and TS imports'), caller='app/main.ts', common='app/loader.cjs', target='app/表示.ts';
+ const ts=['import type {','  Model','} from "@/表示";','export { view } from "./表示.js";','import "@demo/shared";'];
+ const js='/* 雪 */ require("./表示.js"); import("@/表示");';
+ f.write('app/package.json','{"name":"app"}');
+ f.write('app/tsconfig.json','{"compilerOptions":{"paths":{"@/*":["./*"]}}}');
+ f.write('shared/package.json','{"name":"@demo/shared"}');f.write('shared/index.js','export const shared=1;');
+ f.write(caller,ts.join('\r\n'));f.write(common,js);f.write(target,'export type Model = {}; export const view = 1;');
+ const original=f.commit('JavaScript and TypeScript import sites');
+ f.write(caller,'// moved\n'+ts.join('\n'));const head=f.commit('Move the TypeScript imports');
+ f.write(caller,'// staged');f.git(['add','--',caller]);f.write(caller,'// working');
+ await folders(f,head);await selectReferenceRevision(original);await expand(['app']);await click('map-fit');
+ fs.unlinkSync(path.join(f.repo,caller));const before=snapshot(f);
+ await openReferencesFor(target);assert.equal(map().reference.count,4);
+ await expectReference(original,caller,target,3,'import',ts[2],'@/表示');
+ await expectReference(original,common,target,1,'require()',js,'./表示.js');
+ await expectReference(original,common,target,1,'import()',js,'@/表示');await closeReference();
+ await openReferencesFor('shared');
+ await expectReference(original,caller,'shared',5,'import',ts[4],'@demo/shared');await closeReference();
+ passed('Folders opens multiline TypeScript imports, both JavaScript calls on one line, and a local package import from the selected commit');
+ await openReferenceModules('JavaScript',head);await openReferencesFor(caller);
+ await expectReference(head,caller,target,4,'import',ts[2],'@/表示');
+ await expectReference(head,caller,target,5,'export from',ts[3],'./表示.js');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Modules opens the shifted import and re-export, highlights their literal paths and preserves the staged and deleted working source');
+}
+async function shellLoadReferences(){
+ const f=fixture('Shell load locations'), ps='tools/build.ps1', sh='tools/build.sh';
+ const psHelper='tools/補 助.ps1', shHelper='tools/本 地.sh', module='shared/flags.psm1', envFile='shared/environment';
+ const psRows=['using module .\\local.psd1',
+  'Write-Output "雪"; . "$PSScriptRoot\\補 助.ps1"; & "${PSScriptRoot}/補 助.ps1"',
+  '& (Join-Path $PSScriptRoot `', "    -ChildPath '補 助.ps1')",
+  'Import-Module -Force `','  -Name "$PSScriptRoot\\..\\shared\\flags.psm1"'];
+ const shRows=['base=$(dirname "$0")','source \\','    "$base/本 地.sh"',
+  'true && . "${BASH_SOURCE[0]%/*}/../shared/environment"'];
+ const psBytes=rows=>Buffer.from('\ufeff'+rows.join('\r\n'),'utf16le');
+ for(const file of [psHelper,shHelper,'tools/local.psd1',module,envFile])f.write(file,'# helper\n');
+ f.write(ps,psBytes(psRows));f.write(sh,shRows.join('\n'));const original=f.commit('Shell load sites');
+ f.write(ps,psBytes(['# moved',...psRows]).swap16());f.write(sh,['# moved',...shRows].join('\n'));
+ const head=f.commit('Shift the load sites');
+ for(const file of [ps,sh]){f.write(file,'# staged');f.git(['add','--',file]);f.write(file,'# working');}
+ await folders(f,head);await selectReferenceRevision(original);await expand(['tools','shared']);await click('map-fit');
+ fs.unlinkSync(path.join(f.repo,ps));const before=snapshot(f);
+ await openReferencesFor(psHelper);assert.equal(map().reference.count,3);
+ await expectReference(original,ps,psHelper,2,'.',psRows[1],'$PSScriptRoot\\補 助.ps1');
+ await expectReference(original,ps,psHelper,2,'&',psRows[1],'${PSScriptRoot}/補 助.ps1');
+ await expectReference(original,ps,psHelper,4,'&',psRows[3],'補 助.ps1');await closeReference();
+ await openReferencesFor(envFile);await expectReference(original,sh,envFile,4,'.',shRows[3],'${BASH_SOURCE[0]%/*}/../shared/environment');await closeReference();
+ passed('Folders opens the selected PowerShell load on a shared line, a continued Join-Path child and a Bash load of an extensionless helper');
+ await openReferenceModules('PowerShell',head,'tools');await openReferencesFor(ps);
+ await expectReference(head,ps,'tools/local.psd1',2,'using module',psRows[0],'.\\local.psd1');
+ await expectReference(head,ps,module,7,'Import-Module',psRows[5],'$PSScriptRoot\\..\\shared\\flags.psm1');await closeReference();
+ await openReferenceModules('Bash',head,'tools');await openReferencesFor(shHelper);
+ await expectReference(head,sh,shHelper,4,'source',shRows[2],'$base/本 地.sh');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Modules opens the shifted Bash source and UTF-16 PowerShell module loads at the selected commit while preserving the index and working files');
+}
+async function openNamedModule(name){
+ const n=map().data.nodes.find(n=>n.kind==='Module'&&n.label===name);assert(n,name);
+ await click('map-module-'+n.index);await click('map-go-to-reference');reads();
+}
+async function csharpUsingReferences(){
+ const f=fixture('C sharp namespace references'), caller='app/view/Home.cs', other='app/view/Audit.cs';
+ const types='app/models/Names.cs', peer='lib/odd/Helper.cs', global='app/GlobalImports.cs', models='app/models';
+ const rows=['\uFEFF// old revision','/* 雪 */ global using static global::Acme.Models.Tools;',
+  'using Acme.Models;', 'using Event = Acme.Models.@event;', 'using PeerType = Peer.Support.Helper;',
+  'using System.Text;', 'namespace Acme.Client;', 'using Models;', 'class Home {}'];
+ const audit='using M = Acme.Models;', globalLine='global using Acme.Models;';
+ f.write('app/App.csproj','<Project />');f.write('lib/Lib.csproj','<Project />');
+ f.write(types,'namespace Acme.Models; public static class Tools {} public class @event {}');
+ f.write(peer,'namespace Peer.Support; public class Helper {}');
+ f.write(other,'namespace Acme.Audit;\n'+audit+'\nclass Audit {}');f.write(global,globalLine+'\n');
+ f.write(caller,rows.join('\r\n'));const original=f.commit('Written C sharp directives');
+ const moved=['// moved','',rows[0].slice(1),...rows.slice(1)];
+ f.write(caller,Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from(moved.join('\r\n'),'utf16le')]));
+ const head=f.commit('Move the directives into UTF-16 source');
+ f.write(caller,'// staged replacement');f.git(['add','--',caller]);fs.unlinkSync(path.join(f.repo,caller));
+ const before=snapshot(f);
+ await folders(f,head);await selectReferenceRevision(original);await expand(['app','app/view','app/models']);await click('map-fit');
+ await openReferencesFor(caller);assert.equal(map().reference.count,5);
+ await expectReference(original,caller,types,2,'global using static',rows[1],'global::Acme.Models.Tools');
+ await expectReference(original,caller,models,3,'using',rows[2],'Acme.Models');
+ await expectReference(original,caller,types,4,'using',rows[3],'Acme.Models.@event');
+ await expectReference(original,caller,peer,5,'using',rows[4],'Peer.Support.Helper');
+ await expectReference(original,caller,models,8,'using',rows[7],'Models');await closeReference();
+ await openReferencesFor(types);assert.equal(map().reference.count,2);
+ await expectReference(original,caller,types,4,'using',rows[3],'Acme.Models.@event');await closeReference();
+ passed('Folders opens the exact written targets of ordinary, static, global, aliased and relative C# directives');
+ await openReferenceModules('CSharp',head,'app');await openNamedModule('Client');assert.equal(map().reference.count,5);
+ await expectReference(head,caller,types,4,'global using static',moved[3],'global::Acme.Models.Tools');
+ await expectReference(head,caller,peer,7,'using',moved[6],'Peer.Support.Helper');await closeReference();
+ await openNamedModule('Audit');assert.equal(map().reference.count,1);
+ await expectReference(head,other,models,2,'using',audit,'Acme.Models');await closeReference();
+ await openNamedModule('Models');assert.equal(map().reference.count,6);
+ await expectReference(head,global,models,1,'global using',globalLine,'Acme.Models');
+ await expectReference(head,caller,types,6,'using',moved[5],'Acme.Models.@event');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Modules separates co-located namespaces and opens committed UTF-16 source and global directives in their declaring file');
+}
+async function jvmImportReferences(){
+ const f=fixture('Java and Kotlin import locations');
+ const caller='app/client/Main.java', kotlin='app/client/View.kt', panel='app/api/Panel.java';
+ const values='app/api/Labels.kt', helper='shared/src/Helper.java', alias='demo.api.`display name`';
+ const rows=['\uFEFFpackage demo.client;','/* 雪 */ import demo.api.Panel;',
+  'import static demo.api.Panel.VALUE;', 'import demo.api.*;', 'import peer.helpers.Helper;',
+  'import java.util.List;', 'class Main {}'];
+ const kt=['package demo.client','import '+alias+' as label','fun render() = label()'];
+ f.write('app/pom.xml','<project/>');f.write('shared/pom.xml','<project/>');
+ f.write(panel,'package demo.api; public class Panel { public static int VALUE; }');
+ f.write(values,'package demo.api\nfun `display name`() = 1');f.write(helper,'package peer.helpers; public class Helper {}');
+ // A second package shares the client directory. Its imports have their own Modules row.
+ const other='app/client/Other.kt', otherLine='import demo.api.Panel as Widget';
+ f.write(other,'package demo.other\n'+otherLine+'\nclass Other');
+ f.write(caller,rows.join('\r\n'));f.write(kotlin,kt.join('\r\n'));
+ const original=f.commit('Local Java and Kotlin imports'), moved=['// moved','',rows[0].slice(1),...rows.slice(1)];
+ f.write(caller,moved.join('\n'));f.write(kotlin,'// moved\n'+kt.join('\n'));
+ const head=f.commit('Move import lines');f.write(caller,'class Staged {}');f.git(['add','--',caller]);
+ fs.unlinkSync(path.join(f.repo,caller));fs.unlinkSync(path.join(f.repo,kotlin));const before=snapshot(f);
+ await folders(f,head);await selectReferenceRevision(original);await expand(['app','app/client','app/api']);await click('map-fit');
+ await openReferencesFor(caller);assert.equal(map().reference.count,4);
+ await expectReference(original,caller,panel,2,'import',rows[1],'demo.api.Panel');
+ await expectReference(original,caller,panel,3,'import static',rows[2],'demo.api.Panel.VALUE');
+ await expectReference(original,caller,'app/api',4,'import',rows[3],'demo.api.*');
+ await expectReference(original,caller,helper,5,'import',rows[4],'peer.helpers.Helper');await closeReference();
+ await openReferencesFor(values);await expectReference(original,kotlin,values,2,'import',kt[1],alias);await closeReference();
+ passed('Folders opens exact Java imports and a backticked Kotlin alias from a deleted working file');
+ await openReferenceModules('Java',head,'app');
+ await openNamedModule('client');assert.equal(map().reference.count,5);
+ await expectReference(head,caller,panel,4,'import',moved[3],'demo.api.Panel');
+ await expectReference(head,caller,panel,5,'import static',moved[4],'demo.api.Panel.VALUE');
+ await expectReference(head,caller,helper,7,'import',moved[6],'peer.helpers.Helper');
+ await expectReference(head,kotlin,values,3,'import',kt[1],alias);await closeReference();
+ await openNamedModule('other');assert.equal(map().reference.count,1);
+ await expectReference(head,other,panel,2,'import',otherLine,'demo.api.Panel');await closeReference();
+ await openNamedModule('api');assert.equal(map().reference.count,5);
+ await expectReference(head,caller,'app/api',6,'import',moved[5],'demo.api.*');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Modules separates declared packages in the same directory and opens incoming wildcard and named imports');
+}
+async function cIncludeReferences(){
+ const f=fixture('C and C++ include locations'),caller='app/main.cpp',other='app/other.c',header='app/表示.hpp',bridge='sdk/Bridge.h',table='app/table.inc';
+ const rows=['\uFEFF/* 雪 表示.hpp */ # include <表示.hpp>','#include \\','    ".\\表示.hpp" // .\\表示.hpp',
+  '#include /* ../sdk/Bridge.h */ "../sdk/Bridge.h"','#include "tab\\','le.inc"','#define HEADER "dead.h"','#include HEADER'];
+ const direct='#include "表示.hpp"',objc='#import <sdk/Bridge.h>';
+ f.write('app/CMakeLists.txt','project(app)\n');f.write('sdk/CMakeLists.txt','project(sdk)\n');
+ for(const file of [header,bridge,'app/dead.h'])f.write(file,'#pragma once\n');
+ f.write(table,'/* include fragment */\n');f.write(other,direct+'\n');f.write('app/client.mm',objc+'\n');
+ f.write(caller,rows.join('\r\n'));const original=f.commit('Local header references');
+ const moved=['// moved','',rows[0].slice(1),...rows.slice(1)];
+ f.write(caller,moved.join('\n'));const head=f.commit('Move the include lines');
+ f.write(caller,'// staged replacement\n');f.git(['add','--',caller]);fs.unlinkSync(path.join(f.repo,caller));const before=snapshot(f);
+ await folders(f,head);await selectReferenceRevision(original);await expand(['app','sdk']);await click('map-fit');
+ await openReferencesFor(header);assert.equal(map().reference.count,3);
+ await expectReference(original,caller,header,1,'#include',rows[0],'表示.hpp');
+ await expectReference(original,caller,header,3,'#include',rows[2],'.\\表示.hpp');
+ await expectReference(original,other,header,1,'#include',direct,'表示.hpp');await closeReference();
+ await openReferencesFor(bridge);assert.equal(map().reference.count,2);
+ await expectReference(original,caller,bridge,4,'#include',rows[3],'../sdk/Bridge.h');
+ await expectReference(original,'app/client.mm',bridge,1,'#import',objc,'sdk/Bridge.h');await closeReference();
+ passed('Folders opens the written paths in C, C++ and Objective-C++ from the selected commit');
+ await openReferenceModules('C',head,'app');await openReferencesFor(caller);assert.equal(map().reference.count,4);
+ await expectReference(head,caller,header,3,'#include',moved[2],'表示.hpp');
+ await expectReference(head,caller,header,5,'#include',moved[4],'.\\表示.hpp');
+ await expectReference(head,caller,bridge,6,'#include',moved[5],'../sdk/Bridge.h');
+ await expectReference(head,caller,table,7,'#include',moved[6],'tab');await closeReference();
+ await openReferencesFor(header);await expectReference(head,other,header,1,'#include',direct,'表示.hpp');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Modules opens continued, cross-project and split header names with the working source deleted');
+}
+async function goImportReferences(){
+ const f=fixture('Go import locations'),caller='app/cmd/main.go',other='app/cmd/other.go',lib='app/lib',hooks='app/hooks',codec='shared/codec';
+ const rows=['package cmd','import (','    /* 雪 */ api "demo.test/app/lib"','    _ `demo.test/app/hooks`','    . "demo.test/shared/codec"','    "fmt"',')','var message = fmt.Sprint(api.Value, Value)'];
+ const direct='import "demo.test/app/lib"';
+ f.write('app/go.mod','module demo.test/app\n\ngo 1.22\nrequire demo.test/shared v0.0.0\nreplace demo.test/shared => ../shared\n');
+ f.write('shared/go.mod','module demo.test/shared\n\ngo 1.22\n');
+ for(const dir of [lib,hooks,codec])f.write(dir+'/impl.go','package '+dir.split('/').pop()+'\nconst Value = 1\n');
+ f.write(other,'package cmd\n'+direct+'\nvar other = lib.Value\n');f.write(caller,rows.join('\r\n'));const original=f.commit('Go imports in two files');
+ f.write(caller,['// moved','',...rows].join('\n'));const head=f.commit('Move Go imports');
+ f.write(caller,'package staged\n');f.git(['add','--',caller]);fs.unlinkSync(path.join(f.repo,caller));const before=snapshot(f);
+ await folders(f,head);await selectReferenceRevision(original);await expand(['app','app/cmd','shared']);await click('map-fit');
+ await openReferencesFor(lib);assert.equal(map().reference.count,2);
+ await expectReference(original,caller,lib,3,'import',rows[2],'demo.test/app/lib');
+ await expectReference(original,other,lib,2,'import',direct,'demo.test/app/lib');await closeReference();
+ await openReferencesFor(caller);assert.equal(map().reference.count,3);
+ await expectReference(original,caller,hooks,4,'import',rows[3],'demo.test/app/hooks');await closeReference();
+ await openReferencesFor(codec);await expectReference(original,caller,codec,5,'import',rows[4],'demo.test/shared/codec');await closeReference();
+ passed('Folders opens the importing file from either end, including a blank import and a sibling module');
+ await openReferenceModules('Go',head,'app');await openReferencesFor('app/cmd');assert.equal(map().reference.count,4);
+ await expectReference(head,caller,lib,5,'import',rows[2],'demo.test/app/lib');
+ await expectReference(head,caller,hooks,6,'import',rows[3],'demo.test/app/hooks');
+ await expectReference(head,caller,codec,7,'import',rows[4],'demo.test/shared/codec');await closeReference();
+ await openReferencesFor(lib);await expectReference(head,other,lib,2,'import',direct,'demo.test/app/lib');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Modules opens the committed direct and grouped imports after the working caller was deleted');
+ const root=fixture('Go repository root package'),rootImport='import _ "demo.test/root"',storeImport='import _ "demo.test/root/store"';
+ root.write('go.mod','module demo.test/root\n\ngo 1.22\n');root.write('version.go','package root\nconst Version = 1\n');
+ root.write('root.go','package root\n'+storeImport+'\n');root.write('store/impl.go','package store\n');
+ root.write('cmd/main.go','package main\n'+rootImport+'\nfunc main() {}\n');const tip=root.commit('Imports of and from the root package');
+ const rootBefore=snapshot(root);await folders(root,tip);await click('map-fit');
+ await openReferencesFor('version.go');assert.equal(map().reference.count,1);
+ await expectReference(tip,'cmd/main.go','.',2,'import',rootImport,'demo.test/root');await closeReference();
+ await openReferencesFor('root.go');assert.equal(map().reference.count,2);
+ await expectReference(tip,'root.go','store',2,'import',storeImport,'demo.test/root/store');await closeReference();
+ assert.deepEqual(snapshot(root),rootBefore);
+ passed('Root package cards show incoming imports and open outgoing imports in the file that contains them');
+}
+async function pythonImportReferences(){
+ const f=fixture('Python import locations'), caller='shop/caller.py', panel='shop/表示.py', helper='peer/worker.py';
+ const rows=["label = '雪'; import shop.表示 as first, shop . 表示 as second",
+  'from . import (','    表示 as panel,', '    tools,',')',
+  'from .表示 import (','    Panel as Widget,',')','from peer import worker as build','# import shop.表示'];
+ for(const file of ['shop/__init__.py',panel,'shop/tools/__init__.py','peer/__init__.py',helper])f.write(file,'');
+ f.write(caller,rows.join('\r\n'));const original=f.commit('Local Python imports');
+ f.write(caller,['# moved','',...rows].join('\n'));const head=f.commit('Move the import lines');
+ f.write(caller,'# staged replacement\n');f.git(['add','--',caller]);fs.unlinkSync(path.join(f.repo,caller));
+ const before=snapshot(f);
+ await folders(f,head);await selectReferenceRevision(original);await expand(['shop','peer']);await click('map-fit');
+ await openReferencesFor(panel);assert.equal(map().reference.count,4);
+ await expectReference(original,caller,panel,1,'import',rows[0],'shop.表示');
+ await expectReference(original,caller,panel,1,'import',rows[0],'shop . 表示',1);
+ await expectReference(original,caller,panel,3,'from',rows[2],'表示');
+ await expectReference(original,caller,panel,6,'from',rows[5],'.表示');await closeReference();
+ await openReferencesFor(helper);await expectReference(original,caller,helper,9,'from',rows[8],'worker');await closeReference();
+ passed('Folders opens both spellings on one line, a parenthesized child import, a relative module and a sibling package import');
+ await openReferenceModules('Python',head,'shop');await openReferencesFor(caller);
+ await expectReference(head,caller,panel,8,'from',rows[5],'.表示');
+ await expectReference(head,caller,'shop/tools/__init__.py',6,'from',rows[3],'tools');
+ await expectReference(head,caller,helper,11,'from',rows[8],'worker');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Modules opens the moved local and cross-package imports from the pinned commit with the working caller deleted');
+}
+async function luaReferences(){
+ const f=fixture('Lua require locations'), caller='scripts/run.lua', panel='ui/面板.lua';
+ const oldModule='pkg/entry/init.lua', newModule='pkg/entry.lua';
+ const rows=["local label = '雪'; require('ui.面板'); require 'ui/面板'",
+  'local entry = require -- the module name follows', '    (', "        'pkg.entry'", '    )',
+  'local again = require [==[', 'ui.面板]==]', 'local example = [[require "decoy"]]', '-- require "decoy"'];
+ for(const target of [panel,oldModule,'decoy.lua'])f.write(target,'return {}\n');
+ f.write(caller,rows.join('\r\n'));const original=f.commit('Lua require call sites');
+ f.git(['rm','--',oldModule]);f.write(newModule,'return {}\n');
+ f.write(caller,['-- moved','',...rows].join('\n'));const head=f.commit('Move calls and switch module layout');
+ f.write(caller,'-- staged replacement\n');f.git(['add','--',caller]);f.write(caller,'-- working replacement\n');
+ await folders(f,head);await selectReferenceRevision(original);await expand(['scripts','ui']);await click('map-fit');
+ fs.unlinkSync(path.join(f.repo,caller));const before=snapshot(f);
+ await openReferencesFor(panel);assert.equal(map().reference.count,3);
+ await expectReference(original,caller,panel,1,'require',rows[0],'ui.面板');
+ await expectReference(original,caller,panel,1,'require',rows[0],'ui/面板',1);
+ await expectReference(original,caller,panel,7,'require',rows[6],'ui.面板');await closeReference();
+ await openReferencesFor(caller);await expectReference(original,caller,oldModule,4,'require',rows[3],'pkg.entry');await closeReference();
+ passed('Folders distinguishes two calls to one Lua module on the same line and opens the literal in multiline and long-bracket calls at the older commit');
+ await openReferenceModules('Lua',head);
+ for(const folder of ['pkg','scripts'])await click('map-module-toggle-'+node(folder).index);
+ await openReferencesFor(newModule);
+ await expectReference(head,caller,newModule,6,'require',rows[3],'pkg.entry');await closeReference();
+ await openReferencesFor(caller);await expectReference(head,caller,panel,3,'require',rows[0],'ui/面板',1);
+ await expectReference(head,caller,panel,9,'require',rows[6],'ui.面板');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Modules opens the shifted require sites and the new module layout after the working caller was deleted');
+}
+async function workflowReferences(){
+ const f=fixture('Workflow locations'), group='.github/workflows', workflow=group+'/ci.yml', shared=group+'/shared.yaml';
+ const first='ci/first.sh', second='ci/second.sh', script='suite/ci/検査.cjs', action='.github/actions/準 備/action.yml';
+ const rows=['name: Check','jobs:','  check:','    runs-on: ubuntu-latest','    steps:',
+  "      - run: 'echo ''雪''; bash ./ci/first.sh; bash ./ci/second.sh'",
+  '      - run: >-', '          node --test', '          "./ci/検査.cjs"', '        working-directory: suite',
+  '      - uses: "./.github/actions/準 備" # local action', '      - run: |', '          bash \\', "            'ci/first.sh'",
+  '  reuse:', '    uses: $/.github/workflows/shared.yaml', ''];
+ for(const target of [first,second,script,action,shared])f.write(target,'# fixture\n');
+ f.write(workflow,rows.join('\r\n'));const original=f.commit('Workflow steps');
+ f.write(workflow,['# moved',...rows].join('\n'));const head=f.commit('Shift the steps');
+ f.write(workflow,'jobs: {}\n');f.git(['add','--',workflow]);f.write(workflow,'# local edit\n');
+ await folders(f,head);await selectReferenceRevision(original);await expand(['.github',group,'ci']);await click('map-fit');
+ fs.unlinkSync(path.join(f.repo,workflow));const before=snapshot(f);
+ await openReferencesFor(workflow);assert.equal(map().reference.count,6);
+ await expectReference(original,workflow,first,6,'run',rows[5],'./ci/first.sh');
+ await expectReference(original,workflow,second,6,'run',rows[5],'./ci/second.sh');
+ await expectReference(original,workflow,script,9,'run',rows[8],'./ci/検査.cjs');
+ await expectReference(original,workflow,action,11,'uses',rows[10],'./.github/actions/準 備');await closeReference();
+ await openReferencesFor(first);await expectReference(original,workflow,first,14,'run',rows[13],'ci/first.sh');await closeReference();
+ passed('Folders opens each inline script, the physical operand line of folded and continued commands, and the written local action directory in the older workflow');
+ await openReferenceModules('GitHubActions',head,group);await openReferencesFor(action);
+ await expectReference(head,workflow,action,12,'uses',rows[10],'./.github/actions/準 備');await closeReference();
+ await openReferencesFor(workflow);
+ await expectReference(head,workflow,script,10,'run',rows[8],'./ci/検査.cjs');
+ await expectReference(head,workflow,shared,17,'uses',rows[15],'$/.github/workflows/shared.yaml');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Modules opens the shifted script, local action and reusable workflow references at the selected commit after the working workflow was deleted');
+}
 async function rustImportReferences(){
  const f=fixture('Rust import locations 雪'), lib='src/lib.rs', user='src/client.rs', model='src/型.rs';
  const decl=['mod client;', '#[path = "型.rs"]', 'pub mod model;', 'pub mod facade {',
   '    pub(crate) use super::model::{', '        Alpha as One,', '        Beta,', '    };', '}'];
  const imports=['use crate::facade::{', '    One as Local,', '    Beta,', '};', 'pub use crate::model::*;',
-  'use crate::model::Missing;', 'const TEXT: &str = stringify! { use crate::model::Alpha; };'];
+  'use crate::model::Missing;', 'const TEXT: &str = stringify! { use crate::model::Alpha; };',
+  'use crate::facade as api;', 'fn run() {', '    let _ = api::', '        One;',
+  '    /* 雪 */ crate::model::Beta; crate::model::Beta;', '    let _ = crate::model::Alpha::', '        new();', '}'];
  f.write('Cargo.toml',"[package]\nname='reference_sites'\nversion='0.1.0'\n");
- f.write(lib,decl.join('\r\n'));f.write(user,imports.join('\n'));f.write(model,'pub struct Alpha;\npub struct Beta;\n');
+ f.write(lib,decl.join('\r\n'));f.write(user,imports.join('\n'));f.write(model,'pub struct Alpha;\nimpl Alpha { pub fn new() -> Self { Self } }\npub struct Beta;\n');
  const original=f.commit('Rust module, imports and re-exports');
  f.write(lib,'// moved\n'+decl.join('\n'));f.write(user,'// changed\n\n'+imports.join('\n'));
  const head=f.commit('Shift the committed source lines');
  for(const file of [lib,user]){f.write(file,'// staged replacement\n');f.git(['add','--',file]);f.write(file,'// local replacement\n');}
  await folders(f,head);await selectReferenceRevision(original);await expand(['src']);await click('map-fit');
  fs.unlinkSync(path.join(f.repo,user));const before=snapshot(f);
- await openReferencesFor(model);assert.equal(map().reference.count,6);
+ await openReferencesFor(model);assert.equal(map().reference.count,10);
  await expectReference(original,lib,model,3,'mod',decl[2]);
  await expectReference(original,lib,model,6,'pub(crate) use',decl[5]);
  await expectReference(original,user,model,2,'use',imports[1]);
- await expectReference(original,user,model,5,'pub use',imports[4]);await closeReference();
+ await expectReference(original,user,model,5,'pub use',imports[4]);
+ await expectReference(original,user,model,11,'path',imports[10],'One');
+ await expectReference(original,user,model,12,'path',imports[11],'Beta',0);
+ await expectReference(original,user,model,12,'path',imports[11],'Beta',1);await closeReference();
  assert.equal(map().selected,node(model).index);
- passed('Folders opens the Unicode target’s declaration, restricted re-export, aliased grouped import and glob at their older committed lines with staged replacements and a deleted working source');
+ passed('Folders opens the older declarations, imports, multiline alias and both same-line Rust paths from the Unicode target after the working source is deleted');
  await openReferenceModules('Rust',head);
  await openReferencesFor(lib);await expectReference(head,lib,model,4,'mod',decl[2]);
  await expectReference(head,lib,model,8,'pub(crate) use',decl[6]);await closeReference();
  await openReferencesFor(user);await expectReference(head,user,model,5,'use',imports[2]);
- await expectReference(head,user,model,7,'pub use',imports[4]);await closeReference();
+ await expectReference(head,user,model,7,'pub use',imports[4]);
+ await expectReference(head,user,model,13,'path',imports[10],'One');
+ await expectReference(head,user,model,15,'path',imports[12],'Alpha');await closeReference();
  assert.deepEqual(snapshot(f),before);
- passed('Modules opens references from the importing files at their new committed lines, follows local re-exports, and preserves HEAD, index, configuration and remaining files');
+ passed('Modules opens shifted imports and qualified paths, marks the resolved type before an associated function, and preserves the index and working tree');
 
  const g=fixture('Nested Rust locations'), parent='src/nested/mod.rs', leaf='src/nested/group/type.rs';
  const declaration='        r#type;';
@@ -586,6 +898,245 @@ async function rustImportReferences(){
  await expectReference(tip,parent,leaf,3,'mod',declaration);await closeReference();
  assert.deepEqual(snapshot(g),secondBefore);
  passed('A single nested mod declaration opens directly on its raw identifier after the working parent changes in a second repository');
+}
+async function rustGlobReferences(){
+ const f=fixture('Rust wildcard re-exports'),caller='src/caller.rs',model='src/model.rs',prelude='src/prelude.rs';
+ const rows=['use crate::prelude::*;', 'fn sample() {', '    /* 雪 */ let _ = (Widget, Widget);',
+  '    let _: Option<Widget> = None;', '    let callback = r#type;', '    r#type();',
+  '    { let r#type = || (); r#type(); }', '    let _ = stringify!(Widget); // Widget', '}'];
+ f.write('Cargo.toml',"[package]\nname='glob_jumps'\nversion='0.1.0'\nedition='2021'\n");
+ f.write('src/lib.rs','mod caller; pub mod model; pub mod prelude;\npub mod api { pub use crate::model::{Widget, paint as r#type}; }');
+ f.write(prelude,'pub use crate::api::*;');f.write(model,'pub struct Widget; pub fn paint() {}');
+ f.write(caller,rows.join('\r\n'));const older=f.commit('A glob re-exports a unit struct and a renamed function');
+ f.write(caller,'// moved\n\n'+rows.join('\n'));const newer=f.commit('Move each use down two lines');
+ f.write(caller,'// staged replacement');f.git(['add','--',caller]);fs.unlinkSync(path.join(f.repo,caller));const before=snapshot(f);
+ const check=async(tip,shift)=>{
+  for(const card of [caller,model]){
+   await openReferencesFor(card);
+   const uses=map().reference.sites.filter(s=>s.source===caller&&s.target===model&&s.kind==='path');
+   assert.deepEqual(uses.map(s=>s.line),[3,3,4,5,6].map(line=>line+shift));
+   for(const [line,mark,occurrence] of [[3,'Widget',0],[3,'Widget',1],[4,'Widget',0],[5,'r#type',0],[6,'r#type',0]]){
+    await expectReference(tip,caller,model,line+shift,'path',rows[line-1],mark,occurrence);
+   }
+   if(card===caller)await expectReference(tip,caller,prelude,1+shift,'use',rows[0],'*');
+   await closeReference();assert.equal(map().selected,node(card).index);
+  }
+ };
+ await folders(f,newer);await selectReferenceRevision(older);await expand(['src']);await click('map-fit');
+ assert(arrow(caller,model)?.names.includes('Widget'));
+ await check(older,0);
+ passed('Folders opens each use from the caller and defining file, including both names on one line and the written raw alias');
+ await openReferenceModules('Rust',newer);await check(newer,2);assert.deepEqual(snapshot(f),before);
+ passed('Modules opens the shifted references from both files after the working caller was deleted and keeps the wildcard import selectable');
+}
+
+async function rustCrateReferences(){
+ const f=fixture('Local Cargo imports'),caller='app/src/lib.rs';
+ const manifest="[package]\nname='client'\n[dependencies]\napi={package='engine',path='../left'}\nregistry_only='1'\n";
+ f.write('app/Cargo.toml',manifest);
+ for(const dir of ['left','right']){
+  f.write(dir+'/Cargo.toml',"[package]\nname='engine'\nversion='0.1.0'\n");
+  f.write(dir+'/src/lib.rs','pub struct Widget; pub struct Gear; pub mod nested { pub struct Leaf; }');
+ }
+ const rows=['\uFEFF// imports','pub use api::{','    Widget as View,','    Gear,','};',
+  '/* 雪 */ use ::api::Widget as First; use ::api::Widget as Second;',
+  'use api as engine;', 'use engine::nested::*;', 'use registry_only::Ghost;'];
+ f.write(caller,rows.join('\r\n'));const older=f.commit('Import from the left package');
+ const moved=['// moved','',rows[0].slice(1),...rows.slice(1)];
+ f.write(caller,moved.join('\n'));f.write('app/Cargo.toml',manifest.replace('../left','../right'));
+ const newer=f.commit('Move the imports and retarget the dependency');
+ f.write(caller,'// staged replacement');f.git(['add','--',caller]);fs.unlinkSync(path.join(f.repo,caller));
+ const before=snapshot(f);
+ await folders(f,newer);await selectReferenceRevision(older);await expand(['app','app/src']);await click('map-fit');
+ await openReferencesFor('left');assert.equal(map().reference.count,6);
+ await expectReference(older,caller,'left',3,'pub use',rows[2],'Widget');
+ await expectReference(older,caller,'left',4,'pub use',rows[3],'Gear');
+ await expectReference(older,caller,'left',6,'use',rows[5],'Widget',0);
+ await expectReference(older,caller,'left',6,'use',rows[5],'Widget',1);await closeReference();
+ await openReferencesFor(caller);await expectReference(older,caller,'left',8,'use',rows[7],'*');await closeReference();
+ passed('Folders opens each grouped and same-line import from the older dependency folder and follows a Rust alias from the importing file');
+ await openReferenceModules('Rust',newer,'app');await openReferencesFor(caller);
+ assert.equal(map().reference.count,6);
+ await expectReference(newer,caller,'right',5,'pub use',moved[4],'Widget');
+ await expectReference(newer,caller,'right',8,'use',moved[7],'Widget',1);
+ await expectReference(newer,caller,'right',9,'use',moved[8],'api');
+ await expectReference(newer,caller,'right',10,'use',moved[9],'*');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Modules opens the shifted lines against the replacement Cargo dependency after the working source was deleted');
+}
+async function cargoPackageReferences(){
+ const f=fixture('Cargo package references'),member='client/Cargo.toml',workspace='Cargo.toml',tool='tools/Cargo.toml';
+ const rootRows=['[package]',"name = 'host'",'[workspace]',"members = ['client','left','right','tools']",
+  '[workspace.dependencies.bridge]',"package = 'engine'","path = 'left' # provided by the workspace"];
+ const rows=['[package]',"name = 'client'",'[dependencies]',"bridge.workspace = true",
+  "helper = { package = 'tools', path = '../tools' } # direct"];
+ f.write(workspace,rootRows.join('\r\n'));f.write(member,rows.join('\r\n'));
+ for(const [folder,name] of [['left','engine'],['right','next-engine'],['tools','tools']])f.write(folder+'/Cargo.toml',"[package]\nname='"+name+"'\n");
+ for(const file of ['src/lib.rs','client/src/lib.rs','left/src/lib.rs','right/src/lib.rs','tools/src/lib.rs'])f.write(file,'');
+ const older=f.commit('Direct and inherited package dependencies');
+ const moved=['# moved','',...rows],retargeted=['# moved',...rootRows.slice(0,-2),"package = 'next-engine'","path = 'right' # replacement"];
+ f.write(member,moved.join('\n'));f.write(workspace,retargeted.join('\n'));
+ const newer=f.commit('Move the member entry and retarget the workspace dependency');
+ for(const file of [member,workspace])f.write(file,'# staged replacement');
+ f.git(['add','--',member,workspace]);fs.unlinkSync(path.join(f.repo,member));fs.unlinkSync(path.join(f.repo,workspace));
+ const before=snapshot(f);
+ await open(f);await load(older);await until(()=>map().data?.tip===older&&map().alternate&&!map().running,'older Packages graph');
+ const left='left/Cargo.toml',right='right/Cargo.toml';
+ await openReferencesFor('client');assert.equal(map().reference.count,3);
+ await expectReference(older,member,tool,5,'path dependency',rows[4],'../tools');
+ await expectReference(older,member,left,4,'inherited dependency',rows[3],'workspace');
+ await expectReference(older,workspace,left,7,'workspace dependency',rootRows[6],'left');await closeReference();
+ await openReferencesFor('tools');assert.equal(map().reference.count,1);
+ await expectReference(older,member,tool,5,'path dependency',rows[4],'../tools');await closeReference();
+ await openReferencesFor('left');assert.equal(map().reference.count,2);
+ await expectReference(older,workspace,left,7,'workspace dependency',rootRows[6],'left');
+ await expectReference(older,member,left,4,'inherited dependency',rows[3],'workspace');await closeReference();
+ await click('map-node-'+node(workspace).index);assert(!control('map-go-to-reference'),'workspace host is outside these dependency arrows');
+ passed('Both ends of the direct and inherited arrows open their exact committed manifest lines after the working manifests were deleted');
+ await load(newer);await until(()=>map().data?.tip===newer&&map().alternate&&!map().running,'newer Packages graph');
+ await click('map-node-'+node('left').index);assert(!control('map-go-to-reference'),'the previous target has no references in the new commit');
+ await openReferencesFor('right');assert.equal(map().reference.count,2);
+ await expectReference(newer,member,right,6,'inherited dependency',moved[5],'workspace');
+ await expectReference(newer,workspace,right,8,'workspace dependency',retargeted[7],'right');await closeReference();
+ await openReferencesFor('client');
+ await expectReference(newer,member,tool,7,'path dependency',moved[6],'../tools');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Changing the selected commit moves the highlights and the target package while preserving the working tree and index');
+
+ const rocket=fixture('Rocket Cargo packages'),ui='crates/rocket-ui',git='crates/rocket-git';
+ const caller=ui+'/Cargo.toml',target=git+'/Cargo.toml',source=committedFile(caller);
+ rocket.write(caller,source);rocket.write(target,committedFile(target));
+ const tip=rocket.commit('Rocket UI and Git package manifests'),lines=source.toString('utf8').split(/\r?\n/);
+ const row=lines.findIndex(line=>/^rocket-git\s*=/.test(line));assert(row>=0);
+ await open(rocket);await until(()=>map().data?.tip===tip&&map().alternate&&!map().running,'Rocket Packages graph');
+ for(const card of [ui,git]){
+  await openReferencesFor(card);
+  await expectReference(tip,caller,target,row+1,'path dependency',lines[row],'../rocket-git');await closeReference();
+ }
+ passed('Rocket UI and Rocket Git both open the dependency line in the committed UI manifest');
+}
+async function collapsedFolderReferences(){
+ const f=fixture('Closed folder references'),view='client/view.ts',other='client/nested/other.ts',target='shared/widget.ts';
+ const local="import './local';",one="import { Widget } from '../shared/widget';",two="export { Widget } from '../../shared/widget';";
+ f.write('package.json','{"name":"folded"}');f.write('client/local.ts','export {};');
+ f.write(view,['// view',local,one].join('\r\n'));f.write(other,'// nested\n'+two);
+ f.write(target,'export const Widget = 1;');f.write('client-old/self.ts',"import './own';");f.write('client-old/own.ts','export {};');
+ const older=f.commit('Two imports across the same folder arrow');
+ f.write(view,['// moved','',local,one].join('\n'));const newer=f.commit('Move the first import');
+ f.write(view,'// working replacement');f.git(['add','--',view]);fs.unlinkSync(path.join(f.repo,view));const before=snapshot(f);
+ await folders(f,newer);await selectReferenceRevision(older);
+ assert(arrow('client','shared'));assert(map().collapsed.includes('client')&&map().collapsed.includes('shared'));
+ for(const card of ['client','shared']){
+  await openReferencesFor(card);assert.equal(map().reference.count,2);
+  await expectReference(older,view,target,3,'import',one,'../shared/widget');
+  await expectReference(older,other,target,2,'export from',two,'../../shared/widget');await closeReference();
+ }
+ await click('map-node-'+node('client-old').index);assert(!control('map-go-to-reference'));
+ passed('Either closed folder opens both crossing imports and skips internal links and similarly named folders');
+ await selectReferenceRevision(newer);await expand(['client']);await click('map-fit');
+ await openReferencesFor('client/nested');assert.equal(map().reference.count,1);
+ await expectReference(newer,other,target,2,'export from',two,'../../shared/widget');await closeReference();
+ await openReferencesFor(view);assert.equal(map().reference.count,2);
+ await expectReference(newer,view,'client/local.ts',3,'import',local,'./local');
+ await expectReference(newer,view,target,4,'import',one,'../shared/widget');await closeReference();
+ assert.deepEqual(snapshot(f),before);
+ passed('Opening the folder separates the nested arrow and the file references at the newly selected commit');
+}
+
+async function groupedFileReferences(){
+ const f=fixture('Grouped file references'),view='client/view.ts',other='client/again.ts',target='shared/widget.ts';
+ const nested='client/nested/deep.ts',top='entry.ts';
+ const local="import './local';",twice="import '../shared/widget'; import '../shared/./widget';";
+ const reexport="export { Widget } from '../shared/widget';",fromNested="import '../../shared/widget';",fromTop="import './shared/widget';";
+ f.write('package.json','{"name":"file-groups"}');f.write(target,'export const Widget = 1;');
+ f.write('client/local.ts','export {};');f.write(other,'// re-export\n'+reexport);
+ for(let i=0;i<8;i++)f.write('shared/unused'+i+'.ts','export {};');
+ for(let i=0;i<6;i++){f.write('client/extra'+i+'.ts','export {};');f.write('extra'+i+'.ts','export {};');}
+ f.write(view,['// old',local,twice].join('\r\n'));f.write(nested,'export {};');f.write(top,'export {};');
+ const older=f.commit('Two file groups connected by three references');
+ f.write(view,['// moved','',local,twice].join('\n'));f.write(nested,'// nested\n'+fromNested);f.write(top,fromTop);
+ const newer=f.commit('Move two occurrences and add incoming references from outside the client group');
+ f.write(view,'// staged replacement');f.git(['add','--',view]);fs.unlinkSync(path.join(f.repo,view));const before=snapshot(f);
+ const groupId=folder=>folder===null?'top':node(folder).index;
+ const selectGroup=async folder=>{
+  const id=groupId(folder);
+  await click('map-files-'+id);assert.equal(map().code_map.group,id);
+ };
+ const openGroup=async(folder,count)=>{
+  await selectGroup(folder);await click('map-go-to-reference');reads();assert.equal(map().reference.count,count);
+ };
+ const closeGroup=async folder=>{
+  await closeReference();
+  const id=groupId(folder);
+  assert.equal(map().code_map.group,id);assert(control('map-files-'+id),'file group remains collapsed');
+ };
+ await folders(f,newer);await selectReferenceRevision(older);await expand(['client','shared']);await click('map-fit');
+ const clientCard='files:'+groupId('client'),sharedCard='files:'+groupId('shared');
+ const arrow=map().code_map.picture.arrows.find(a=>a.from===clientCard&&a.to===sharedCard);
+ assert.equal(arrow?.files,2);
+ for(const folder of ['client','shared']){
+  await openGroup(folder,3);
+  await expectReference(older,view,target,3,'import',twice,'../shared/widget');
+  await expectReference(older,view,target,3,'import',twice,'../shared/./widget',1);
+  await expectReference(older,other,target,2,'export from',reexport,'../shared/widget');await closeGroup(folder);
+ }
+ await selectGroup(null);assert(!control('map-go-to-reference'),'unconnected top-level file group');
+ passed('Either grouped card opens both occurrences on the same committed line and the re-export in a second file');
+ await selectReferenceRevision(newer);await expand(['client','shared']);await click('map-fit');
+ await openGroup('client',3);
+ await expectReference(newer,view,target,4,'import',twice,'../shared/./widget',1);await closeGroup('client');
+ await openGroup('shared',5);
+ await expectReference(newer,nested,target,2,'import',fromNested,'../../shared/widget');
+ await expectReference(newer,top,target,1,'import',fromTop,'./shared/widget');await closeGroup('shared');
+ await openGroup(null,1);
+ await expectReference(newer,top,target,1,'import',fromTop,'./shared/widget');await closeGroup(null);
+ assert.deepEqual(snapshot(f),before);
+ passed('Root and nested callers stay on their own arrows across revisions, and returning to the map keeps each group collapsed');
+}
+
+async function qualifiedTypeReferences(){
+ const f=fixture('Qualified type usages'),java='jvm/client/Main.java',kt='jvm/screen/View.kt',panel='jvm/api/Panel.java';
+ const cs='dotnet/client/Use.cs',tools='dotnet/models/Tools.cs';
+ const javaRows=['package demo.client;','class Main {','  /* 雪 */ demo.api.Panel a; demo.api.Panel b;',
+  '  demo.api.', '      Panel c;', '  String sample = "demo.api.Panel";','}'];
+ const ktRows=['package demo.screen','fun read() = demo.api.`Panel`()'];
+ const csRows=['namespace Acme.Client;','class Use {','  string first = nameof(global::Acme.Models.Tools);',
+  '  string second = nameof(Acme.Models.', '      @Tools);','  string twice = nameof(Acme.Models.Tools) + nameof(Acme.Models.Tools);',
+  '  string sample = "Acme.Models.Tools";','}'];
+ f.write('jvm/pom.xml','<project/>');f.write(panel,'package demo.api; public class Panel {}');
+ f.write('dotnet/App.csproj','<Project/>');f.write(tools,'namespace Acme.Models; public class Tools {}');
+ const write=prefix=>{
+  f.write(java,prefix+javaRows.join('\r\n'));f.write(kt,prefix+ktRows.join('\r\n'));
+  f.write(cs,Buffer.from('\uFEFF'+prefix+csRows.join('\r\n'),'utf16le'));
+ };
+ write('');const older=f.commit('Three languages use qualified names without imports');
+ write('// moved\n');const newer=f.commit('Move the qualified type references');
+ for(const file of [java,kt,cs])f.write(file,'// staged');
+ f.git(['add','--',java,kt,cs]);for(const file of [java,kt,cs])fs.unlinkSync(path.join(f.repo,file));const before=snapshot(f);
+ await folders(f,newer);await selectReferenceRevision(older);await expand(['jvm','jvm/client','jvm/api','dotnet','dotnet/models']);await click('map-fit');
+ await openReferencesFor(java);assert.equal(map().reference.count,3);
+ await expectReference(older,java,panel,3,'qualified name',javaRows[2],'demo.api.Panel',1);
+ await expectReference(older,java,panel,5,'qualified name',javaRows[4],'Panel');await closeReference();
+ await openReferencesFor(tools);assert.equal(map().reference.count,4);
+ await expectReference(older,cs,tools,3,'qualified name',csRows[2],'global::Acme.Models.Tools');
+ await expectReference(older,cs,tools,5,'qualified name',csRows[4],'@Tools');await closeReference();
+ passed('Folders opens Java and UTF-16 C# qualified names at the written type, including multiline uses');
+ await openReferenceModules('Java',newer,'jvm');
+ await openNamedModule('client');assert.equal(map().reference.count,3);
+ await expectReference(newer,java,panel,4,'qualified name',javaRows[2],'demo.api.Panel',0);await closeReference();
+ await openNamedModule('screen');assert.equal(map().reference.count,1);
+ await expectReference(newer,kt,panel,3,'qualified name',ktRows[1],'demo.api.`Panel`');await closeReference();
+ await openNamedModule('api');assert.equal(map().reference.count,4);
+ await expectReference(newer,kt,panel,3,'qualified name',ktRows[1],'demo.api.`Panel`');
+ await expectReference(newer,java,panel,6,'qualified name',javaRows[4],'Panel');await closeReference();
+ await openReferenceModules('CSharp',newer,'dotnet');
+ for(const ns of ['Client','Models']){
+  await openNamedModule(ns);assert.equal(map().reference.count,4);
+  await expectReference(newer,cs,tools,7,'qualified name',csRows[5],'Acme.Models.Tools',0);
+  await expectReference(newer,cs,tools,7,'qualified name',csRows[5],'Acme.Models.Tools',1);await closeReference();
+ }
+ assert.deepEqual(snapshot(f),before);
+ passed('Both ends of the package and namespace arrows open the committed uses after all three working callers were deleted');
 }
 async function rustAssets(){
  const f=fixture('Rust resources'), guide='docs/入門 #1.md', script='src/app_update/extract.ps1', image='assets/themes/astronaut.jpg';
@@ -659,16 +1210,23 @@ async function nativeBridges(){
  const f=fixture('native imports 資料');
  f.write('Cargo.toml',"[package]\nname='preview'\n");
  f.write('build.rs','fn main() { cc::Build::new().file("native/介面.mm").compile("native"); }\n');
- f.write('src/lib.rs','mod ffi; pub fn run() { unsafe { ffi::read() } }\n');
- f.write('src/ffi.rs','unsafe extern "C" { #[link_name="native_read"] pub fn read(); fn hidden(); fn cpp_only(); fn external(); }\n');
+ const caller='src/lib.rs', binding='src/ffi.rs', impl='native/介面.mm';
+ const calls=['mod ffi;', 'use ffi::read as fetch;', 'pub fn run() { unsafe {',
+  '    /* 雪 */ ffi::read(); ffi::read(); fetch();', '    fetch();', '} }'];
+ const declarations=['\uFEFFunsafe extern "C" {', '    #[link_name="native_read"] pub fn', '        read();',
+  '    fn hidden(); fn cpp_only(); fn external();', '}'];
+ f.write(caller,calls.join('\r\n'));f.write(binding,declarations.join('\r\n'));
  f.write('native/CMakeLists.txt','project(Preview)\n');
  f.write('native/介面.mm','#import "標頭.h"\n#import <AppKit/AppKit.h>\n#include <Foundation/Foundation.h>\nextern "C" int native_read() { return PREVIEW_VALUE; }\nstatic void hidden() {}\nvoid cpp_only() {}\n');
  f.write('native/標頭.h','#define PREVIEW_VALUE 7\n');
  f.write('unrelated/decoy.m','void native_read() {} void external() {}\n');
  const tip=f.commit('Native imports and foreign calls');
+ const moved=['// calls moved','',...calls];f.write(caller,moved.join('\n'));
+ const newer=f.commit('Move the native calls');
+ f.write(caller,'// staged replacement');f.git(['add','--',caller]);fs.unlinkSync(path.join(f.repo,caller));
  f.write('native/介面.mm','local edit to keep\n'); f.write('src/unstaged.m','void never_indexed() {}\n');
  const before=snapshot(f);
- await folders(f,tip); await expand(['src','native']);
+ await folders(f,newer);await selectReferenceRevision(tip);await expand(['src','native']);
  for(const p of ['src/lib.rs','src/ffi.rs']){
   assert.deepEqual(arrow(p,'native/介面.mm')?.names,['native_read'],p+' resolves only the reviewed native symbol');
  }
@@ -677,6 +1235,16 @@ async function nativeBridges(){
  await click('map-node-'+node('src/ffi.rs').index);
  assert(control('map-link-0'),'binding details show a native dependency');
  passed('Folders connects the Rust caller and its renamed binding to the C-linkage Objective-C++ definition and shows the imported Unicode header');
+ await click('map-fit');await openReferencesFor(impl);
+ await expectReference(tip,binding,impl,3,'extern fn',declarations[2],'read');
+ await expectReference(tip,caller,impl,4,'native call',calls[3],'read',0);
+ await expectReference(tip,caller,impl,4,'native call',calls[3],'read',1);
+ await expectReference(tip,caller,impl,4,'native call',calls[3],'fetch',2);
+ await expectReference(tip,caller,impl,5,'native call',calls[4],'fetch');await closeReference();
+ await selectReferenceRevision(newer);await expand(['src','native']);await click('map-fit');await openReferencesFor(impl);
+ await expectReference(newer,caller,impl,6,'native call',moved[5],'read',1);
+ await expectReference(newer,caller,impl,7,'native call',moved[6],'fetch');await closeReference();
+ passed('Selecting the native file opens the Rust declaration and each same-line call, including its imported alias, after the working caller was deleted');
  await click('map-mode-modules');await until(()=>!map().running && map().data?.kind==='Modules','native package picker');
  const i=map().data.module_packages.findIndex(p=>p.dialect==='ObjectiveCpp' && p.folder==='native');
  assert(i>=0,'Objective-C++ package');assert(map().data.module_packages.some(p=>p.dialect==='ObjectiveC'));
@@ -706,8 +1274,16 @@ async function nativeBridges(){
  await folders(g,spellTip);await expand(['crates','crates/rocket-spell','crates/rocket-spell/src']);
  const bridge=arrow('crates/rocket-spell/src/macos.rs','crates/rocket-spell/src/macos.m');
  assert(bridge?.names.includes('rocket_spell_check'),'the real spelling bridge is visible');
+ const spell='crates/rocket-spell/src/macos.rs',cocoa='crates/rocket-spell/src/macos.m';
+ const spellRows=g.git(['show',spellTip+':'+spell]).split(/\r?\n/);
+ await click('map-fit');await openReferencesFor(cocoa);
+ for(const [kind,prefix] of [['extern fn','fn rocket_spell_check('],['native call','rocket_spell_check(']]){
+  const row=spellRows.findIndex(s=>s.trimStart().startsWith(prefix));assert(row>=0);
+  await expectReference(spellTip,spell,cocoa,row+1,kind,spellRows[row],'rocket_spell_check');
+ }
+ await closeReference();
  assert.deepEqual(snapshot(g),spellBefore);
- passed('A separate temporary repository displays rocket_spell_check from Rocket’s committed Rust declaration to its Cocoa implementation');
+ passed('Selecting the Cocoa implementation opens both the committed Rust declaration of rocket_spell_check and its direct call');
  const h=fixture('native cancellation');
  h.write('Cargo.toml',"[package]\nname='cancel_native'\n");
  h.write('src/lib.rs','unsafe extern "C" { fn bridge(); }\n');
@@ -905,14 +1481,14 @@ finally{
   try{
    assert.equal(report.cleanup.service_exit,0,'isolated MCP service did not exit cleanly');
    assert(report.cleanup.token_removed && !report.forced_service_stop);
-   if(['--references-only','--rust-import-references-only'].includes(focused.flag)){
+   if(focused.flag.endsWith('-references-only')||focused.flag==='--native-only'){
     assert(report.reference_opens>0,'no committed source was opened');
     const records=diagnosticRecords().filter(r=>r.operation==='map-open-reference');
     const starts=records.filter(r=>r.event==='request_start');
     assert.equal(starts.length,report.reference_reads);
     for(const start of starts) assert(records.some(r=>r.event==='request_end'&&r.session===start.session&&r.request===start.request));
     const logged=JSON.stringify(records);
-    for(const privateText of ['入門.md','頁.html','雪.png','const SECOND','型.rs','One as Local','r#type',root])assert(!logged.includes(privateText));
+    for(const privateText of ['入門.md','頁.html','雪.png','const SECOND','型.rs','One as Local','r#type','app/表示.ts','@demo/shared','補 助.ps1','$PSScriptRoot','ci/検査.cjs','./.github/actions/準 備','ui.面板','pkg.entry','shop.表示','peer/worker.py','native/介面.mm','ffi::read()','fn rocket_spell_check(','bridge.workspace = true',root])assert(!logged.includes(privateText));
     passed('Each source read has paired diagnostic records without source text or fixture paths');
    }
    const base=fs.realpathSync(path.resolve('work/mcp-fixtures')), owned=fs.realpathSync(root);

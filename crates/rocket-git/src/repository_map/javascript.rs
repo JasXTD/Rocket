@@ -3,13 +3,13 @@
 //! file declares at its top level. Comments, strings, template text and regular
 //! expressions are skipped. Nothing is compiled or run, so a path built while the
 //! program runs is not followed.
-use super::{OutlineItem, OutlineKind};
+use super::{OutlineItem, OutlineKind, references::SourceLocation};
 use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Token {
     Ident(String),
-    Str(String),
+    Str(String, SourceLocation),
     /// A number, a regular expression or a template with `${…}` in it.
     Value,
     Punct(char),
@@ -25,6 +25,9 @@ pub(super) struct Facts {
 pub(super) struct Import {
     /// The path as written: `./view`, `react`, `node:fs`.
     pub specifier: String,
+    /// The literal spelling in the committed source, excluding its quotes.
+    pub site: SourceLocation,
+    pub kind: &'static str,
     /// The names it takes: `default` for a default import, `*` for everything, and the
     /// names used through a namespace (`ns.card()` takes `card`).
     pub names: BTreeSet<String>,
@@ -40,50 +43,85 @@ fn ident_part(c: char) -> bool {
     c == '_' || c == '$' || c.is_alphanumeric() || c == '\u{200c}' || c == '\u{200d}'
 }
 
-/// A quoted string starting at `c[i]`; it ends at its quote or, unfinished, at the
-/// line's end (JSX text such as `don't` is not a string).
-fn string(c: &[char], i: usize) -> (usize, String) {
-    let quote = c[i];
-    let mut j = i + 1;
+fn hex_digits(chars: &mut impl Iterator<Item = char>, count: usize) -> Option<u32> {
+    let mut value = 0;
+    for _ in 0..count { value = value * 16 + chars.next()?.to_digit(16)?; }
+    Some(value)
+}
+
+/// Decode a fixed literal for lookup. Its source location keeps the original spelling.
+fn literal_text(raw: &[char]) -> Option<String> {
+    let mut chars = raw.iter().copied().peekable();
     let mut text = String::new();
-    while j < c.len() && c[j] != quote && c[j] != '\n' {
-        if c[j] == '\\' {
-            if let Some(&next) = c.get(j + 1) {
-                text.push(next);
+    while let Some(ch) = chars.next() {
+        let decoded = match ch {
+            '\r' => { chars.next_if_eq(&'\n'); '\n' }
+            '\\' => match chars.next()? {
+                '\r' => { chars.next_if_eq(&'\n'); continue }
+                '\n' | '\u{2028}' | '\u{2029}' => continue,
+                'b' => '\u{8}', 'f' => '\u{c}', 'n' => '\n', 'r' => '\r', 't' => '\t', 'v' => '\u{b}',
+                '0' if !chars.peek().is_some_and(char::is_ascii_digit) => '\0',
+                '0'..='9' => return None, // Legacy octal escapes depend on the source mode.
+                escape @ ('x' | 'u') => {
+                    let mut value = 0u32;
+                    if escape == 'u' && chars.next_if_eq(&'{').is_some() {
+                        chars.peek()?.to_digit(16)?;
+                        while let Some(digit) = chars.peek().and_then(|ch| ch.to_digit(16)) {
+                            chars.next();
+                            value = value.checked_mul(16)?.checked_add(digit)?;
+                        }
+                        chars.next_if_eq(&'}')?;
+                    } else {
+                        value = hex_digits(&mut chars, if escape == 'x' { 2 } else { 4 })?;
+                        if (0xd800..=0xdbff).contains(&value) {
+                            chars.next_if_eq(&'\\')?;
+                            chars.next_if_eq(&'u')?;
+                            let low = hex_digits(&mut chars, 4)?;
+                            if !(0xdc00..=0xdfff).contains(&low) { return None; }
+                            value = 0x10000 + ((value - 0xd800) << 10) + low - 0xdc00;
+                        }
+                    }
+                    char::from_u32(value)?
+                }
+                other => other,
+            },
+            other => other,
+        };
+        text.push(decoded);
+    }
+    Some(text)
+}
+
+/// Scan to the closing quote or the first unescaped line break.
+fn string(c: &[char], i: usize) -> (usize, Option<String>) {
+    let mut j = i + 1;
+    while let Some(&ch) = c.get(j) {
+        match ch {
+            ch if ch == c[i] => return (j + 1 - i, literal_text(&c[i + 1..j])),
+            '\r' | '\n' => break,
+            '\\' => {
+                j += if c.get(j + 1..j + 3) == Some(&['\r', '\n']) { 3 } else { 2 };
             }
-            j += 2;
-        } else {
-            text.push(c[j]);
-            j += 1;
+            _ => j += 1,
         }
     }
-    // The closing quote is part of the string; a line break that ends one is not.
-    let end = if c.get(j) == Some(&quote) { j + 1 } else { j.min(c.len()) };
-    (end - i, text)
+    (j.min(c.len()) - i, None)
 }
 /// A template literal starting at `c[i] == '`'`: its length, and its text when it has
 /// no `${…}`.
 fn template(c: &[char], i: usize, depth: usize) -> (usize, Option<String>) {
     let mut j = i + 1;
-    let mut text = String::new();
     let mut plain = true;
     while j < c.len() {
         match c[j] {
-            '\\' => {
-                if let Some(&next) = c.get(j + 1) {
-                    text.push(next);
-                }
-                j += 2;
-            }
-            '`' => return (j + 1 - i, plain.then_some(text)),
-            '$' if c.get(j + 1) == Some(&'{') && depth < 32 => {
+            '\\' => j += 2,
+            '`' => return (j + 1 - i, if plain { literal_text(&c[i + 1..j]) } else { None }),
+            '$' if c.get(j + 1) == Some(&'{') => {
+                if depth >= 32 { return (c.len() - i, None); }
                 plain = false;
                 j = expression(c, j + 2, depth + 1);
             }
-            x => {
-                text.push(x);
-                j += 1;
-            }
+            _ => j += 1,
         }
     }
     (c.len() - i, None)
@@ -162,7 +200,7 @@ fn regex_may_start(previous: Option<&Token>) -> bool {
             w.as_str(),
             "return" | "typeof" | "case" | "do" | "else" | "in" | "of" | "new" | "delete" | "void" | "throw" | "instanceof" | "yield" | "await" | "export" | "default"
         ),
-        Some(Token::Str(_) | Token::Value) => false,
+        Some(Token::Str(..) | Token::Value) => false,
     }
 }
 
@@ -171,7 +209,25 @@ fn lex(source: &str) -> Vec<(Token, bool)> {
     let c: Vec<char> = source.chars().collect();
     let mut out: Vec<(Token, bool)> = Vec::new();
     let mut line = true;
-    let mut i = 0;
+    let mut i = usize::from(c.first() == Some(&'\u{feff}'));
+    let (mut counted, mut row, mut column) = (0, 1u32, 0u32);
+    let mut literal = |start: usize, end: usize, value: String| {
+        let mut body = start + 1;
+        // A leading line continuation is absent from the path. Open on its first spelling.
+        loop {
+            body += match &c[body..end - 1] {
+                ['\\', '\r', '\n', ..] => 3,
+                ['\\', '\r' | '\n' | '\u{2028}' | '\u{2029}', ..] => 2,
+                _ => break,
+            };
+        }
+        for &ch in &c[counted..body] {
+            if ch == '\n' { row += 1; column = 0; } else { column += ch.len_utf8() as u32; }
+        }
+        counted = body;
+        let width: usize = c[body..end - 1].iter().take_while(|&&ch| ch != '\n' && ch != '\r').map(|ch| ch.len_utf8()).sum();
+        Token::Str(value, SourceLocation { line: row, columns: (column, column + width as u32) })
+    };
     while i < c.len() {
         let x = c[i];
         if x == '\n' {
@@ -194,13 +250,15 @@ fn lex(source: &str) -> Vec<(Token, bool)> {
             i += end;
             continue;
         } else if x == '\'' || x == '"' {
+            let start = i;
             let (len, text) = string(&c, i);
             i += len;
-            Token::Str(text)
+            text.map_or(Token::Value, |text| literal(start, i, text))
         } else if x == '`' {
+            let start = i;
             let (len, text) = template(&c, i, 0);
             i += len;
-            text.map_or(Token::Value, Token::Str)
+            text.map_or(Token::Value, |text| literal(start, i, text))
         } else if x == '/' && regex_may_start(out.last().map(|(t, _)| t)) {
             i += regex(&c, i);
             Token::Value
@@ -232,17 +290,11 @@ const MODIFIERS: [&str; 4] = ["declare", "async", "abstract", "default"];
 
 /// Reads one file.
 pub(super) fn read(source: &str) -> Facts {
-    // A byte-order mark is no part of the first line.
-    let source = source.strip_prefix('﻿').unwrap_or(source);
     let tokens = lex(source);
     let t: Vec<&Token> = tokens.iter().map(|(t, _)| t).collect();
     let fresh_line = |k: usize| tokens.get(k).is_some_and(|(_, line)| *line);
     let ident = |k: usize| match t.get(k) {
         Some(Token::Ident(x)) => Some(x.as_str()),
-        _ => None,
-    };
-    let text = |k: usize| match t.get(k) {
-        Some(Token::Str(x)) => Some(x.as_str()),
         _ => None,
     };
     let punct = |k: usize, p: char| matches!(t.get(k), Some(Token::Punct(x)) if *x == p);
@@ -268,10 +320,10 @@ pub(super) fn read(source: &str) -> Facts {
             Token::Ident(w) if w == "import" && !after_dot(k) => {
                 if punct(k + 1, '(') {
                     // import('./lazy'), with a fixed path only.
-                    if let Some(spec) = text(k + 2)
-                        && punct(k + 3, ')')
+                    if (punct(k + 3, ')') || punct(k + 3, ','))
+                        && let Some(found) = import(&t, k + 2, "import()", [])
                     {
-                        facts.imports.push(import(spec, []));
+                        facts.imports.push(found);
                     }
                 } else if !punct(k + 1, '.')
                     && let Some((found, binding, end)) = static_import(&t, k)
@@ -285,8 +337,10 @@ pub(super) fn read(source: &str) -> Facts {
                     continue;
                 }
             }
-            Token::Ident(w) if w == "require" && !after_dot(k) && punct(k + 1, '(') && punct(k + 3, ')') => {
-                if let Some(spec) = text(k + 2) {
+            Token::Ident(w) if w == "require" && !after_dot(k) && punct(k + 1, '(') => {
+                if let Some(end) = single_argument_end(&t, k + 2)
+                    && let Some(mut found) = import(&t, k + 2, "require()", [])
+                {
                     let mut names = BTreeSet::new();
                     let mut binding = None;
                     if k >= 2 && punct(k - 1, '=') {
@@ -299,13 +353,14 @@ pub(super) fn read(source: &str) -> Facts {
                         }
                     }
                     // require('./x').name
-                    if punct(k + 4, '.')
-                        && let Some(name) = ident(k + 5)
+                    if punct(end, '.')
+                        && let Some(name) = ident(end + 1)
                     {
                         names.insert(name.to_owned());
                     }
                     let at = facts.imports.len();
-                    facts.imports.push(import(spec, names));
+                    found.names = names.into_iter().take(NAMES).collect();
+                    facts.imports.push(found);
                     if let Some(binding) = binding {
                         namespaces.push((binding, at));
                     }
@@ -393,11 +448,21 @@ pub(super) fn read(source: &str) -> Facts {
     facts
 }
 
-fn import(spec: &str, names: impl IntoIterator<Item = String>) -> Import {
-    Import {
-        specifier: spec.to_owned(),
+fn import(t: &[&Token], at: usize, kind: &'static str, names: impl IntoIterator<Item = String>) -> Option<Import> {
+    let Token::Str(specifier, site) = t.get(at)? else { return None };
+    Some(Import {
+        specifier: specifier.clone(),
+        site: *site,
+        kind,
         names: names.into_iter().take(NAMES).collect(),
-    }
+    })
+}
+
+/// After the closing parenthesis of a single argument, including an optional trailing comma.
+fn single_argument_end(t: &[&Token], arg: usize) -> Option<usize> {
+    let next = arg + 1;
+    let close = next + usize::from(matches!(t.get(next), Some(Token::Punct(','))));
+    matches!(t.get(close), Some(Token::Punct(')'))).then_some(close + 1)
 }
 
 fn add(outline: &mut Vec<OutlineItem>, kind: OutlineKind, name: &str, exported: bool, functions: usize) {
@@ -432,18 +497,14 @@ fn static_import(t: &[&Token], k: usize) -> Option<(Import, Option<String>, usiz
         Some(Token::Ident(x)) => Some(x.as_str()),
         _ => None,
     };
-    let text = |j: usize| match t.get(j) {
-        Some(Token::Str(x)) => Some(x.as_str()),
-        _ => None,
-    };
     let punct = |j: usize, p: char| matches!(t.get(j), Some(Token::Punct(x)) if *x == p);
     let mut j = k + 1;
     // import type { T } from …; import type T from …
     if ident(j) == Some("type") && !punct(j + 1, ',') && ident(j + 1) != Some("from") && !punct(j + 1, '=') {
         j += 1;
     }
-    if let Some(spec) = text(j) {
-        return Some((import(spec, []), None, j + 1));
+    if let Some(found) = import(t, j, "import", []) {
+        return Some((found, None, j + 1));
     }
     let mut names = BTreeSet::new();
     let mut binding = None;
@@ -452,8 +513,7 @@ fn static_import(t: &[&Token], k: usize) -> Option<(Import, Option<String>, usiz
     {
         // TypeScript: import fs = require('fs')
         if punct(j + 1, '=') && ident(j + 2) == Some("require") && punct(j + 3, '(') {
-            let spec = text(j + 4)?;
-            return Some((import(spec, []), Some(local.to_owned()), j + 6));
+            return Some((import(t, j + 4, "require()", [])?, Some(local.to_owned()), single_argument_end(t, j + 4)?));
         }
         names.insert("default".to_owned());
         j += 1;
@@ -472,10 +532,10 @@ fn static_import(t: &[&Token], k: usize) -> Option<(Import, Option<String>, usiz
         j = end;
     }
     if ident(j) == Some("from")
-        && let Some(spec) = text(j + 1)
+        && let Some(found) = import(t, j + 1, "import", names)
     {
         // `* as ns` takes `*`; the names used through `ns` are added once the file is read.
-        return Some((import(spec, names), binding, j + 2));
+        return Some((found, binding, j + 2));
     }
     None
 }
@@ -490,8 +550,8 @@ fn braced(t: &[&Token], open: usize) -> (Vec<String>, usize) {
         match t[j] {
             Token::Punct('}') => return (names, j + 1),
             Token::Punct(',') => first = true,
-            Token::Ident(w) if first && w == "type" && matches!(t.get(j + 1), Some(Token::Ident(_) | Token::Str(_))) && !matches!(t.get(j + 1), Some(Token::Ident(x)) if x == "as") => {}
-            Token::Ident(w) | Token::Str(w) if first => {
+            Token::Ident(w) if first && w == "type" && matches!(t.get(j + 1), Some(Token::Ident(_) | Token::Str(..))) && !matches!(t.get(j + 1), Some(Token::Ident(x)) if x == "as") => {}
+            Token::Ident(w) | Token::Str(w, _) if first => {
                 names.push(w.clone());
                 first = false;
             }
@@ -541,13 +601,9 @@ fn export(t: &[&Token], k: usize, facts: &mut Facts, exported_locals: &mut Vec<S
         Some(Token::Ident(x)) => Some(x.as_str()),
         _ => None,
     };
-    let text = |j: usize| match t.get(j) {
-        Some(Token::Str(x)) => Some(x.as_str()),
-        _ => None,
-    };
     let punct = |j: usize, p: char| matches!(t.get(j), Some(Token::Punct(x)) if *x == p);
     let mut j = k + 1;
-    if ident(j) == Some("type") && punct(j + 1, '{') {
+    if ident(j) == Some("type") && (punct(j + 1, '{') || punct(j + 1, '*')) {
         j += 1;
     }
     // export * from '…'; export * as ns from '…'
@@ -557,9 +613,9 @@ fn export(t: &[&Token], k: usize, facts: &mut Facts, exported_locals: &mut Vec<S
             end += 2;
         }
         if ident(end) == Some("from")
-            && let Some(spec) = text(end + 1)
+            && let Some(found) = import(t, end + 1, "export from", ["*".to_owned()])
         {
-            facts.imports.push(import(spec, ["*".to_owned()]));
+            facts.imports.push(found);
             return end + 2;
         }
         return j + 1;
@@ -567,10 +623,10 @@ fn export(t: &[&Token], k: usize, facts: &mut Facts, exported_locals: &mut Vec<S
     // export { a, b as c } [from '…']
     if punct(j, '{') {
         let (names, end) = braced(t, j);
-        if ident(end) == Some("from")
-            && let Some(spec) = text(end + 1)
-        {
-            facts.imports.push(import(spec, names));
+        if ident(end) == Some("from") {
+            if let Some(found) = import(t, end + 1, "export from", names) {
+                facts.imports.push(found);
+            }
             return end + 2;
         }
         exported_locals.extend(names);
@@ -616,10 +672,11 @@ fn common_exports(t: &[&Token], j: usize, facts: &mut Facts, exported_locals: &m
                 Token::Punct('}' | ')' | ']') => {
                     depth -= 1;
                     if depth == 0 {
-                        return i + 1;
+                        // The main reader still needs to inspect import calls inside this object.
+                        return j;
                     }
                 }
-                Token::Ident(w) | Token::Str(w) if depth == 1 && matches!(t[i - 1], Token::Punct('{' | ',')) => {
+                Token::Ident(w) | Token::Str(w, _) if depth == 1 && matches!(t[i - 1], Token::Punct('{' | ',')) => {
                     if punct(i + 1, ':') {
                         let kind = value_kind(t, i + 2);
                         add(&mut facts.outline, kind, w, true, 0);
@@ -798,6 +855,33 @@ mod tests {
             "// import x from './comment';\n/* require('./block') */\nconst s = \"import y from './string'\";\nconst t = `require('./template') ${ require('./inside') } ${`${ '}' }`}`;\nconst r = /require\\('\\.\\/regex'\\)[/]/g;\nconst d = a / b / require('./after-division');\nconst jsx = <p>Don't</p>;\nconst real = require('./real');\n",
         );
         assert_eq!(found, [row("./after-division", &[]), row("./real", &[])]);
+    }
+
+    #[test]
+    fn fixed_paths_resolve_the_decoded_name_and_mark_the_committed_spelling() {
+        let source = [
+            r#"export type * from "./\u8868\u793a";"#,
+            r#"import("./\uD83D\uDE80", { with: { type: "json" } });"#,
+            "const str = `multi\nline`;",
+            r#"import(`./\x76iew`);"#,
+            r#"import bad = require("./wrong" + suffix);"#,
+            r#"import("./\uZZZZ");"#,
+            r#"import(`./${name}`);"#,
+            r#"import "./unterminated\""#,
+            "require('\\\r\n./continued',).name;",
+        ].join("\r\n");
+        let found = read(&source).imports;
+        let sites: Vec<_> = found.iter().map(|i| {
+            let row = source.lines().nth(i.site.line as usize - 1).unwrap();
+            let (a, b) = i.site.columns;
+            (i.specifier.as_str(), i.site.line, &row[a as usize..b as usize], i.kind)
+        }).collect();
+        assert_eq!(sites, [
+            ("./表示", 1, r"./\u8868\u793a", "export from"),
+            ("./🚀", 2, r"./\uD83D\uDE80", "import()"),
+            ("./view", 5, r"./\x76iew", "import()"),
+            ("./continued", 11, "./continued", "require()"),
+        ]);
     }
 
     #[test]

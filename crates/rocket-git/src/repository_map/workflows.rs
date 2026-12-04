@@ -1,7 +1,8 @@
 //! Static links from the block-form jobs and steps of a committed Actions workflow.
 //! Keep only the small part of YAML that determines an operand and its working directory.
+use super::references::{SourceLines, SourceLocation, offset};
 use super::{CancellationToken, Result, cargo, packages, scripts};
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 pub(super) const FOLDER: &[u8] = b".github/workflows";
 
@@ -14,11 +15,20 @@ struct Settings {
     directory: Option<String>,
     shell: Option<String>,
 }
+
+impl Settings {
+    fn set(&mut self, key: &str, value: Option<Scalar>) {
+        let setting = if key == "shell" { &mut self.shell } else { &mut self.directory };
+        // An explicit, unreadable setting overrides inherited defaults.
+        *setting = Some(value.map(|v| v.text).unwrap_or_default());
+    }
+}
+
 #[derive(Default)]
 struct Step {
     settings: Settings,
-    run: Option<String>,
-    uses: Option<String>,
+    run: Option<Scalar>,
+    uses: Option<Scalar>,
     checkout_override: bool,
     checkout_path: Option<String>,
     conditional: bool,
@@ -27,7 +37,7 @@ struct Step {
 struct Job {
     defaults: Settings,
     runner: Option<String>,
-    uses: Option<String>,
+    uses: Option<Scalar>,
     steps: Vec<Step>,
 }
 #[derive(Default)]
@@ -64,18 +74,52 @@ fn field(s: &str) -> Option<(&str, &str)> {
     (!key.is_empty()).then_some((key, s[at + 1..].trim_start()))
 }
 
-fn scalar(s: &str) -> Option<String> {
+/// Decoded YAML with the original byte positions where indentation or quoting changed an offset.
+/// An ordinary inline value needs only its starting position.
+struct Scalar {
+    text: String,
+    start: usize,
+    jumps: Vec<(usize, usize)>,
+}
+
+impl Scalar {
+    fn new(text: &str, start: usize) -> Self {
+        Self { text: text.to_owned(), start, jumps: Vec::new() }
+    }
+
+    fn resume_at(&mut self, raw: usize) {
+        if self.text.is_empty() {
+            self.start = raw;
+        } else {
+            self.jumps.push((self.text.len(), raw));
+        }
+    }
+
+    fn raw_offset(&self, byte: usize) -> usize {
+        let count = self.jumps.partition_point(|&(decoded, _)| decoded <= byte);
+        let (decoded, raw) = self.jumps[..count].last().copied().unwrap_or((0, self.start));
+        raw + (byte - decoded)
+    }
+
+    fn location(&self, span: Range<usize>, lines: &SourceLines<'_>) -> SourceLocation {
+        lines.location(self.raw_offset(span.start)..self.raw_offset(span.end))
+    }
+}
+
+fn scalar(source: &str, s: &str) -> Option<Scalar> {
     if s.starts_with(['[', '{', '*', '&', '!']) || s.is_empty() {
         return None;
     }
     if let Some(tail) = s.strip_prefix(['\'', '"']) {
         let quote = s.as_bytes()[0] as char;
-        let mut out = String::new();
+        let start = offset(source, tail);
+        let mut out = Scalar::new("", start);
         let mut chars = tail.char_indices().peekable();
         while let Some((at, c)) = chars.next() {
             if c == quote {
                 if quote == '\'' && chars.next_if(|(_, c)| *c == '\'').is_some() {
-                    out.push(c);
+                    out.text.push(c);
+                    out.resume_at(start + at + 2);
                     continue;
                 }
                 let rest = &tail[at + 1..];
@@ -84,7 +128,7 @@ fn scalar(s: &str) -> Option<String> {
                 .then_some(out);
             }
             if c == '\\' && quote == '"' {
-                out.push(match chars.next()?.1 {
+                out.text.push(match chars.next()?.1 {
                     '\\' => '\\',
                     '"' => '"',
                     'n' => '\n',
@@ -92,8 +136,9 @@ fn scalar(s: &str) -> Option<String> {
                     'r' => '\r',
                     _ => return None,
                 });
+                out.resume_at(start + at + 2);
             } else {
-                out.push(c);
+                out.text.push(c);
             }
         }
         return None;
@@ -101,7 +146,7 @@ fn scalar(s: &str) -> Option<String> {
     let comment = s
         .match_indices('#')
         .find(|(i, _)| *i == 0 || s.as_bytes()[i - 1].is_ascii_whitespace());
-    Some(s[..comment.map_or(s.len(), |(i, _)| i)].trim_end().to_owned())
+    Some(Scalar::new(s[..comment.map_or(s.len(), |(i, _)| i)].trim_end(), offset(source, s)))
 }
 
 fn indentation(line: &str) -> usize {
@@ -117,7 +162,7 @@ fn scalar_end(lines: &[&str], start: usize, column: usize) -> usize {
     end
 }
 
-fn block(lines: &[&str], marker: &str, column: usize) -> Option<String> {
+fn block(source: &str, lines: &[&str], marker: &str, column: usize) -> Option<Scalar> {
     let marker = marker.split_whitespace().next()?;
     let folded = marker.starts_with('>');
     let mut indent = None;
@@ -131,7 +176,7 @@ fn block(lines: &[&str], marker: &str, column: usize) -> Option<String> {
     let indent = indent
         .or_else(|| lines.iter().find(|s| !s.trim().is_empty()).map(|s| indentation(s)))
         .unwrap_or(0);
-    let mut out = String::new();
+    let mut out = Scalar::new("", offset(source, marker));
     let mut prev = "";
     for (n, raw) in lines.iter().enumerate() {
         let line = if raw.trim().is_empty() {
@@ -145,12 +190,15 @@ fn block(lines: &[&str], marker: &str, column: usize) -> Option<String> {
                 || prev.starts_with(char::is_whitespace)
                 || line.starts_with(char::is_whitespace)
             {
-                out.push('\n');
+                out.text.push('\n');
             } else if !prev.is_empty() {
-                out.push(' ');
+                out.text.push(' ');
             }
         }
-        out.push_str(line);
+        if !line.is_empty() {
+            out.resume_at(offset(source, line));
+            out.text.push_str(line);
+        }
         prev = line;
     }
     Some(out)
@@ -210,21 +258,22 @@ fn parse(source: &str, cancel: &CancellationToken) -> Result<Option<Workflow>> {
         }
         let Some((key, raw_value)) = field(line) else { continue };
         let container = raw_value.is_empty() || raw_value.starts_with('#');
-        let value = if container {
-            None
-        } else {
-            let end = scalar_end(&lines, at, column);
-            let body = &lines[at..end];
-            at = end;
-            if raw_value.starts_with(['|', '>']) {
-                block(body, raw_value, column)
+        let end = if container { at } else { scalar_end(&lines, at, column) };
+        let body = &lines[at..end];
+        at = end;
+        // Decode and track positions only for fields used by the resolver.
+        let value = || {
+            if container {
+                None
+            } else if raw_value.starts_with(['|', '>']) {
+                block(source, body, raw_value, column)
             } else {
                 // Multiline plain/quoted values may fold more shell text into the operand.
                 // Skip unfamiliar forms instead of interpreting just their first line.
                 let continued = body
                     .iter()
                     .any(|s| !s.trim().is_empty() && !s.trim_start().starts_with('#'));
-                if continued { None } else { scalar(raw_value) }
+                if continued { None } else { scalar(source, raw_value) }
             }
         };
         let child = match (parent, key) {
@@ -243,26 +292,22 @@ fn parse(source: &str, cancel: &CancellationToken) -> Result<Option<Workflow>> {
                     Some(i) => &mut workflow.jobs[i].defaults,
                     None => &mut workflow.defaults,
                 };
-                if key == "shell" {
-                    settings.shell = Some(value.unwrap_or_default());
-                } else {
-                    settings.directory = Some(value.unwrap_or_default());
-                }
+                settings.set(key, value());
                 Scope::Other
             }
             (Scope::Job(j), "runs-on") => {
-                workflow.jobs[j].runner = value;
+                workflow.jobs[j].runner = value().map(|v| v.text);
                 Scope::Other
             }
             (Scope::Job(j), "uses") => {
-                workflow.jobs[j].uses = value;
+                workflow.jobs[j].uses = value();
                 Scope::Other
             }
             (Scope::Step(j, s), "with") if container => Scope::Inputs(j, s),
             (Scope::Inputs(j, s), key) => {
                 let step = &mut workflow.jobs[j].steps[s];
                 match key {
-                    "path" => step.checkout_path = Some(value.unwrap_or_default()),
+                    "path" => step.checkout_path = Some(value().map(|v| v.text).unwrap_or_default()),
                     "repository" | "ref" | "<<" => step.checkout_override = true,
                     _ => {}
                 }
@@ -271,11 +316,10 @@ fn parse(source: &str, cancel: &CancellationToken) -> Result<Option<Workflow>> {
             (Scope::Step(j, s), key) => {
                 let step = &mut workflow.jobs[j].steps[s];
                 match key {
-                    "uses" => step.uses = value,
-                    "run" => step.run = value,
-                    "shell" => step.settings.shell = Some(value.unwrap_or_default()),
-                    "working-directory" => step.settings.directory = Some(value.unwrap_or_default()),
-                    "if" => step.conditional = value.as_deref() != Some("true"),
+                    "uses" => step.uses = value(),
+                    "run" => step.run = value(),
+                    "shell" | "working-directory" => step.settings.set(key, value()),
+                    "if" => step.conditional = value().is_none_or(|v| v.text != "true"),
                     "with" => step.checkout_override = true,
                     "<<" => return Ok(None),
                     _ => {}
@@ -341,27 +385,25 @@ pub(super) fn read(
     source: &str,
     known: &HashSet<&[u8]>,
     cancel: &CancellationToken,
-    mut found: impl FnMut(&'static str, Vec<u8>),
+    mut found: impl FnMut(&'static str, Vec<u8>, SourceLocation),
 ) -> Result<bool> {
     cancel.check()?;
     let Some(workflow) = parse(source, cancel)? else {
         return Ok(false);
     };
+    let lines = SourceLines::new(source);
     for job in &workflow.jobs {
         cancel.check()?;
-        if let Some(path) = job
-            .uses
-            .as_deref()
-            .and_then(local_reference)
-            .filter(|p| is_workflow(p) && known.contains(p.as_slice()))
+        if let Some(uses) = &job.uses
+            && let Some(path) = local_reference(&uses.text).filter(|p| is_workflow(p) && known.contains(p.as_slice()))
         {
-            found("uses", path);
+            found("uses", path, uses.location(0..uses.text.len(), &lines));
         }
         let mut checkouts = HashSet::new();
         for step in &job.steps {
             cancel.check()?;
             if let Some(uses) = &step.uses {
-                if uses
+                if uses.text
                     .split_once('@')
                     .is_some_and(|(name, _)| name.eq_ignore_ascii_case("actions/checkout"))
                 {
@@ -374,11 +416,11 @@ pub(super) fn read(
                     } else {
                         checkouts.insert(dir.unwrap_or_default());
                     }
-                } else if let Some(dir) = local_reference(uses) {
-                    if (uses.starts_with("$/") || !shadowed(&dir, &checkouts))
+                } else if let Some(dir) = local_reference(&uses.text) {
+                    if (uses.text.starts_with("$/") || !shadowed(&dir, &checkouts))
                         && let Some(path) = local_action(&dir, known)
                     {
-                        found("uses", path);
+                        found("uses", path, uses.location(0..uses.text.len(), &lines));
                     }
                 }
                 continue;
@@ -414,19 +456,20 @@ pub(super) fn read(
             };
             let Some(base) = literal_path(b"", &dir) else { continue };
             // A matrix or self-hosted runner can choose either default shell. Keep only
-            // operands both readers identify, so quoting and cwd changes cannot invent an edge.
-            let mut both = HashSet::new();
+            // occurrences both readers identify at the same position in this step.
+            let mut bash_sites = HashSet::new();
             if ps.is_none() {
-                scripts::workflow_commands(false, run, cancel, |p| {
-                    both.insert(p);
+                scripts::workflow_commands(false, &run.text, cancel, |_, span| {
+                    bash_sites.insert(span);
                 })?;
             }
-            scripts::workflow_commands(ps.unwrap_or(true), run, cancel, |operand| {
-                if (ps.is_some() || both.contains(&operand))
+            scripts::workflow_commands(ps.unwrap_or(true), &run.text, cancel, |operand, span| {
+                // A Bash literal contains no backslashes, so the same token has the same path in PowerShell.
+                if (ps.is_some() || bash_sites.contains(&span))
                     && let Some(path) = literal_path(&base, &operand)
                         .filter(|p| known.contains(p.as_slice()) && !shadowed(p, &checkouts))
                 {
-                    found("run", path);
+                    found("run", path, run.location(span, &lines));
                 }
             })?;
         }
@@ -441,7 +484,7 @@ mod tests {
     fn links(source: &str, files: &[&str]) -> (bool, Vec<String>) {
         let known = files.iter().map(|p| p.as_bytes()).collect();
         let mut links = Vec::new();
-        let complete = read(source, &known, &CancellationToken::new(), |kind, path| {
+        let complete = read(source, &known, &CancellationToken::new(), |kind, path, _| {
             links.push(format!("{kind} {}", String::from_utf8(path).unwrap()))
         })
         .unwrap();
@@ -621,7 +664,7 @@ jobs:
         let cancel = CancellationToken::new();
         cancel.cancel();
         assert!(matches!(
-            read(flow, &HashSet::new(), &cancel, |_, _| unreachable!()),
+            read(flow, &HashSet::new(), &cancel, |_, _, _| unreachable!()),
             Err(crate::Error::Cancelled)
         ));
     }
@@ -634,10 +677,15 @@ jobs:
             "tools/macos/architecture.sh",
             "tools/tests/test-macos-preflight.cjs",
         ];
-        let (complete, found) = links(source, &paths);
-        assert!(complete);
-        for path in paths {
-            assert!(found.contains(&format!("run {path}")), "{path} missing from {found:?}");
-        }
+        let known = paths.iter().map(|p| p.as_bytes()).collect::<HashSet<_>>();
+        let rows: Vec<_> = source.lines().collect();
+        let mut missing = known.clone();
+        assert!(read(source, &known, &CancellationToken::new(), |kind, target, site| {
+            assert_eq!(kind, "run");
+            let (start, end) = site.columns;
+            assert_eq!(&rows[site.line as usize - 1].as_bytes()[start as usize..end as usize], target);
+            missing.remove(target.as_slice());
+        }).unwrap());
+        assert!(missing.is_empty(), "missing workflow helpers: {missing:?}");
     }
 }

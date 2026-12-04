@@ -5,7 +5,7 @@
 //! nothing at their level sit under "Not connected". Colour by kind, activity (commits
 //! in a period), owner (CODEOWNERS, else most commits) or changes against a base.
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const GAP_X: f32 = 34.;
 const GAP_Y: f32 = 58.;
@@ -456,6 +456,14 @@ pub enum Item {
     /// A folder's own files on one card; None for the top folder.
     Files(Option<usize>),
 }
+impl Item {
+    pub(super) fn path(self, data: &RepositoryMap) -> Option<&[u8]> {
+        match self {
+            Self::Node(i) | Self::Files(Some(i)) => data.nodes.get(i)?.path.as_deref(),
+            Self::Files(None) => Some(b""),
+        }
+    }
+}
 #[derive(Clone, Debug, Default)]
 pub struct Paint {
     pub fill: Option<Color32>,
@@ -512,6 +520,8 @@ pub struct Legend {
 pub struct Picture {
     pub placed: Vec<Placed>,
     pub arrows: Vec<Arrow>,
+    /// Source locations on visible arrows touching a closed folder or an "N files" card.
+    pub(super) grouped_sites: HashMap<Item, BTreeSet<AssetReference>>,
     /// "Not connected" captions.
     pub captions: Vec<Pos2>,
     pub bounds: Rect,
@@ -522,7 +532,7 @@ pub struct Picture {
 }
 impl Default for Picture {
     fn default() -> Self {
-        Self { placed: Vec::new(), arrows: Vec::new(), captions: Vec::new(), bounds: Rect::NOTHING, at: HashMap::new(), cut: false, legend: Legend::default() }
+        Self { placed: Vec::new(), arrows: Vec::new(), grouped_sites: HashMap::new(), captions: Vec::new(), bounds: Rect::NOTHING, at: HashMap::new(), cut: false, legend: Legend::default() }
     }
 }
 impl Picture {
@@ -584,10 +594,7 @@ fn tint(c: Color32, amount: f32) -> Color32 {
 
 /// The folder path an item stands for; empty for the top folder.
 pub fn item_path(data: &RepositoryMap, item: Item) -> Vec<u8> {
-    match item {
-        Item::Node(i) | Item::Files(Some(i)) => data.nodes[i].path.clone().unwrap_or_default(),
-        Item::Files(None) => Vec::new(),
-    }
+    item.path(data).unwrap_or_default().to_vec()
 }
 /// Files a card counts: a file, everything under a folder, or a folder's own files.
 pub(super) fn under(f: &Facts, data: &RepositoryMap, item: Item, out: &mut Vec<usize>) {
@@ -885,7 +892,7 @@ fn visit_links(links: &CodeLinks, data: &RepositoryMap, f: &Facts, layout: &Pict
 fn arrows(links: &CodeLinks, data: &RepositoryMap, f: &Facts, layout: &mut Picture, focus: Option<usize>) {
     // Keep the first pairs in card order, independent of source-read order. In
     // Connected only, all arrows touching the selection fit before the others.
-    let mut gathered: BTreeMap<_, (HashSet<usize>, usize, Vec<String>)> = BTreeMap::new();
+    let mut gathered: BTreeMap<_, (HashSet<usize>, Vec<(usize, usize)>, Vec<String>)> = BTreeMap::new();
     let mut cut = false;
     visit_links(links, data, f, layout, |a, b, source, l| {
         let key = (focus.is_some_and(|i| a != i && b != i), a, b);
@@ -902,7 +909,7 @@ fn arrows(links: &CodeLinks, data: &RepositoryMap, f: &Facts, layout: &mut Pictu
         }
         let e = gathered.entry(key).or_default();
         e.0.insert(source);
-        e.1 += 1;
+        e.1.push((l.from, l.to));
         for n in &l.names {
             if e.2.len() < 6 && !e.2.contains(n) {
                 e.2.push(n.clone());
@@ -910,7 +917,27 @@ fn arrows(links: &CodeLinks, data: &RepositoryMap, f: &Facts, layout: &mut Pictu
         }
     });
     layout.cut |= cut;
-    let mut list: Vec<Arrow> = gathered.into_iter().map(|((_, from, to), (files, links, names))| Arrow { from, to, files: files.len(), links, up: false, ports: [0.; 2], names }).collect();
+    let mut list = Vec::with_capacity(gathered.len());
+    for ((_, from, to), (files, edges, names)) in gathered {
+        let groups = [from, to].map(|i| {
+            let card = &layout.placed[i];
+            match card.item {
+                Item::Files(_) => Some(card.item),
+                Item::Node(n) if !card.open && is_folder(&data.nodes[n]) => Some(card.item),
+                _ => None,
+            }
+        });
+        if groups.iter().any(Option::is_some) {
+            for &(a, b) in &edges {
+                links.references.visit_link_sites(&links.ends[a], &links.ends[b], |site| {
+                    for group in groups.into_iter().flatten() {
+                        layout.grouped_sites.entry(group).or_default().insert(site.clone());
+                    }
+                });
+            }
+        }
+        list.push(Arrow { from, to, files: files.len(), links: edges.len(), up: false, ports: [0.; 2], names });
+    }
     list.sort_by_key(|a| (a.from, a.to));
     layout.arrows = list;
 }

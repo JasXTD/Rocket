@@ -7,7 +7,7 @@ mod named_entities;
 use super::{CancellationToken, LABEL_BYTES, Result, cargo, packages};
 use std::collections::HashSet;
 use std::ops::Range;
-use super::references::SourceLocation;
+use super::references::{SourceLines, SourceLocation, offset};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Format {
@@ -85,11 +85,6 @@ fn page_base(path: &[u8], href: &str, root_site: bool) -> Option<Vec<u8>> {
     })
 }
 
-/// Byte position of a slice borrowed from this parser input.
-fn offset(input: &str, slice: &str) -> usize {
-    slice.as_ptr() as usize - input.as_ptr() as usize
-}
-
 pub(super) fn read(
     path: &[u8],
     source: &str,
@@ -108,7 +103,7 @@ pub(super) fn read(
         },
         Format::Css => packages::parent(path).to_vec(),
     };
-    let newlines = std::cell::OnceCell::new();
+    let lines = SourceLines::new(source);
     let mut emit = |kind, url: &str, span: Range<usize>| {
         if *remaining == 0 {
             return false;
@@ -117,14 +112,7 @@ pub(super) fn read(
         if let Some((target, false)) = local_path(&base, url, root_site)
             && known.contains(target.as_slice())
         {
-            let breaks = newlines.get_or_init(|| source.match_indices('\n').map(|(i, _)| i).collect::<Vec<_>>());
-            let row = breaks.partition_point(|&i| i < span.start);
-            let start = row.checked_sub(1).map_or(0, |i| breaks[i] + 1);
-            let end = breaks.get(row).copied().unwrap_or(source.len()).min(span.end);
-            found(kind, target, SourceLocation {
-                line: row as u32 + 1,
-                columns: ((span.start - start) as u32, (end - start) as u32),
-            });
+            found(kind, target, lines.location(span));
         }
         true
     };

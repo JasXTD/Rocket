@@ -3,11 +3,14 @@
 //! literals are skipped except where a known construct takes a string. Macros are not expanded, `cfg` is not evaluated and nothing
 //! is compiled or run, so what it reports is what the text says, not what rustc sees.
 use super::{OutlineItem, OutlineKind, references::SourceLocation};
+use std::collections::BTreeMap;
 mod embedded;
+mod native;
 
 #[derive(Default)]
 pub(super) struct ReadBudget {
     import_bytes: usize,
+    glob_bytes: usize,
     embed_candidates: usize,
 }
 
@@ -48,10 +51,18 @@ fn after_group(tokens: &[Token], open: usize) -> usize {
     tokens.len()
 }
 
+fn macro_group(tokens: &[Token], bang: usize) -> Option<usize> {
+    let (Token::Ident(word) | Token::Raw(word)) = tokens.get(bang.checked_sub(1)?)? else { return None };
+    if matches!(&tokens[bang - 1], Token::Ident(_))
+        && matches!(word.as_str(), "if" | "while" | "return" | "break" | "match" | "yield" | "in") { return None; }
+    let open = bang + if matches!(&tokens[bang - 1], Token::Ident(s) if s == "macro_rules") { 2 } else { 1 };
+    tokens.get(open).and_then(close).map(|_| open)
+}
+
 /// What one file says about modules and names.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Facts {
-    /// The source exceeded a nesting, expanded-import or literal embed limit.
+    /// A nesting, source reference or binding-analysis limit was reached.
     pub limited: bool,
     /// Literal built-in include calls, relative to this source file.
     pub embeds: Vec<(&'static str, String, SourceLocation)>,
@@ -62,14 +73,31 @@ pub(super) struct Facts {
     pub uses: Vec<Use>,
     /// `crate::…`, `super::…`, `self::…` and `name::…` paths outside `use` lines.
     pub paths: Vec<Path>,
+    /// Parent of each braced block (one-based ID). Zero denotes module scope.
+    pub block_parents: Vec<usize>,
     /// Items each module of the file declares: inline module path and name.
-    pub items: Vec<(Vec<String>, String)>,
-    /// Inline module, Rust binding and linker symbol of an extern "C" function.
-    pub native: Vec<(Vec<String>, String, String)>,
+    pub items: Vec<DeclaredItem>,
+    pub native: Vec<NativeFunction>,
     /// The file's own top level, in order.
     pub outline: Vec<OutlineItem>,
-    /// Names the file uses on their own, for `use …::*` lines: inline module path and name.
+    /// Name hints from qualified paths or opaque syntax.
     pub names: Vec<(Vec<String>, String)>,
+    /// Written bare names, resolved once per spelling and lexical scope.
+    pub glob_uses: BTreeMap<(Vec<String>, usize), BTreeMap<String, Vec<GlobSite>>>,
+    /// Only a crate with known native definitions needs the location of a bare call.
+    pub bare_calls: Vec<BareCall>,
+}
+#[derive(Clone, Debug)]
+pub(super) struct DeclaredItem {
+    pub chain: Vec<String>,
+    pub name: String,
+    pub pattern: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GlobSite {
+    pub location: SourceLocation,
+    /// An identifier pattern binds a new variable unless it names a constant or unit struct.
+    pub requires_pattern_item: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Declaration {
@@ -87,14 +115,49 @@ pub(super) struct Use {
     pub site: SourceLocation,
     pub kind: &'static str,
     pub chain: Vec<String>,
+    pub block: usize,
     pub segments: Vec<String>,
     pub alias: Option<String>,
     pub glob: bool,
 }
+impl Use {
+    pub fn prefix(&self) -> &[String] {
+        if self.segments.len() > 1 && self.segments.last().is_some_and(|s| s == "self") {
+            &self.segments[..self.segments.len() - 1]
+        } else {
+            &self.segments
+        }
+    }
+    pub fn binding(&self) -> Option<&str> {
+        self.alias.as_deref().or_else(|| self.prefix().last().map(String::as_str))
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Path {
     pub chain: Vec<String>,
+    pub block: usize,
     pub segments: Vec<String>,
+    /// Written identifier spans in segment order. Macro input supplies graph hints only.
+    pub sites: Box<[SourceLocation]>,
+    /// The final name is followed by a function argument list.
+    pub call: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NativeFunction {
+    pub chain: Vec<String>,
+    pub binding: String,
+    /// An explicit library or an unresolved linker attribute still binds the Rust name.
+    pub symbol: Option<String>,
+    pub site: SourceLocation,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct BareCall {
+    pub chain: Vec<String>,
+    pub name: String,
+    pub block: usize,
+    pub site: SourceLocation,
 }
 
 fn ident_start(c: char) -> bool {
@@ -260,6 +323,8 @@ fn lex_token(c: &[char], i: usize) -> (usize, Token) {
         "->"
     } else if pair('=', '>') {
         "=>"
+    } else if pair('&', '&') {
+        "&&"
     } else {
         match ch {
             '{' => "{",
@@ -270,6 +335,8 @@ fn lex_token(c: &[char], i: usize) -> (usize, Token) {
             ']' => "]",
             ';' => ";",
             ',' => ",",
+            ':' => ":",
+            '|' => "|",
             '*' => "*",
             '#' => "#",
             '=' => "=",
@@ -278,6 +345,7 @@ fn lex_token(c: &[char], i: usize) -> (usize, Token) {
             '<' => "<",
             '>' => ">",
             '$' => "$",
+            '@' => "@",
             _ => "",
         }
     };
@@ -285,6 +353,13 @@ fn lex_token(c: &[char], i: usize) -> (usize, Token) {
 }
 
 const ITEMS: [&str; 8] = ["fn", "struct", "enum", "trait", "type", "const", "static", "union"];
+
+fn rust_keyword(word: &str) -> bool {
+    matches!(word, "_" | "as" | "async" | "await" | "break" | "const" | "continue" | "crate" | "dyn" |
+        "else" | "enum" | "extern" | "false" | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" |
+        "match" | "mod" | "move" | "mut" | "pub" | "ref" | "return" | "self" | "Self" | "static" |
+        "struct" | "super" | "trait" | "true" | "type" | "unsafe" | "use" | "where" | "while")
+}
 
 /// Literal native sources in complete build statements in the build script's main.
 /// A string in a macro, an unused helper, or a partially understood builder is no input.
@@ -359,9 +434,21 @@ pub(super) fn native_inputs(source: &str, helper_exists: impl Fn(&str) -> bool) 
 
 /// Read one file and charge imports and literal embed candidates to the whole map request.
 pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
+    read_for_build(source, budget, false)
+}
+
+pub(super) fn read_for_build(source: &str, budget: &mut ReadBudget, native_calls: bool) -> Facts {
     let mut sites = Vec::new();
     let t = lex(source, |site| sites.push(site));
     let mut facts = Facts::default();
+    // A use at the end of a scope can bind a name written earlier in the file.
+    let glob_uses = t.split(|t| *t == Token::Punct(";")).any(|statement| {
+        statement.iter().skip_while(|t| !matches!(t, Token::Ident(w) if w == "use")).any(|t| *t == Token::Punct("*"))
+    });
+    let bindings = (native_calls || glob_uses).then(|| native::LocalBindings::read(&t, glob_uses)).flatten();
+    facts.limited = (native_calls || glob_uses) && bindings.is_none();
+    let glob_allowance = FILE_IMPORT_BYTES.min(MAP_IMPORT_BYTES.saturating_sub(budget.glob_bytes));
+    let mut glob_remaining = glob_allowance;
     let allowance = FILE_IMPORT_BYTES.min(MAP_IMPORT_BYTES.saturating_sub(budget.import_bytes));
     let mut import_budget = allowance;
     let is = |k: usize, p: &str| matches!(t.get(k), Some(Token::Punct(x)) if *x == p);
@@ -371,9 +458,10 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
     };
     // Opening token and optional inline module name for each enclosing block.
     let mut scopes = Vec::<(usize, Option<String>)>::new();
+    let mut block = 0;
     let has_embeds = source.contains("include_str") || source.contains("include_bytes");
     let mut embed_scopes = std::collections::HashMap::<_, embedded::Scope>::new();
-    let mut foreign_depth = None;
+    let mut foreign = None;
     let chain = |scopes: &[(usize, Option<String>)]| scopes.iter().filter_map(|(_, name)| name.clone()).collect::<Vec<_>>();
     let module_level = |scopes: &[(usize, Option<String>)]| scopes.iter().all(|(_, name)| name.is_some());
     let mut attributes: Vec<Vec<Token>> = Vec::new();
@@ -388,12 +476,10 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
             break;
         }
         match &t[k] {
-            Token::Punct("!") if k >= macro_end && k > 0 && t.get(k + 1).and_then(close).is_some()
-                && matches!(&t[k - 1], Token::Raw(_) | Token::Ident(_))
-                && !matches!(&t[k - 1], Token::Ident(w) if matches!(w.as_str(), "if" | "while" | "return" | "break" | "match" | "yield" | "in")) => {
-                // Keep existing name/path analysis inside expressions, but macro input is
-                // arbitrary data and cannot establish a module declaration or import site.
-                macro_end = after_group(&t, k + 1);
+            Token::Punct("!") if k >= macro_end => {
+                // Macro input is arbitrary data. Keep its name/path hints for the graph,
+                // but it cannot establish a written module, import or path reference.
+                if let Some(open) = macro_group(&t, k) { macro_end = after_group(&t, open); }
             }
             Token::Punct("#") if is(k + 1, "[") || is(k + 1, "!") && is(k + 2, "[") => {
                 let outer = is(k + 1, "[");
@@ -420,10 +506,14 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
             }
             Token::Punct(p @ ("{" | "}" | ";")) => {
                 match *p {
-                    "{" => scopes.push((k, None)),
+                    "{" => {
+                        facts.block_parents.push(block);
+                        block = facts.block_parents.len();
+                        scopes.push((k, None));
+                    }
                     "}" => {
-                        if foreign_depth == Some(scopes.len()) { foreign_depth = None; }
-                        scopes.pop();
+                        if foreign.is_some_and(|(depth, _)| depth == scopes.len()) { foreign = None; }
+                        if let Some((_, None)) = scopes.pop() { block = facts.block_parents[block - 1]; }
                     }
                     _ => {}
                 }
@@ -453,17 +543,17 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
                 k += 1;
                 continue;
             }
-            Token::Ident(w) if w == "extern" && module_level(&scopes)
-                && matches!(t.get(k + 1), Some(Token::Str(abi)) if abi == "C")
-                && is(k + 2, "{") => {
+            Token::Ident(w) if w == "extern" && k >= macro_end && module_level(&scopes)
+                && (is(k + 1, "{") || matches!(t.get(k + 1), Some(Token::Str(_))) && is(k + 2, "{")) => {
                 // Explicit library attributes can name an SDK or another archive.
                 // Only unqualified blocks participate in the local build match.
                 let linked = attributes.iter().any(|a| matches!(a.first(), Some(Token::Ident(s)) if s == "link" || s == "cfg_attr"));
-                if !linked { foreign_depth = Some(scopes.len() + 1); }
-                k += 2;
+                let local = !linked && (is(k + 1, "{") || matches!(t.get(k + 1), Some(Token::Str(abi)) if abi == "C"));
+                foreign = Some((scopes.len() + 1, local));
+                k += if is(k + 1, "{") { 1 } else { 2 };
                 continue;
             }
-            Token::Ident(w) if w == "fn" && foreign_depth == Some(scopes.len()) => {
+            Token::Ident(w) if w == "fn" && k >= macro_end && foreign.is_some_and(|(depth, _)| depth == scopes.len()) => {
                 if let Some(binding) = name(k + 1) && is(k + 2, "(") {
                     let mut symbol = Some(binding.clone());
                     for attr in &attributes {
@@ -473,7 +563,8 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
                             _ => {}
                         }
                     }
-                    if let Some(symbol) = symbol { facts.native.push((chain(&scopes), binding, symbol)); }
+                    let symbol = symbol.filter(|_| foreign.is_some_and(|(_, local)| local));
+                    facts.native.push(NativeFunction { chain: chain(&scopes), binding, symbol, site: sites[k + 1] });
                 }
             }
             Token::Ident(w) if w == "mod" && fresh && k >= macro_end && module_level(&scopes) => {
@@ -530,7 +621,7 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
                     Some(_) => "pub(in …) use",
                 };
                 let first = facts.uses.len();
-                expand(&t[start..end], &chain(&scopes), kind, |i| sites[start + i], &mut import_budget, &mut facts);
+                expand(&t[start..end], &chain(&scopes), block, kind, |i| sites[start + i], &mut import_budget, &mut facts);
                 if has_embeds {
                     let shadows = embedded::import_shadows(&facts.uses[first..]);
                     if shadows != 0 {
@@ -546,7 +637,7 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
                     if here.is_empty() {
                         facts.outline.push(outline(OutlineKind::Macro, &item, visibility.take()));
                     }
-                    facts.items.push((here, item));
+                    facts.items.push(DeclaredItem { chain: here, name: item, pattern: false });
                 }
                 let open = k + 3;
                 fresh = is(open, "{");
@@ -561,9 +652,10 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
                 if let Some((kind, item)) = item(&t, k) {
                     let here = chain(&scopes);
                     if here.is_empty() {
-                        facts.outline.push(outline(kind, &item, visibility.take()));
+                        facts.outline.push(outline(kind, item, visibility.take()));
                     }
-                    facts.items.push((here, item));
+                    let pattern = kind == OutlineKind::Const || kind == OutlineKind::Struct && is(k + 2, ";");
+                    facts.items.push(DeclaredItem { chain: here, name: item.into(), pattern });
                     visibility = None;
                 }
             }
@@ -578,7 +670,7 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
                 }
                 visibility = None;
             }
-            Token::Ident(first) if !is(k.wrapping_sub(1), "::") && !is(k.wrapping_sub(1), ".") => {
+            Token::Ident(first) | Token::Raw(first) if !is(k.wrapping_sub(1), "::") && !is(k.wrapping_sub(1), ".") => {
                 if is(k + 1, "::") && name(k + 2).is_some() {
                     let mut segments = vec![first.clone()];
                     let mut j = k + 1;
@@ -589,14 +681,38 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
                     }
                     let here = chain(&scopes);
                     facts.names.push((here.clone(), first.clone()));
-                    facts.paths.push(Path { chain: here, segments });
+                    let written = if k < macro_end { Box::default() } else { sites[k..j].iter().step_by(2).copied().collect() };
+                    facts.paths.push(Path { chain: here, block, segments, sites: written, call: is(j, "(") });
                     k = j;
                     fresh = false;
                     continue;
                 }
                 let called = is(k + 1, "(") || is(k + 1, "!") || is(k + 1, "::");
-                let declared = matches!(t.get(k.wrapping_sub(1)), Some(Token::Ident(p)) if ITEMS.contains(&p.as_str()) || ["let", "mut", "mod", "impl", "for", "as"].contains(&p.as_str()));
-                if (called || first.starts_with(|c: char| c.is_uppercase())) && !declared {
+                let prev = t.get(k.wrapping_sub(1));
+                let declared = matches!(prev, Some(Token::Ident(p)) if p == "mod"
+                    || ITEMS.contains(&p.as_str()) && item(&t, k - 1).is_some());
+                let shadow = bindings.as_ref().map(|locals| locals.binding(first, k));
+                let written = !declared && k >= macro_end && !is(k + 1, ":") && !is(k.wrapping_sub(1), "$")
+                    && matches!(shadow, Some(native::Binding::Free | native::Binding::Pattern));
+                if native_calls && written && shadow == Some(native::Binding::Free) && is(k + 1, "(") && block != 0 && foreign.is_none()
+                    && !matches!(prev, Some(Token::Ident(w)) if matches!(w.as_str(), "let" | "mut" | "impl" | "for" | "as"))
+                {
+                    facts.bare_calls.push(BareCall { chain: chain(&scopes), name: first.clone(), block, site: sites[k] });
+                }
+                if glob_uses && written && (matches!(t[k], Token::Raw(_)) || !rust_keyword(first)) {
+                    let cost = size_of::<GlobSite>() + size_of::<String>() + first.len()
+                        + scopes.iter().filter_map(|(_, word)| word.as_ref()).map(|w| size_of::<String>() + w.len()).sum::<usize>();
+                    if let Some(left) = glob_remaining.checked_sub(cost) {
+                        glob_remaining = left;
+                        let site = GlobSite { location: sites[k], requires_pattern_item: shadow == Some(native::Binding::Pattern) };
+                        facts.glob_uses.entry((chain(&scopes), block)).or_default().entry(first.clone()).or_default().push(site);
+                    } else {
+                        facts.limited = true;
+                        if called || first.starts_with(char::is_uppercase) { facts.names.push((chain(&scopes), first.clone())); }
+                    }
+                } else if (!glob_uses || k < macro_end || bindings.is_none()) && (called || first.starts_with(char::is_uppercase)) && !declared
+                    && !matches!(prev, Some(Token::Ident(w)) if w == "let" || w == "mut")
+                {
                     facts.names.push((chain(&scopes), first.clone()));
                 }
             }
@@ -606,6 +722,7 @@ pub(super) fn read_with_budget(source: &str, budget: &mut ReadBudget) -> Facts {
         k += 1;
     }
     budget.import_bytes += allowance - import_budget;
+    budget.glob_bytes += glob_allowance - glob_remaining;
     if has_embeds {
         embedded::calls(&t, &sites, &embed_scopes, &mut budget.embed_candidates, &mut facts);
     }
@@ -630,7 +747,7 @@ fn outline(kind: OutlineKind, name: &str, visibility: Option<String>) -> Outline
 }
 
 /// The item a keyword at `k` declares, if it declares one here.
-fn item(t: &[Token], k: usize) -> Option<(OutlineKind, String)> {
+fn item(t: &[Token], k: usize) -> Option<(OutlineKind, &str)> {
     let Token::Ident(word) = &t[k] else { return None };
     let after = |j: usize| match t.get(j) {
         Some(Token::Ident(x) | Token::Raw(x)) => Some(x.as_str()),
@@ -666,7 +783,7 @@ fn item(t: &[Token], k: usize) -> Option<(OutlineKind, String)> {
     if matches!(kind, OutlineKind::Union) && !(punct(j + 1, "{") || punct(j + 1, "<")) {
         return None;
     }
-    Some((kind, name.to_owned()))
+    Some((kind, name))
 }
 
 /// An `impl` block at `k`: the type it is for, the trait and its functions.
@@ -722,7 +839,7 @@ const MAX_NESTING: usize = 64;
 const FILE_IMPORT_BYTES: usize = 4 * 1024 * 1024;
 const MAP_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 
-fn expand(body: &[Token], chain: &[String], kind: &'static str, site_at: impl Fn(usize) -> SourceLocation, budget: &mut usize, facts: &mut Facts) {
+fn expand(body: &[Token], chain: &[String], block: usize, kind: &'static str, site_at: impl Fn(usize) -> SourceLocation, budget: &mut usize, facts: &mut Facts) {
     let cost = |part: &str| size_of::<String>() + part.len();
     let base = size_of::<Use>() + chain.iter().map(|part| cost(part)).sum::<usize>();
     let mut groups = Vec::new();
@@ -781,6 +898,7 @@ fn expand(body: &[Token], chain: &[String], kind: &'static str, site_at: impl Fn
                 site: site_at(leaf),
                 kind,
                 chain: chain.to_vec(),
+                block,
                 segments: segments.iter().map(|part| (*part).to_owned()).collect(),
                 alias: alias.cloned(),
                 glob,
@@ -827,7 +945,7 @@ mod both;
             [("real", None, false), ("tests", None, true), ("other", Some("elsewhere/other.rs"), false), ("real_only", None, false), ("both", None, false)]
         );
         assert!(facts.uses.is_empty() && facts.paths.is_empty(), "{facts:?}");
-        let items: Vec<&str> = names(&facts.items);
+        let items: Vec<_> = facts.items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(items, ["TEXT", "RAW", "BYTES", "tick"]);
     }
 
@@ -871,7 +989,7 @@ mod both;
         // Only the file's own top level is outlined.
         let outline: Vec<String> = facts.outline.iter().map(|o| String::from_utf8_lossy(&o.name).into_owned()).collect();
         assert_eq!(outline, ["main"]);
-        assert_eq!(names(&facts.items), ["helper", "main"]);
+        assert_eq!(facts.items.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["helper", "main"]);
     }
 
     #[test]
@@ -913,7 +1031,7 @@ mod both;
             ]
         );
         // Types in signatures declare nothing.
-        let items: Vec<&str> = names(&facts.items);
+        let items: Vec<_> = facts.items.iter().map(|item| item.name.as_str()).collect();
         assert!(!items.contains(&"Foo") && !items.contains(&"Iterator"), "{items:?}");
     }
 
@@ -940,7 +1058,7 @@ mod both;
 
         let mut facts = Facts::default();
         let mut budget = size_of::<Use>() + 2 * size_of::<String>() + "groupOne".len();
-        expand(&lex("group::{One, Two}", |_| {}), &[], "use", |_| SourceLocation { line: 1, columns: (0, 1) }, &mut budget, &mut facts);
+        expand(&lex("group::{One, Two}", |_| {}), &[], 0, "use", |_| SourceLocation { line: 1, columns: (0, 1) }, &mut budget, &mut facts);
         assert!(facts.limited);
         assert_eq!(facts.uses.len(), 1);
         assert_eq!(facts.uses[0].segments, ["group", "One"]);
@@ -958,5 +1076,15 @@ mod both;
         assert!(next.limited);
         assert!(next.uses.is_empty());
         assert_eq!(next.outline[0].name, b"independent");
+    }
+
+    #[test]
+    fn exhausted_glob_locations_preserve_the_import_and_graph_hint() {
+        let mut used = ReadBudget { glob_bytes: MAP_IMPORT_BYTES, ..Default::default() };
+        let facts = read_with_budget("use crate::model::*; fn run() { let _ = Widget; }", &mut used);
+        assert!(facts.limited);
+        assert!(facts.glob_uses.is_empty());
+        assert!(facts.uses[0].glob);
+        assert!(facts.names.iter().any(|(_, name)| name == "Widget"));
     }
 }

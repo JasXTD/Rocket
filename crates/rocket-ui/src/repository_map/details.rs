@@ -459,15 +459,17 @@ fn paths(ui: &mut Ui, out: &mut Out, title: &str, list: &[&Vec<u8>], total: usiz
     more(ui, list.len().min(ROWS), total);
 }
 
-fn node(ui: &mut Ui, s: &MapPage, data: &RepositoryMap, i: usize, out: &mut Out) {
-    let n = &data.nodes[i];
-    if matches!(n.kind, MapNodeKind::File | MapNodeKind::Module)
-        && let (Some(commit), Some(file)) = (&data.tip, &n.path)
-        && s.reference_sites(commit, file).is_some()
+fn reference_button(ui: &mut Ui, s: &MapPage, data: &RepositoryMap, item: CodeItem, out: &mut Out) {
+    if let Some(commit) = &data.tip
+        && s.references_for(commit, item).is_some()
         && button(ui, out.widgets, "map-go-to-reference", tr("Go to reference"), true)
     {
-        out.emit(MapIntent::References { commit: commit.clone(), file: file.clone() });
+        out.emit(MapIntent::References { commit: commit.clone(), item });
     }
+}
+
+fn node(ui: &mut Ui, s: &MapPage, data: &RepositoryMap, i: usize, out: &mut Out) {
+    reference_button(ui, s, data, CodeItem::Node(i), out);
     match data.nodes[i].kind {
         MapNodeKind::Crate if s.alternate => package(ui, s, data, i, out),
         MapNodeKind::Crate | MapNodeKind::Directory => folder(ui, s, data, i, out),
@@ -886,6 +888,7 @@ fn files_card(ui: &mut Ui, s: &MapPage, data: &RepositoryMap, folder: Option<usi
         None => f.top_files.clone(),
     };
     let item = code_map::Item::Files(folder);
+    reference_button(ui, s, data, item, out);
     code_facts(ui, s, data, item);
     code_lists(ui, s, data, item, out);
     let paths_list: Vec<&Vec<u8>> = list.iter().filter_map(|&k| data.nodes[k].path.as_ref()).collect();

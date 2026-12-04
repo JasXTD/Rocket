@@ -173,17 +173,47 @@ The design preview is `tools/mockups/map-exploration/preview.html`.
 
 After `Build-Local.ps1 -Offline`, run `node tools/tests/test-mcp-repository-map.cjs`.
 Use `--scripts-only` for just the PowerShell and Bash helper-loading cases.
-Use `--native-only` for Objective-C header imports, Apple frameworks and Rust-to-native links, including Rocket’s spell-checker sources.
+Use `--native-only` for Objective-C header imports, Apple frameworks and Rust-to-native links. It opens declarations and call sites from the native file, including same-line calls, aliases, and Rocket’s spell checker.
 Use `--lua-only` for Lua module lookup, Rocket integration entries and cancellation in temporary repositories.
 Use `--workflows-only` for local GitHub Actions dependencies, revision reload and Stop in the native Code Map.
 Use `--web-only` for HTML and CSS asset links, navigation from a shared stylesheet
 back to its pages, compact windows and cancellation in two disposable repositories.
 Use `--rust-assets-only` to trace Rust embedded files in both directions, stop and
 reload a revision, and check Fit count placement in wide and compact windows.
-Use `--rust-import-references-only` to open Rust module declarations, imports and
-re-exports at two revisions after staging, editing or deleting the working source.
+Use `--rust-import-references-only` to open Rust module declarations, imports,
+re-exports and qualified paths at two revisions after staging, editing or deleting
+the working source. It checks both occurrences of a repeated path on one line.
+Use `--rust-glob-references-only` to open each use of a wildcard re-export from
+the caller and defining file, including a renamed item and two uses on one line.
 Use `--mermaid-preview-only` to verify the live Code Map diagram, including
 revision and filter changes, wide and compact layouts, zoom, Fit and export parity.
+Use `--rust-crate-references-only` to check grouped and aliased imports across
+local Cargo crates as the dependency and source lines change between commits.
+Use `--cargo-package-references-only` to open direct and inherited manifest
+entries from both ends of a Packages arrow across two commits.
+Use `--folder-references-only` to check both ends of collapsed folder arrows and
+the individual imports after expanding a folder. Use `--grouped-file-references-only`
+to check both grouped cards, the top-level file group, and distinct occurrences on
+one line across two commits. Use `--qualified-type-references-only`
+to open qualified Java, Kotlin and C# names from either package or namespace.
+Use `--js-import-references-only` to check the marked JavaScript or TypeScript path in
+Folders and Modules across two revisions, including aliases and same-line imports.
+Use `--shell-load-references-only` to check PowerShell and Bash load locations,
+including continued commands, cross-folder helpers and UTF-16 PowerShell source.
+Use `--workflow-references-only` to check the highlighted `run` and `uses` paths
+in both map views across two workflow revisions.
+Use `--c-include-references-only` to check quoted, angle-bracket and continued
+C/C++ header references, include fragments and Objective-C imports across two commits.
+Use `--jvm-import-references-only` to check Java static imports, Kotlin aliases and
+package wildcards in both views, including two declared packages sharing a directory.
+Use `--csharp-using-references-only` to open C# namespace and type imports in both
+views across two revisions, including global directives, static imports and aliases.
+Use `--go-import-references-only` to open direct, grouped and cross-module Go
+imports from multiple files in one package across two committed revisions.
+Use `--python-import-references-only` to check direct and relative Python imports,
+multiline child imports and sibling packages across two revisions in Folders and Modules.
+Use `--lua-references-only` to check Lua `require` highlights across two revisions,
+including same-line calls and modules that move between `init.lua` and a single file.
 Use `--references-only` to open Rust embeds and HTML/CSS references at their committed
 lines in temporary repositories with staged and unstaged edits.
 It tests the native Code, Git history and People pages through an isolated

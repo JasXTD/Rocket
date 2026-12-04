@@ -3,8 +3,12 @@
 //! properties), each type with its own functions counted. Comments, strings, Java's text
 //! blocks and Kotlin's raw strings are skipped; Kotlin's `${…}` templates are read as code.
 //! Nothing is compiled, so a name reached through inheritance is matched by name only.
-use super::{OutlineItem, OutlineKind};
-use std::collections::BTreeSet;
+use super::{AssetReferences, OutlineItem, OutlineKind, packages};
+use super::references::{QualifiedName, SourceLines, SourceLocation};
+use crate::{CancellationToken, Result};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Token {
@@ -12,6 +16,12 @@ enum Token {
     /// A string, a character or a number.
     Value,
     Punct(char),
+}
+
+struct Lexeme {
+    token: Token,
+    newline: bool,
+    bytes: Range<usize>,
 }
 
 /// What one file declares and imports.
@@ -23,7 +33,7 @@ pub(super) struct Facts {
     /// The names the file uses outside its package clause and imports.
     pub names: BTreeSet<String>,
     /// Names written out with their package (`com.acme.store.Db`), as their parts.
-    pub qualified: Vec<Vec<String>>,
+    pub qualified: Vec<QualifiedName>,
     /// Types, and Kotlin's functions and properties, at the top level, in order.
     pub outline: Vec<OutlineItem>,
 }
@@ -36,6 +46,8 @@ pub(super) struct Import {
     pub all: bool,
     /// Java's `import module java.base;`: a module, not a package.
     pub module: bool,
+    pub is_static: bool,
+    pub site: SourceLocation,
 }
 
 /// Names written out with their package, kept per file.
@@ -92,7 +104,7 @@ fn string_rest(c: &[char], mut i: usize, raw: bool, kotlin: bool) -> (usize, boo
 }
 
 /// Tokens, each with whether a line break came before it.
-fn lex(source: &str, kotlin: bool) -> Vec<(Token, bool)> {
+fn lex(source: &str, kotlin: bool) -> Vec<Lexeme> {
     let c: Vec<char> = source.chars().collect();
     let mut out = Vec::new();
     let mut line = true;
@@ -101,7 +113,9 @@ fn lex(source: &str, kotlin: bool) -> Vec<(Token, bool)> {
     let mut templates: Vec<(bool, usize)> = Vec::new();
     // Inside a string: whether it is raw.
     let mut string: Option<bool> = None;
-    let mut i = 0;
+    let mut i = usize::from(c.first() == Some(&'\u{feff}'));
+    // Advance the UTF-8 cursor alongside the character lexer, including skipped trivia.
+    let mut byte_offset = super::references::byte_offsets(&c);
     while i < c.len() {
         if let Some(raw) = string.take() {
             let start = i;
@@ -150,6 +164,7 @@ fn lex(source: &str, kotlin: bool) -> Vec<(Token, bool)> {
             line |= c[start..i.min(c.len())].contains(&'\n');
             continue;
         }
+        let start = i;
         let token = if x == '"' {
             let raw = c.get(i + 1) == Some(&'"') && c.get(i + 2) == Some(&'"');
             i += if raw { 3 } else { 1 };
@@ -203,7 +218,7 @@ fn lex(source: &str, kotlin: bool) -> Vec<(Token, bool)> {
             }
             Token::Punct(x)
         };
-        out.push((token, line));
+        out.push(Lexeme { token, newline: line, bytes: byte_offset(start)..byte_offset(i) });
         line = false;
     }
     out
@@ -211,10 +226,9 @@ fn lex(source: &str, kotlin: bool) -> Vec<(Token, bool)> {
 
 /// Reads one file; `kotlin` for a `.kt` file.
 pub(super) fn read(source: &str, kotlin: bool) -> Facts {
-    // A byte-order mark is no part of the first line.
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let tokens = lex(source, kotlin);
-    let t: Vec<&Token> = tokens.iter().map(|(t, _)| t).collect();
+    let lines = SourceLines::new(source);
+    let t: Vec<&Token> = tokens.iter().map(|item| &item.token).collect();
     let ident = |k: usize| match t.get(k) {
         Some(Token::Ident(x)) => Some(x.as_str()),
         _ => None,
@@ -257,16 +271,22 @@ pub(super) fn read(source: &str, kotlin: bool) -> Facts {
         }
         j
     };
-    // The names in tokens a declaration's reading passes over: a receiver's type is used.
-    let passed = |facts: &mut Facts, from: usize, to: usize| {
-        for token in t.iter().take(to).skip(from) {
-            if let Token::Ident(x) = token
-                && facts.names.len() < NAMES
-                && !facts.names.contains(x.as_str())
-            {
-                facts.names.insert(x.clone());
-            }
+    let record_name = |facts: &mut Facts, k: usize| {
+        let Some(word) = ident(k) else { return };
+        if facts.names.len() < NAMES && !facts.names.contains(word) {
+            facts.names.insert(word.to_owned());
         }
+        if facts.qualified.len() < QUALIFIED && word.starts_with(char::is_lowercase)
+            && (k == 0 || !punct(k - 1, '.')) && punct(k + 1, '.') && ident(k + 2).is_some()
+        {
+            let (parts, end) = dotted(k);
+            let sites = tokens[k..end].iter().step_by(2).map(|token| lines.location(token.bytes.clone()));
+            facts.qualified.push(QualifiedName::new(parts, sites));
+        }
+    };
+    // An annotation or Kotlin extension receiver still uses the names in its header.
+    let passed = |facts: &mut Facts, from: usize, to: usize| {
+        for i in from..to { record_name(facts, i); }
     };
     let mut facts = Facts::default();
     let (mut braces, mut parens, mut squares) = (0usize, 0usize, 0usize);
@@ -309,19 +329,20 @@ pub(super) fn read(source: &str, kotlin: bool) -> Facts {
                 assigned = false;
             }
             Token::Punct('=') if in_body => assigned = true,
-            Token::Ident(w) if top && w == "package" && facts.package.is_empty() && facts.imports.is_empty() => {
+            Token::Ident(w) if top && w == "package" && &source[tokens[k].bytes.clone()] == "package" && facts.package.is_empty() && facts.imports.is_empty() => {
                 let (parts, end) = dotted(k + 1);
                 facts.package = parts;
                 k = end;
                 continue;
             }
-            Token::Ident(w) if top && w == "import" => {
+            Token::Ident(w) if top && w == "import" && facts.outline.is_empty() && &source[tokens[k].bytes.clone()] == "import" => {
                 let mut j = k + 1;
                 // `import static a.b.C.m` and Java 25's `import module java.base`; in Kotlin
                 // `static` and `module` can be a package's own first name.
-                let mut module = false;
-                if matches!(ident(j), Some("static" | "module")) && ident(j + 1).is_some() {
-                    module = ident(j) == Some("module");
+                let modifier = !kotlin && ident(j + 1).is_some();
+                let is_static = modifier && ident(j) == Some("static");
+                let module = modifier && ident(j) == Some("module");
+                if is_static || module {
                     j += 1;
                 }
                 let (path, mut end) = dotted(j);
@@ -329,12 +350,16 @@ pub(super) fn read(source: &str, kotlin: bool) -> Facts {
                 if all {
                     end += 2;
                 }
-                if !path.is_empty() {
-                    facts.imports.push(Import { path, all, module });
-                }
+                let path_end = end;
                 // Kotlin's `import a.B as C`: the alias names nothing else.
-                if ident(end) == Some("as") && ident(end + 1).is_some() {
+                if kotlin && ident(end) == Some("as") && ident(end + 1).is_some() {
                     end += 2;
+                }
+                if !path.is_empty() && (punct(end, ';') || kotlin && tokens.get(end).is_none_or(|next| next.newline)) {
+                    let first = &tokens[j].bytes;
+                    let last = tokens[j + 1..path_end].iter().take_while(|item| !item.newline).last();
+                    let site = lines.location(first.start..last.map_or(first.end, |item| item.bytes.end));
+                    facts.imports.push(Import { path, all, module, is_static, site });
                 }
                 k = end;
                 continue;
@@ -351,11 +376,8 @@ pub(super) fn read(source: &str, kotlin: bool) -> Facts {
                     j += 2;
                 }
                 // `@Marker` uses Marker; `@com.acme.ann.Marker` names its package too.
-                let (parts, end) = dotted(j);
+                let (_, end) = dotted(j);
                 passed(&mut facts, j, end);
-                if parts.len() >= 3 && parts[0].starts_with(|c: char| c.is_lowercase()) && facts.qualified.len() < QUALIFIED {
-                    facts.qualified.push(parts.into_iter().take(32).collect());
-                }
                 k = end.max(k + 1);
                 continue;
             }
@@ -422,7 +444,7 @@ pub(super) fn read(source: &str, kotlin: bool) -> Facts {
                 let mut j = angles(k + 1);
                 let mut name = None;
                 let limit = (j + LOOK).min(t.len());
-                while j < limit && !tokens[j].1 {
+                while j < limit && !tokens[j].newline {
                     match t[j] {
                         Token::Ident(x) if x == "by" => break,
                         Token::Ident(x) => name = Some(x.clone()),
@@ -466,60 +488,117 @@ pub(super) fn read(source: &str, kotlin: bool) -> Facts {
             }
             _ => {}
         }
-        // The names the file uses, and dotted ones that may start with a package.
-        if let Token::Ident(w) = t[k] {
-            if facts.names.len() < NAMES && !facts.names.contains(w.as_str()) {
-                facts.names.insert(w.clone());
-            }
-            // A package of two names or more, then a type: `java.util.List`.
-            let starts = !(k > 0 && punct(k - 1, '.')) && punct(k + 1, '.') && ident(k + 2).is_some() && punct(k + 3, '.') && ident(k + 4).is_some();
-            if starts && w.starts_with(|c: char| c.is_lowercase()) && facts.qualified.len() < QUALIFIED {
-                let (parts, _) = dotted(k);
-                if parts.len() >= 2 {
-                    facts.qualified.push(parts.into_iter().take(32).collect());
-                }
-            }
-        }
+        record_name(&mut facts, k);
         k += 1;
     }
     facts
 }
 
-/// The package clause alone, as the code map names other projects' packages: read line
-/// by line past comments and annotations, up to the first line that is neither.
-pub(super) fn package_clause(source: &str) -> Vec<String> {
-    let mut comment = false;
-    for line in source.strip_prefix('\u{feff}').unwrap_or(source).lines() {
-        let mut line = line.trim();
-        if comment {
-            match line.find("*/") {
-                Some(end) => {
-                    comment = false;
-                    line = line[end + 2..].trim();
+#[derive(Default)]
+pub(super) struct Package {
+    pub folder: Vec<u8>,
+    pub files: usize,
+    pub lines: usize,
+    /// Multiple overloads in one file still identify it. Across files the owner is ambiguous.
+    pub declarations: HashMap<String, Declaration>,
+}
+
+pub(super) struct Declaration {
+    pub file: Option<Arc<[u8]>>,
+    pub is_type: bool,
+}
+
+/// Committed package names and declaration owners, independent of source-root layout.
+#[derive(Default)]
+pub(super) struct Index {
+    packages: BTreeMap<String, BTreeMap<Vec<u8>, Package>>,
+    /// Keep full parser results only for projects whose graph is being drawn.
+    pub files: BTreeMap<Vec<u8>, Facts>,
+    root_files: Vec<(Vec<u8>, String)>,
+    depth: usize,
+    /// An unread source could supply another owner for a cross-project import.
+    pub incomplete: bool,
+}
+
+impl packages::DeclarationIndex for Index {
+    const LANGUAGE: super::ModuleLanguage = super::ModuleLanguage::Java;
+    const READ_STEP: &'static str = "read-jvm-declarations";
+    fn has_imports(&self) -> bool { self.files.values().any(|f| f.imports.iter().any(|i| !i.module)) }
+    fn mark_incomplete(&mut self) { self.incomplete = true; }
+
+    fn add_project(&mut self, project: &[u8], files: &[Vec<u8>], texts: &BTreeMap<Vec<u8>, String>, selected: bool, cancel: &CancellationToken) -> Result<()> {
+        let mut groups: BTreeMap<String, (Package, Vec<&Vec<u8>>)> = BTreeMap::new();
+        for path in files {
+            cancel.check()?;
+            let Some(source) = texts.get(path) else { continue };
+            let facts = read(source, packages::kotlin_file(path));
+            let name = facts.package.join(".");
+            self.depth = self.depth.max(facts.package.len());
+            if packages::parent(path).is_empty() { self.root_files.push((path.clone(), name.clone())); }
+            let (package, members) = groups.entry(name).or_default();
+            let file: Arc<[u8]> = Arc::from(path.as_slice());
+            for item in &facts.outline {
+                let is_type = !matches!(item.kind, OutlineKind::Function | OutlineKind::Const | OutlineKind::Let | OutlineKind::Var);
+                let owner = package.declarations.entry(ident_name(item)).or_insert_with(|| Declaration { file: Some(file.clone()), is_type });
+                if owner.file.as_deref() != Some(path.as_slice()) {
+                    owner.file = None;
                 }
-                None => continue,
+                owner.is_type |= is_type;
             }
+            members.push(path);
+            package.lines += source.lines().count().max(1);
+            if selected { self.files.insert(path.clone(), facts); }
         }
-        while let Some(rest) = line.strip_prefix("/*") {
-            match rest.find("*/") {
-                Some(end) => line = rest[end + 2..].trim(),
-                None => {
-                    comment = true;
-                    line = "";
-                }
-            }
+        for (name, (mut package, members)) in groups {
+            package.files = members.len();
+            package.folder = packages::main_folder(members.into_iter());
+            self.packages.entry(name).or_default().insert(project.to_vec(), package);
         }
-        if line.is_empty() || line.starts_with("//") || line.starts_with('@') {
-            continue;
-        }
-        let Some(rest) = line.strip_prefix("package") else { return Vec::new() };
-        if !rest.starts_with(char::is_whitespace) {
-            return Vec::new();
-        }
-        let name: String = rest.trim().chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '`')).collect();
-        return name.replace('`', "").split('.').filter(|p| !p.is_empty()).map(str::to_owned).collect();
+        Ok(())
     }
-    Vec::new()
+}
+
+impl Index {
+    pub fn project<'a>(&'a self, project: &'a [u8]) -> impl Iterator<Item = (&'a String, &'a Package)> {
+        self.packages.iter().filter_map(move |(name, projects)| projects.get(project).map(|pkg| (name, pkg)))
+    }
+
+    pub fn root_cards(&self, refs: &mut AssetReferences) {
+        for (file, package) in &self.root_files { refs.root_named_file(file, super::ModuleLanguage::Java, package); }
+    }
+
+    pub fn folders(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.packages.iter().filter_map(|(name, projects)| {
+            (projects.len() == 1).then(|| (name.as_str(), projects.values().next().unwrap().folder.as_slice()))
+        })
+    }
+
+    pub fn resolve(&self, project: &[u8], import: &Import, kotlin: bool) -> Option<(packages::ImportTarget<'_>, usize)> {
+        if import.module { return None; }
+        // A sibling can use an outer type's name as a package. Check the importing
+        // project's own declarations first, and require a unique match among siblings.
+        let max = (import.path.len() - usize::from(!import.all)).min(self.depth);
+        let mut sibling = None;
+        let mut matches = 0;
+        // Kotlin can also import from the default package.
+        for n in (usize::from(!kotlin)..=max).rev() {
+            let symbol = import.path.get(n);
+            if import.is_static && (symbol.is_none() || !import.all && n + 1 == import.path.len()) { continue; }
+            let Some((name, projects)) = self.packages.get_key_value(&import.path[..n].join(".")) else { continue };
+            for (owner, pkg) in projects {
+                let path = if let Some(symbol) = symbol {
+                    let Some(decl) = pkg.declarations.get(symbol) else { continue };
+                    if !decl.is_type && (!kotlin || import.all || n + 1 != import.path.len()) { continue; }
+                    decl.file.as_deref()
+                } else { Some(pkg.folder.as_slice()) };
+                let target = path.map(|path| (packages::ImportTarget { project: owner, name, folder: &pkg.folder, path }, n));
+                if owner == project { return target; }
+                matches += 1;
+                sibling = target;
+            }
+        }
+        if matches == 1 && !self.incomplete { sibling } else { None }
+    }
 }
 
 fn ident_name(item: &OutlineItem) -> String {
@@ -655,7 +734,7 @@ interface Repo { void save(); }
             ]
         );
         assert!(facts.names.contains("ArrayList") && facts.names.contains("IOException") && !facts.names.contains("NotAClass"));
-        assert!(facts.qualified.iter().any(|q| q.join(".") == "com.acme.util.Strings.trim"));
+        assert!(facts.qualified.iter().any(|q| q.parts.join(".") == "com.acme.util.Strings.trim"));
     }
 
     #[test]
@@ -727,7 +806,7 @@ val (a, b) = Pair(1, 2)
             ]
         );
         assert!(facts.names.contains("Marker"));
-        assert!(facts.qualified.iter().any(|q| q.join(".") == "com.acme.ann.Other"));
+        assert!(facts.qualified.iter().any(|q| q.parts.join(".") == "com.acme.ann.Other"));
         // An extension's receiver is a name the file uses.
         assert!(read("fun Db.helper() = 1\n", true).names.contains("Db"));
     }

@@ -3,12 +3,13 @@
 //! its top level, with each method counted on its type. Comments, strings and runes are
 //! skipped. Build constraints other than `//go:build ignore` are not evaluated, so files
 //! for every platform are read together.
-use super::{OutlineItem, OutlineKind};
+use super::{OutlineItem, OutlineKind, packages, references::{SourceLines, SourceLocation}};
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Token {
+enum Token<'a> {
     Ident(String),
-    Str(String),
+    Str(&'a str, char),
     /// A number or a rune.
     Value,
     Punct(char),
@@ -32,6 +33,7 @@ pub(super) struct Facts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Import {
     pub path: String,
+    pub site: SourceLocation,
     /// The name it is imported as: a name, `_` or `.`.
     pub alias: Option<String>,
 }
@@ -49,8 +51,48 @@ pub(super) fn exported(name: &str) -> bool {
     name.chars().next().is_some_and(char::is_uppercase)
 }
 
+/// The module declarations and production package directories in the selected commit.
+#[derive(Default)]
+pub(super) struct Modules<'a> {
+    names: HashMap<&'a [u8], String>,
+    roots: HashMap<String, Option<&'a [u8]>>,
+    owners: HashMap<&'a [u8], &'a [u8]>,
+}
+
+impl<'a> Modules<'a> {
+    pub(super) fn new(groups: &'a [packages::Found], manifests: &BTreeMap<Vec<u8>, String>) -> Self {
+        let mut result = Self::default();
+        for group in groups.iter().filter(|g| g.language == super::ModuleLanguage::Go) {
+            let Some(name) = group.manifest.as_ref().and_then(|m| manifests.get(m)).and_then(|s| packages::go_module(s)) else { continue };
+            let folder = group.folder.as_slice();
+            result.roots.entry(name.clone()).and_modify(|root| *root = None).or_insert(Some(folder));
+            result.names.insert(folder, name);
+            for file in &group.files { result.owners.insert(packages::parent(file), folder); }
+        }
+        result
+    }
+
+    pub(super) fn name(&self, folder: &[u8]) -> &str {
+        self.names.get(folder).map_or("", String::as_str)
+    }
+
+    /// Prefer the longest declared module prefix. An ambiguous declaration cannot select a checkout.
+    pub(super) fn resolve(&self, import: &str) -> Option<(&'a [u8], Option<Vec<u8>>)> {
+        let mut prefix = import;
+        loop {
+            if let Some(root) = self.roots.get(prefix) {
+                let root = (*root)?;
+                let dir = if prefix == import { root.to_vec() } else { packages::join(root, &import.as_bytes()[prefix.len() + 1..]) };
+                let package = (self.owners.get(dir.as_slice()) == Some(&root)).then_some(dir);
+                return Some((root, package));
+            }
+            prefix = prefix.rsplit_once('/')?.0;
+        }
+    }
+}
+
 /// `//go:build ignore` (or the old `// +build ignore`) before the package clause.
-fn build_ignored(source: &str) -> bool {
+pub(super) fn build_ignored(source: &str) -> bool {
     for line in source.lines() {
         let line = line.trim();
         if line.starts_with("package ") || line == "package" {
@@ -68,81 +110,45 @@ fn build_ignored(source: &str) -> bool {
 }
 
 /// Tokens, each with whether a line break came before it.
-fn lex(source: &str) -> Vec<(Token, bool)> {
-    let c: Vec<char> = source.chars().collect();
+fn lex(source: &str) -> Vec<(Token<'_>, bool)> {
+    let mut chars = source.char_indices().peekable();
     let mut out = Vec::new();
     let mut line = true;
-    let mut i = 0;
-    while i < c.len() {
-        let x = c[i];
+    while let Some((start, x)) = chars.next() {
         if x == '\n' {
             line = true;
-            i += 1;
             continue;
         }
         if x.is_whitespace() {
-            i += 1;
             continue;
         }
-        let token = if x == '/' && c.get(i + 1) == Some(&'/') {
-            while i < c.len() && c[i] != '\n' {
-                i += 1;
+        let token = if x == '/' && chars.next_if(|&(_, c)| c == '/').is_some() {
+            while chars.next_if(|&(_, c)| c != '\n').is_some() {}
+            continue;
+        } else if x == '/' && chars.next_if(|&(_, c)| c == '*').is_some() {
+            while let Some((_, c)) = chars.next() {
+                line |= c == '\n';
+                if c == '*' && chars.next_if(|&(_, c)| c == '/').is_some() { break; }
             }
             continue;
-        } else if x == '/' && c.get(i + 1) == Some(&'*') {
-            let start = i;
-            i += 2;
-            while i < c.len() && !(c[i] == '*' && c.get(i + 1) == Some(&'/')) {
-                i += 1;
-            }
-            i = (i + 2).min(c.len());
-            line |= c[start..i].contains(&'\n');
-            continue;
-        } else if x == '"' {
-            let mut j = i + 1;
-            let mut text = String::new();
-            while j < c.len() && c[j] != '"' && c[j] != '\n' {
-                if c[j] == '\\' {
-                    if let Some(&n) = c.get(j + 1) {
-                        text.push(n);
-                    }
-                    j += 2;
-                } else {
-                    text.push(c[j]);
-                    j += 1;
+        } else if matches!(x, '"' | '\'' | '`') {
+            let mut value = Token::Value;
+            while let Some((end, c)) = chars.next_if(|&(_, c)| x == '`' || c != '\n') {
+                if c == x {
+                    if x != '\'' { value = Token::Str(&source[start + 1..end], x); }
+                    break;
                 }
+                if c == '\\' && x != '`' { chars.next_if(|&(_, c)| c != '\n'); }
             }
-            i = if c.get(j) == Some(&'"') { j + 1 } else { j.min(c.len()) };
-            Token::Str(text)
-        } else if x == '`' {
-            let mut j = i + 1;
-            while j < c.len() && c[j] != '`' {
-                j += 1;
-            }
-            let text = c[i + 1..j.min(c.len())].iter().collect();
-            line |= c[i..j.min(c.len())].contains(&'\n');
-            i = (j + 1).min(c.len());
-            Token::Str(text)
-        } else if x == '\'' {
-            let mut j = i + 1;
-            while j < c.len() && c[j] != '\'' && c[j] != '\n' {
-                j += if c[j] == '\\' { 2 } else { 1 };
-            }
-            i = (j + 1).min(c.len());
-            Token::Value
+            value
         } else if ident_start(x) {
-            let start = i;
-            while i < c.len() && ident_part(c[i]) {
-                i += 1;
-            }
-            Token::Ident(c[start..i].iter().collect())
+            while chars.next_if(|&(_, c)| ident_part(c)).is_some() {}
+            let end = chars.peek().map_or(source.len(), |&(i, _)| i);
+            Token::Ident(source[start..end].to_owned())
         } else if x.is_ascii_digit() {
-            while i < c.len() && (ident_part(c[i]) || c[i] == '.') {
-                i += 1;
-            }
+            while chars.next_if(|&(_, c)| ident_part(c) || c == '.').is_some() {}
             Token::Value
         } else {
-            i += 1;
             Token::Punct(x)
         };
         out.push((token, line));
@@ -151,18 +157,51 @@ fn lex(source: &str) -> Vec<(Token, bool)> {
     out
 }
 
+/// Decode only import literals. Keep their original spelling separately for the highlight.
+fn import_path(written: &str, quote: char) -> Option<String> {
+    let path = if quote == '`' {
+        written.replace('\r', "")
+    } else if !written.contains('\\') {
+        written.to_owned()
+    } else {
+        let mut bytes = Vec::with_capacity(written.len());
+        let mut chars = written.chars();
+        let mut buf = [0; 4];
+        while let Some(c) = chars.next() {
+            if c != '\\' {
+                bytes.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+                continue;
+            }
+            let (digits, radix, mut value, unicode) = match chars.next()? {
+                'x' => (2, 16, 0, false),
+                'u' => (4, 16, 0, true),
+                'U' => (8, 16, 0, true),
+                c @ '0'..='7' => (2, 8, c.to_digit(8)?, false),
+                _ => return None, // All named escapes produce characters forbidden in import paths.
+            };
+            for _ in 0..digits { value = value * radix + chars.next()?.to_digit(radix)?; }
+            if unicode {
+                bytes.extend_from_slice(char::from_u32(value)?.encode_utf8(&mut buf).as_bytes());
+            } else {
+                bytes.push(u8::try_from(value).ok()?);
+            }
+        }
+        String::from_utf8(bytes).ok()?
+    };
+    const FORBIDDEN: &str = "!\"#$%&'()*,:;<=>?[\\]^`{|}\u{fffd}";
+    let invalid = |c: char| c.is_whitespace() || c.is_control() || FORBIDDEN.contains(c);
+    (!path.split('/').any(str::is_empty) && !path.contains(invalid)).then_some(path)
+}
+
 /// Reads one file.
 pub(super) fn read(source: &str) -> Facts {
+    let lines = SourceLines::new(source);
     // A byte-order mark is no part of the first line.
     let source = source.strip_prefix('﻿').unwrap_or(source);
     let tokens = lex(source);
     let t: Vec<&Token> = tokens.iter().map(|(t, _)| t).collect();
     let ident = |k: usize| match t.get(k) {
         Some(Token::Ident(x)) => Some(x.as_str()),
-        _ => None,
-    };
-    let text = |k: usize| match t.get(k) {
-        Some(Token::Str(x)) => Some(x.as_str()),
         _ => None,
     };
     let punct = |k: usize, p: char| matches!(t.get(k), Some(Token::Punct(x)) if *x == p);
@@ -188,12 +227,13 @@ pub(super) fn read(source: &str) -> Facts {
             Token::Ident(w) if top && w == "import" => {
                 // import "fmt"; import f "fmt"; import ( … )
                 let entry = |j: usize| -> Option<(Import, usize)> {
-                    match t.get(j)? {
-                        Token::Str(path) => Some((Import { path: path.clone(), alias: None }, j + 1)),
-                        Token::Ident(alias) => Some((Import { path: text(j + 1)?.to_owned(), alias: Some(alias.clone()) }, j + 2)),
-                        Token::Punct(p @ ('.' | '_')) => Some((Import { path: text(j + 1)?.to_owned(), alias: Some(p.to_string()) }, j + 2)),
-                        _ => None,
-                    }
+                    let (alias, literal) = match t.get(j)? {
+                        Token::Ident(alias) => (Some(alias.clone()), j + 1),
+                        Token::Punct('.') => (Some(".".into()), j + 1),
+                        _ => (None, j),
+                    };
+                    let Token::Str(written, quote) = t.get(literal)? else { return None };
+                    Some((Import { path: import_path(written, *quote)?, site: lines.token(written), alias }, literal + 1))
                 };
                 if punct(k + 1, '(') {
                     let mut j = k + 2;
@@ -297,6 +337,28 @@ fn item(kind: OutlineKind, name: &str) -> OutlineItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_locations_preserve_spelling_and_skip_invalid_literals() {
+        let src = concat!("\u{feff}package p; import (/* 雪 */ a \"app/lib\"; b `app/lib`)\r\n",
+            "import \"app/\\x6c\\151\\u0062\"\r\n", "import \"app/\\xC3\\xA9\"\n",
+            "import \"app/\\q\"\n", "import \"app/\\uD800\"\n", "import \"app/lib\n",
+            "/* import \"app/lib\" */\n", "var docs = `\nimport \"app/lib\"\n`");
+        let imports = read(src).imports;
+        assert_eq!(imports.len(), 4);
+        let first = src.lines().next().unwrap();
+        let offsets: Vec<_> = first.match_indices("app/lib").map(|(i, _)| i as u32).collect();
+        for (import, start) in imports.iter().zip(offsets) {
+            assert_eq!(import.path, "app/lib");
+            assert_eq!(import.site, SourceLocation { line: 1, columns: (start, start + 7) });
+        }
+        for (i, path, written) in [(2, "app/lib", r"app/\x6c\151\u0062"), (3, "app/é", r"app/\xC3\xA9")] {
+            let import = &imports[i];
+            let line = src.lines().nth(import.site.line as usize - 1).unwrap();
+            let (start, end) = import.site.columns;
+            assert_eq!((import.path.as_str(), &line[start as usize..end as usize]), (path, written));
+        }
+    }
 
     #[test]
     fn package_imports_selectors_and_build_ignore() {

@@ -13,17 +13,31 @@ the selection is, what it connects to and where to go from it.
 ## Code
 
 **Packages** opens first when the repository has Cargo packages. It shows packages
-with literal local `path` dependencies from committed Cargo manifests, in layers:
+with literal local `path` dependencies from committed Cargo manifests, including
+paths a member inherits from `[workspace.dependencies]`. Packages appear in layers:
 what a package uses sits below it, and arrows point to what is used. Selecting a
 package keeps its connections bright and dims the rest; the packages that use it
 connect with dashed lines. Details lists its folder, file count, what it uses and
 what uses it. **Show folders** opens its folder in the tree; **Commits here** shows
 the commits that touched it in History.
 
+In **Packages**, select either end of a dependency arrow and choose **Go to
+reference**. A **path dependency** opens the declaring `Cargo.toml` and
+highlights the written path. An inherited dependency has two locations.
+**Inherited dependency** marks `workspace` in the member manifest, and
+**workspace dependency** marks the path in the workspace manifest that supplies it.
+Both locations follow the selected commit. Several declarations can share one
+arrow and still open on their own lines.
+
 **Folders** is the code map. Folders start closed: open one with the arrow on its card,
 or use **Expand all / Collapse all**, and it becomes a box holding its folders and
 files. A folder's own files show one by one up to eight; more share one dashed card,
 which opens the same way.
+
+Select a closed folder or a dashed **N files** card at either end of an arrow
+and choose **Go to reference** to open the exact committed line. Each occurrence
+has its own entry when several references share the arrow. Returning to the map
+keeps the card selected and collapsed.
 
 To trace an embedded Rust resource, expand its folder and the folder containing the
 Rust source. For example, Rocket's `app_update.rs` points to the `extract.ps1` script
@@ -47,14 +61,106 @@ selection.
 For Rust, the **mod** label marks a file-backed module declaration. **use** and
 **pub use** mark the places where another file imports or re-exports it. A grouped import
 opens on the selected member, and a glob opens on the `*`. For a local re-export,
-you can select the file that defines the item to find its callers. These jumps
-require a target that the map can resolve within the crate. Rust embeds and
+you can select the file that defines the item to find its callers. The **path**
+label opens a qualified name used in Rust code. For example, in
+`crate::model::Panel::new()` the viewer marks `Panel`, the type whose file the
+map resolved. A path split across lines opens on that name. If the source uses
+an alias, the viewer highlights its spelling in the caller.
+After a wildcard import such as `use crate::prelude::*;`, select the caller or
+the file that defines the re-exported item to open each use of its name.
+For example, `(Widget, Widget)` gives you two highlights on the same line.
+A local binding that shadows the import or competing wildcards that resolve
+to different items do not produce a jump for that name.
+Qualified paths resolve within the crate. Rust embeds and
 HTML/CSS assets open on the macro or URL that names the file. Each occurrence
 has its own position, even when several references share a line.
 
-To trace a Rust native call, expand the crate in **Folders**. Select the Rust file
-and follow its arrow to the C-family source. The arrow lists matching linker names.
-For example, Rocket's `rocket_spell_check` connects `macos.rs` to `macos.m`.
+For a Rust `use` or `pub use` from another local Cargo package, select the
+importing file or the dependency folder in **Folders**, or the importing module
+in **Modules**. The selected commit’s Cargo manifests identify the target, including
+renamed and workspace-inherited path dependencies. A grouped import opens on the
+line of the member you choose.
+
+For JavaScript and TypeScript, **Go to reference** highlights the module path as
+written in an import, a re-export, a literal `require()` or a literal `import()`.
+A multiline import opens on the line containing the path. TypeScript aliases keep
+their original spelling in the viewer. In **Folders**, selecting a linked local
+package folder also shows the imports that refer to it by package name.
+
+For Python, **Go to reference** highlights `shop.panel` in `import shop.panel as ui`
+or `from shop.panel import Widget`. If `panel` is a local child module,
+`from shop import panel` highlights `panel` on its own line, including inside a
+parenthesized list. Relative paths keep their leading dots, and repeated imports
+on one line have separate highlights. In **Folders**, a resolved import into a
+sibling package links to its module file or package initializer. [Python import syntax](https://docs.python.org/3/reference/simple_stmts.html#import)
+
+For Go, select an importing or imported package in **Folders** or **Modules** to
+open the exact `.go` file and line. The highlight covers the path inside the
+quotes or backticks, including in grouped imports with a name, `_`, or `.`.
+Different files in the same package keep their own locations. Imports into
+another module in the snapshot get locations when its `go.mod` name is unique
+and the package directory exists. A target shown as `.` is the repository-root package.
+[Go import syntax](https://go.dev/ref/spec#Import_declarations)
+
+For Java and Kotlin, select the caller or target in **Folders**, or a declared
+package in **Modules**. The viewer highlights the name in the committed import.
+For `import demo.api.Panel as Widget`, the highlight is `demo.api.Panel`.
+Java static imports and nested type imports link to the file declaring the
+outer type. Kotlin top-level names link to their declaring file. A package
+wildcard such as `demo.api.*` links to the package directory. If several files
+could own a name, Code Map skips the jump. It reads sibling projects within the
+snapshot’s source limits. [Java import declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5)
+and [Kotlin packages and imports](https://kotlinlang.org/docs/packages.html).
+
+In Java, Kotlin and C#, **qualified name** opens a use that spells out a local
+declaration in the same project. For example, choosing either package on the
+arrow for `demo.api.Panel.create()` opens the line and highlights `demo.api.Panel`.
+A name split across lines opens on the declaration name itself. The jump is also
+available from the files in Folders and from either C# namespace in Modules.
+
+For C#, select a file or directory in **Folders**, or a namespace in **Modules**,
+to open its written `using` directives. For example, `using M = global::Acme.Models;`
+highlights `global::Acme.Models`. A `global using` opens in the file that declares
+it. Namespace imports point to the namespace directory. Type aliases and static
+imports point to the declaring file. A partial type declared in several files
+points to its namespace directory. Sibling projects supply a target when the
+committed declarations identify a unique owner within the source read limits.
+The viewer supports UTF-8 and BOM-marked UTF-16 C# files. [C# using directives](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/keywords/using-directive)
+
+For C and C++, select a source or header in **Folders** or **Modules** to open the
+committed `#include` line. The highlight covers the header name inside quotes or
+angle brackets. A continued directive opens where the header name begins. If the
+name itself spans lines, the viewer highlights its first physical fragment.
+Resolved `#include_next` and Objective-C `#import` directives keep their own labels.
+A quoted path can also open a reference to a committed include fragment such as
+`table.inc`. Macro operands and unresolved SDK headers have no source jump.
+[Header include syntax](https://gcc.gnu.org/onlinedocs/cpp/Include-Syntax.html)
+
+For PowerShell and Bash, select the calling script or a helper to open its load
+sites. The viewer highlights the path as written in PowerShell `.`, `&`,
+`Import-Module` and `using module`, or Bash `source` and `.`. A continued command
+opens on the line containing the path. For `Join-Path`, the highlight is the
+child path. PowerShell scripts saved as UTF-16 with a byte-order mark open at the
+same locations as UTF-8 scripts.
+
+For GitHub Actions, **Go to reference** opens the workflow line containing the
+script path in a `run` step, including folded and continued commands. When the
+step relies on an unknown default shell, Bash and PowerShell must both recognize
+that occurrence. For local `uses`, the viewer highlights the action directory or
+reusable workflow path as written. You can open the same location from the
+referenced file.
+
+For Lua, **Go to reference** highlights the local module name inside the quoted
+or long-bracket string passed to `require`. A multiline call opens on the line
+containing the name. Calls that share a line have separate highlights, even
+when both resolve to the same file. [Lua string syntax](https://www.lua.org/manual/5.5/manual.html#3.1)
+
+To trace a Rust native call, expand the crate in **Folders**. Select the native
+implementation file and choose **Go to reference**. **extern fn** opens the Rust
+declaration and **native call** opens each direct call. The viewer highlights the
+Rust name as written, including an imported alias. For example, selecting
+`macos.m` opens the declaration or call of `rocket_spell_check` in `macos.rs`.
+The arrow from the Rust file lists the matching linker names.
 The map follows `extern "C"` declarations, literal `#[link_name]` aliases and uses
 that resolve to those declarations. It reads the committed Cargo build script and
 recognizes direct `cc::Build::new().file(…).compile(…)` chains and Rocket's Cocoa
@@ -66,8 +172,8 @@ Arrows show which files use which. The map reads every package of the snapshot t
 Modules reads one (Rust crates with their tests, examples and programs, JavaScript and
 TypeScript projects, Python packages, Go modules, Java and Kotlin, C, C++, Objective-C, Objective-C++, C#
 projects, Lua, PowerShell and Bash scripts, GitHub Actions workflows, and HTML pages and stylesheets) and connects packages through the names
-they import: a Cargo package's crate
-name, a package.json name, another Python package or Go module of the repository, a Java
+they import: a Rust dependency declared by the importing package, a package.json
+name, another Python package or Go module of the repository, a Java
 package or C# namespace another project declares (or whose folders it is laid out in),
 or a C or C++ file of another project. Script loads can connect individual files across
 folders. An arrow between two cards gathers every link
@@ -106,8 +212,12 @@ Details lists what the selection uses and what uses it, with the files on the us
 and facts that follow the colour: kinds, commits and the most changed files, the owner,
 or the change and its lines.
 
-In Packages, workspace-inherited, escaped or otherwise unsupported Cargo declarations
-stay unlinked. Which function calls which is not shown; macros, `cfg` and other build
+For Rust, Folders follows the dependency's local path, including renamed dependencies
+and custom library names. Build scripts use their build dependencies. An inherited path
+starts at the workspace manifest that declares it. A registry or Git dependency stays
+outside the map even when a committed package has the same name. Conflicting targets
+for one import name and unsupported path declarations stay unlinked.
+Which function calls which is not shown; macros, `cfg` and other build
 constraints are not evaluated, as in Modules. Symlinks and submodules are listed as
 references; their targets are not traversed. Uncommitted and untracked files do not
 appear.

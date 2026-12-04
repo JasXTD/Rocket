@@ -4,8 +4,10 @@
 //! Comments, strings, verbatim and raw strings are skipped; an interpolated string's
 //! holes are read as code. Preprocessor lines are skipped and only an `#if`'s first
 //! branch is read, so that braces split across branches count once.
-use super::{OutlineItem, OutlineKind};
-use std::collections::BTreeSet;
+use super::{AssetReferences, ModuleLanguage, OutlineItem, OutlineKind, packages};
+use super::references::{QualifiedName, SourceLines, SourceLocation, byte_offsets};
+use crate::{CancellationToken, Result};
+use std::{collections::{BTreeMap, BTreeSet}, ops::Range, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Token {
@@ -21,14 +23,26 @@ pub(super) struct Facts {
     /// The file's namespace: the file-scoped one, else the first it opens; empty for
     /// the global namespace.
     pub namespace: Vec<String>,
+    /// Includes secondary namespace blocks, even when their only content is a directive.
+    pub namespaces: BTreeSet<String>,
+    types: Vec<TypeDecl>,
     pub usings: Vec<Using>,
     /// The names the file uses outside its namespace and using lines.
     pub names: BTreeSet<String>,
     /// Dotted names that may start with a namespace (`Acme.Store.Db`), as their parts.
-    pub qualified: Vec<Vec<String>>,
+    pub qualified: Vec<QualifiedUse>,
     /// The types declared in a namespace, each with that namespace, in order.
     pub outline: Vec<(Vec<String>, OutlineItem)>,
 }
+#[derive(Clone, Debug)]
+pub(super) struct QualifiedUse {
+    pub name: QualifiedName,
+    pub scope: Arc<[String]>,
+    absolute: bool,
+    /// Generic arity of the last part before the dotted expression ends.
+    arity: Option<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Using {
     /// The namespace or type it names, without generic arguments.
@@ -39,6 +53,21 @@ pub(super) struct Using {
     pub alias: Option<String>,
     /// `global using …;`: it holds for every file of the project.
     pub global: bool,
+    /// The namespace enclosing the directive itself. Empty for a compilation-unit directive.
+    pub scope: Vec<String>,
+    absolute: bool,
+    /// Each type name includes its generic arity, as in CLR metadata.
+    key: String,
+    type_only: bool,
+    pub site: SourceLocation,
+}
+
+#[derive(Clone, Debug)]
+struct TypeDecl {
+    namespace: String,
+    key: String,
+    partial: bool,
+    file_local: bool,
 }
 
 const QUALIFIED: usize = 20_000;
@@ -110,16 +139,18 @@ struct Branch {
     followed: bool,
 }
 
-fn lex(source: &str) -> Vec<Token> {
+fn lex(source: &str) -> (Vec<Token>, Vec<Range<usize>>) {
     let c: Vec<char> = source.chars().collect();
     let mut out = Vec::new();
+    let mut spans = Vec::new();
+    let mut byte_offset = byte_offsets(&c);
     // Holes of interpolated strings being read as code: their string, and the braces
     // opened inside so far.
     let mut holes: Vec<(Text, usize)> = Vec::new();
     let mut text: Option<Text> = None;
     let mut branches: Vec<Branch> = Vec::new();
     let mut start = true;
-    let mut i = 0;
+    let mut i = usize::from(c.first() == Some(&'\u{feff}'));
     while i < c.len() {
         if let Some(s) = text.take() {
             let (end, hole) = text_rest(&c, i, s);
@@ -199,6 +230,7 @@ fn lex(source: &str) -> Vec<Token> {
             }
             j += 1;
         }
+        let begin = i;
         let token = if c.get(j) == Some(&'"') && (j > i || x == '"') {
             // A verbatim string has no raw form: `@"""a"""` holds `"a"`.
             let quotes = if verbatim { 1 } else { c[j..].iter().take_while(|q| **q == '"').count() };
@@ -264,16 +296,17 @@ fn lex(source: &str) -> Vec<Token> {
         };
         if reading {
             out.push(token);
+            spans.push(byte_offset(begin)..byte_offset(i));
         }
     }
-    out
+    (out, spans)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Scope {
     Namespace(Vec<String>),
     /// A type declared in a namespace, by outline index and name.
-    Type(usize, String),
+    Type { outline: Option<usize>, name: String, key: Option<String>, file_local: bool },
     Other,
 }
 
@@ -288,18 +321,81 @@ fn current(file: &[String], scopes: &[Scope]) -> Vec<String> {
     n
 }
 
+fn type_key(name: &str, arity: usize) -> String {
+    if arity == 0 { name.to_owned() } else { format!("{name}`{arity}") }
+}
+
+/// The arity of a balanced generic list. Commas inside tuples, arrays or nested
+/// generics belong to those types.
+fn generic_args(t: &[Token], at: usize) -> Option<(usize, usize)> {
+    if t.get(at) != Some(&Token::Punct('<')) { return None; }
+    let (mut depth, mut grouped, mut arity) = (1, 0usize, 1);
+    for (i, token) in t.iter().enumerate().skip(at + 1).take(PARAMETERS) {
+        match token {
+            Token::Punct('<') => depth += 1,
+            Token::Punct('>') => {
+                depth -= 1;
+                if depth == 0 { return (grouped == 0 && i > at + 1).then_some((arity, i + 1)); }
+            }
+            Token::Punct('(' | '[') => grouped += 1,
+            Token::Punct(')' | ']') => grouped = grouped.checked_sub(1)?,
+            Token::Punct(',') if depth == 1 && grouped == 0 => arity += 1,
+            Token::Punct(';' | '{' | '}') | Token::Value => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Read a single named namespace or type. Compound aliases with several target
+/// types have no single declaration to navigate to.
+fn using_name(t: &[Token], mut i: usize, allow_type: bool) -> Option<(Vec<String>, String, bool, usize)> {
+    let mut path = Vec::new();
+    let mut key = String::new();
+    let mut type_only = false;
+    loop {
+        let Token::Ident(name) = t.get(i)? else { return None };
+        path.push(name.clone());
+        i += 1;
+        let mut arity = 0;
+        if allow_type && t.get(i) == Some(&Token::Punct('<')) {
+            (arity, i) = generic_args(t, i)?;
+            type_only = true;
+        }
+        if !key.is_empty() { key.push('.'); }
+        if arity == 0 { key.push_str(name); } else { key.push_str(&type_key(name, arity)); }
+        if t.get(i) != Some(&Token::Punct('.')) { break; }
+        i += 1;
+    }
+    while allow_type {
+        match t.get(i) {
+            Some(Token::Punct('?' | '*')) => i += 1,
+            Some(Token::Punct('[')) => {
+                i += 1;
+                while t.get(i) == Some(&Token::Punct(',')) { i += 1; }
+                if t.get(i) != Some(&Token::Punct(']')) { return None; }
+                i += 1;
+            }
+            _ => break,
+        }
+        type_only = true;
+    }
+    Some((path, key, type_only, i))
+}
+
 /// Reads one file.
 pub(super) fn read(source: &str) -> Facts {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let t = lex(source);
+    let (t, spans) = lex(source);
+    let lines = SourceLines::new(source);
     let ident = |k: usize| match t.get(k) {
         Some(Token::Ident(x)) => Some(x.as_str()),
         _ => None,
     };
     let punct = |k: usize, p: char| matches!(t.get(k), Some(Token::Punct(x)) if *x == p);
+    let keyword = |k: usize, word: &str| spans.get(k).is_some_and(|span| &source[span.clone()] == word);
     // A dotted name from `k` (`global::` left out), its parts and where it ends.
     let dotted = |mut k: usize| -> (Vec<String>, usize) {
-        if ident(k) == Some("global") && punct(k + 1, ':') && punct(k + 2, ':') {
+        if keyword(k, "global") && punct(k + 1, ':') && punct(k + 2, ':') {
             k += 3;
         }
         let mut parts = Vec::new();
@@ -317,6 +413,7 @@ pub(super) fn read(source: &str) -> Facts {
     let mut scopes: Vec<Scope> = Vec::new();
     // `namespace Acme.Store;` holds for the whole file.
     let mut file_namespace: Vec<String> = Vec::new();
+    let mut qualified_scope: Option<Arc<[String]>> = None;
     // The file's namespace: its first type's, else the first one it names.
     let mut first_type: Option<Vec<String>> = None;
     let mut first_named: Option<Vec<String>> = None;
@@ -327,8 +424,9 @@ pub(super) fn read(source: &str) -> Facts {
     let mut k = 0;
     while k < t.len() {
         let level = scopes.iter().all(|s| matches!(s, Scope::Namespace(_))) && parens == 0 && squares == 0;
+        let type_level = level || scopes.len() < LOOK && parens == 0 && squares == 0 && matches!(scopes.last(), Some(Scope::Type { .. }));
         let body = match scopes.last() {
-            Some(Scope::Type(at, name)) if scopes[..scopes.len() - 1].iter().all(|s| matches!(s, Scope::Namespace(_))) && parens == 0 && squares == 0 => Some((*at, name.clone())),
+            Some(Scope::Type { outline: Some(at), name, .. }) if parens == 0 && squares == 0 => Some((*at, name.clone())),
             _ => None,
         };
         match &t[k] {
@@ -338,7 +436,7 @@ pub(super) fn read(source: &str) -> Facts {
                 assigned = false;
             }
             Token::Punct('}') => {
-                scopes.pop();
+                if matches!(scopes.pop(), Some(Scope::Namespace(_))) { qualified_scope = None; }
                 modifiers.clear();
                 assigned = false;
             }
@@ -352,27 +450,29 @@ pub(super) fn read(source: &str) -> Facts {
                 assigned = false;
             }
             Token::Punct('=') if body.is_some() => assigned = true,
-            Token::Ident(w) if level && w == "namespace" => {
+            Token::Ident(_) if level && keyword(k, "namespace") => {
+                qualified_scope = None;
                 let (parts, end) = dotted(k + 1);
                 if punct(end, ';') {
                     file_namespace = parts;
                     first_named.get_or_insert_with(|| current(&file_namespace, &scopes));
+                    facts.namespaces.insert(file_namespace.join("."));
                 } else if punct(end, '{') {
                     let mut full = current(&file_namespace, &scopes);
                     full.extend(parts.iter().cloned());
+                    facts.namespaces.insert(full.join("."));
                     first_named.get_or_insert(full);
                     next_scope = Some(Scope::Namespace(parts));
                 }
                 k = end;
                 continue;
             }
-            Token::Ident(w) if level && (w == "using" || w == "global" && ident(k + 1) == Some("using")) => {
-                let global = w == "global";
+            Token::Ident(_) if level && (keyword(k, "using") || keyword(k, "global") && keyword(k + 1, "using")) => {
+                let global = keyword(k, "global");
                 let mut j = if global { k + 2 } else { k + 1 };
-                let members = ident(j) == Some("static");
-                if members {
-                    j += 1;
-                }
+                let members = keyword(j, "static");
+                j += usize::from(members);
+                j += usize::from(keyword(j, "unsafe"));
                 let alias = if ident(j).is_some() && punct(j + 1, '=') {
                     let a = ident(j).map(str::to_owned);
                     j += 2;
@@ -380,24 +480,24 @@ pub(super) fn read(source: &str) -> Facts {
                 } else {
                     None
                 };
-                let (path, mut end) = dotted(j);
-                // using L = System.Collections.Generic.List<int>;
-                if alias.is_some() {
-                    let limit = (end + LOOK).min(t.len());
-                    while end < limit && !punct(end, ';') && !punct(end, '{') {
-                        end += 1;
+                let absolute = keyword(j, "global") && punct(j + 1, ':') && punct(j + 2, ':');
+                if let Some((path, key, type_only, end)) = using_name(&t, j + if absolute { 3 } else { 0 }, alias.is_some() || members)
+                    && punct(end, ';')
+                {
+                    let mut last = spans[j].end;
+                    for span in &spans[j + 1..end] {
+                        if source[last..span.start].contains('\n') { break; }
+                        last = span.end;
                     }
-                }
-                // A directive ends at its `;`; `using var scope = …;` and `using (…)` are statements.
-                if !path.is_empty() && punct(end, ';') {
-                    facts.usings.push(Using { path, members, alias, global });
+                    let site = lines.location(spans[j].start..last);
+                    facts.usings.push(Using { path, key, members, alias, global, absolute, type_only, scope: current(&file_namespace, &scopes), site });
                     k = end;
                     continue;
                 }
             }
-            Token::Ident(w) if level && MODIFIERS.contains(&w.as_str()) => modifiers.push(w.clone()),
+            Token::Ident(w) if type_level && MODIFIERS.contains(&w.as_str()) && keyword(k, w) => modifiers.push(w.clone()),
             // Not a constraint: `where T : class`, `where T : struct, IComparable<T>`.
-            Token::Ident(w) if level && matches!(w.as_str(), "class" | "struct" | "interface" | "enum" | "record" | "delegate") && !(k > 0 && (punct(k - 1, ':') || punct(k - 1, ','))) => {
+            Token::Ident(w) if type_level && matches!(w.as_str(), "class" | "struct" | "interface" | "enum" | "record" | "delegate") && keyword(k, w) && !(k > 0 && (punct(k - 1, ':') || punct(k - 1, ','))) => {
                 let (kind, mut j) = match w.as_str() {
                     "class" => (OutlineKind::Class, k + 1),
                     "struct" => (OutlineKind::Struct, k + 1),
@@ -414,7 +514,7 @@ pub(super) fn read(source: &str) -> Facts {
                     let limit = (j + LOOK).min(t.len());
                     while j < limit && !punct(j, '(') && !punct(j, ';') {
                         if let Some(x) = ident(j) {
-                            name = Some(x.to_owned());
+                            name = Some((x.to_owned(), j));
                         }
                         if punct(j, '<') {
                             // Generic arguments: Func<int, bool> Name, or Name<T>(…).
@@ -435,12 +535,26 @@ pub(super) fn read(source: &str) -> Facts {
                     }
                     name
                 } else {
-                    ident(j).map(str::to_owned)
+                    ident(j).map(|name| (name.to_owned(), j))
                 };
-                if let Some(name) = name {
+                if let Some((name, name_at)) = name {
                     let namespace = current(&file_namespace, &scopes);
-                    first_type.get_or_insert_with(|| namespace.clone());
-                    if facts.outline.len() < OUTLINE {
+                    let segment = type_key(&name, generic_args(&t, name_at + 1).map_or(0, |(arity, _)| arity));
+                    let mut file_local = modifiers.iter().any(|m| m == "file");
+                    let key = match scopes.last() {
+                        Some(Scope::Type { key: outer, file_local: local, .. }) => {
+                            file_local |= local;
+                            outer.as_ref().filter(|o| o.len() + 1 + segment.len() <= super::LABEL_BYTES).map(|o| qualified(o, &segment))
+                        }
+                        _ => (segment.len() <= super::LABEL_BYTES).then_some(segment),
+                    };
+                    facts.namespaces.insert(namespace.join("."));
+                    if facts.types.len() < OUTLINE && let Some(key) = &key {
+                        facts.types.push(TypeDecl { namespace: namespace.join("."), key: key.clone(), partial: modifiers.iter().any(|m| m == "partial"), file_local });
+                    }
+                    let mut outline = None;
+                    if level && facts.outline.len() < OUTLINE {
+                        first_type.get_or_insert_with(|| namespace.clone());
                         let visibility = modifiers.iter().find(|m| ACCESS.contains(&m.as_str())).cloned().unwrap_or_default();
                         let exported = visibility != "private" && visibility != "file";
                         facts.outline.push((
@@ -454,10 +568,9 @@ pub(super) fn read(source: &str) -> Facts {
                                 functions: 0,
                             },
                         ));
-                        if kind != OutlineKind::Type {
-                            next_scope = Some(Scope::Type(facts.outline.len() - 1, name));
-                        }
+                        outline = Some(facts.outline.len() - 1);
                     }
+                    if kind != OutlineKind::Type { next_scope = Some(Scope::Type { outline, name, key, file_local }); }
                     // On past the name (a delegate's parameters next): `record struct` is one type.
                     modifiers.clear();
                     k = if kind == OutlineKind::Type { j } else { j + 1 };
@@ -517,50 +630,199 @@ pub(super) fn read(source: &str) -> Facts {
             }
             let starts = !(k > 0 && punct(k - 1, '.')) && punct(k + 1, '.') && ident(k + 2).is_some();
             if starts && facts.qualified.len() < QUALIFIED {
-                let (parts, _) = dotted(k);
-                if parts.len() >= 2 {
-                    facts.qualified.push(parts.into_iter().take(32).collect());
+                let alias = k >= 3 && punct(k - 1, ':') && punct(k - 2, ':');
+                if !alias || keyword(k - 3, "global") {
+                    let (parts, end) = dotted(k);
+                    let first = if alias { spans[k - 3].start } else { spans[k].start };
+                    let sites = (k..end).step_by(2).map(|j| {
+                        let start = if j == k { first } else { spans[j].start };
+                        lines.location(start..spans[j].end)
+                    });
+                    let arity = if punct(end, '<') { generic_args(&t, end).map(|(n, _)| n) } else { Some(0) };
+                    let scope = qualified_scope.get_or_insert_with(|| current(&file_namespace, &scopes).into()).clone();
+                    facts.qualified.push(QualifiedUse { name: QualifiedName::new(parts, sites), scope, absolute: alias, arity });
                 }
             }
         }
         k += 1;
     }
     facts.namespace = first_type.or(first_named).unwrap_or_default();
+    facts.namespaces.insert(facts.namespace.join("."));
     facts
 }
 
-/// The first namespace a file names, read line by line past comments, as the code map
-/// names other projects' namespaces; empty for none.
-pub(super) fn namespace_clause(source: &str) -> Vec<String> {
-    let mut comment = false;
-    for line in source.lines() {
-        let mut line = line.trim().trim_start_matches('\u{feff}');
-        if comment {
-            match line.find("*/") {
-                Some(end) => {
-                    comment = false;
-                    line = line[end + 2..].trim();
-                }
-                None => continue,
-            }
-        }
-        if let Some(rest) = line.strip_prefix("/*") {
-            match rest.find("*/") {
-                Some(end) => line = rest[end + 2..].trim(),
-                None => {
-                    comment = true;
-                    continue;
-                }
-            }
-        }
-        let Some(rest) = line.strip_prefix("namespace") else { continue };
-        if !rest.starts_with(char::is_whitespace) {
-            continue;
-        }
-        let name: String = rest.trim().chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '@')).collect();
-        return name.replace('@', "").split('.').filter(|p| !p.is_empty()).map(str::to_owned).collect();
+type Layout = BTreeMap<String, (Vec<u8>, usize, usize)>;
+
+/// One fully qualified name can occur in different projects or be file-local.
+struct Symbol {
+    project: Arc<[u8]>,
+    namespace: Arc<str>,
+    folder: Arc<[u8]>,
+    owner: Owner,
+    file_local: bool,
+}
+
+impl Symbol {
+    fn visible_in(&self, file: &[u8]) -> bool {
+        !self.file_local || matches!(&self.owner, Owner::Type(path) if path.as_ref() == file)
     }
-    Vec::new()
+
+    fn target(&self) -> Option<(packages::ImportTarget<'_>, bool)> {
+        let path = match &self.owner {
+            Owner::Namespace | Owner::Partial => self.folder.as_ref(),
+            Owner::Type(path) => path.as_ref(),
+            Owner::Ambiguous => return None,
+        };
+        let target = packages::ImportTarget { project: &self.project, name: &self.namespace, folder: &self.folder, path };
+        Some((target, !matches!(self.owner, Owner::Namespace)))
+    }
+}
+
+enum Owner {
+    Namespace,
+    Type(Arc<[u8]>),
+    /// All parts name the same logical type, but several files declare it.
+    Partial,
+    Ambiguous,
+}
+
+#[derive(Default)]
+pub(super) struct Index {
+    symbols: BTreeMap<String, Vec<Symbol>>,
+    namespace_names: BTreeSet<String>,
+    pub files: BTreeMap<Vec<u8>, Facts>,
+    layouts: BTreeMap<Vec<u8>, Layout>,
+    roots: Vec<(Vec<u8>, String)>,
+    incomplete: bool,
+}
+
+#[derive(Default)]
+struct Members<'a> {
+    primary: Vec<&'a Vec<u8>>,
+    secondary: Vec<&'a Vec<u8>>,
+    lines: usize,
+    /// Unique declaring file and whether every declaration is partial. File-local
+    /// types use a separate entry in each source file.
+    types: BTreeMap<(String, Option<Arc<[u8]>>), TypeParts>,
+}
+
+struct TypeParts {
+    file: Option<Arc<[u8]>>,
+    partial: bool,
+}
+
+fn qualified(namespace: &str, name: &str) -> String {
+    if namespace.is_empty() { name.to_owned() } else { format!("{namespace}.{name}") }
+}
+
+impl packages::DeclarationIndex for Index {
+    const LANGUAGE: ModuleLanguage = ModuleLanguage::CSharp;
+    const READ_STEP: &'static str = "read-csharp-declarations";
+    fn has_imports(&self) -> bool { self.files.values().any(|f| !f.usings.is_empty()) }
+    fn mark_incomplete(&mut self) { self.incomplete = true; }
+
+    fn add_project(&mut self, project: &[u8], files: &[Vec<u8>], texts: &BTreeMap<Vec<u8>, String>, selected: bool, cancel: &CancellationToken) -> Result<()> {
+        let mut groups: BTreeMap<String, Members<'_>> = BTreeMap::new();
+        for path in files {
+            cancel.check()?;
+            let Some(source) = texts.get(path) else { continue };
+            let facts = read(source);
+            let primary = facts.namespace.join(".");
+            let file: Arc<[u8]> = Arc::from(path.as_slice());
+            for ns in &facts.namespaces {
+                let group = groups.entry(ns.clone()).or_default();
+                if ns == &primary {
+                    group.primary.push(path);
+                    group.lines += source.lines().count().max(1);
+                } else { group.secondary.push(path); }
+                if packages::parent(path).is_empty() { self.roots.push((path.clone(), ns.clone())); }
+            }
+            for decl in &facts.types {
+                let key = (decl.key.clone(), decl.file_local.then(|| file.clone()));
+                let parts = groups.get_mut(&decl.namespace).unwrap().types.entry(key)
+                    .or_insert_with(|| TypeParts { file: Some(file.clone()), partial: decl.partial });
+                if parts.file.as_deref() != Some(path.as_slice()) { parts.file = None; }
+                parts.partial &= decl.partial;
+            }
+            if selected { self.files.insert(path.clone(), facts); }
+        }
+        let project: Arc<[u8]> = Arc::from(project);
+        let mut layout = Layout::new();
+        for (ns, group) in groups {
+            let members = if group.primary.is_empty() { &group.secondary } else { &group.primary };
+            let folder: Arc<[u8]> = Arc::from(packages::main_folder(members.iter().copied()));
+            if selected { layout.insert(ns.clone(), (folder.to_vec(), group.primary.len(), group.lines)); }
+            let namespace: Arc<str> = Arc::from(ns.as_str());
+            let symbol = |owner, file_local| Symbol { project: project.clone(), namespace: namespace.clone(), folder: folder.clone(), owner, file_local };
+            for ((name, local), parts) in group.types {
+                let owner = match parts.file {
+                    Some(file) => Owner::Type(file),
+                    None if parts.partial => Owner::Partial,
+                    None => Owner::Ambiguous,
+                };
+                self.symbols.entry(qualified(&ns, &name)).or_default().push(symbol(owner, local.is_some()));
+            }
+            self.namespace_names.insert(ns.clone());
+            self.symbols.entry(ns).or_default().push(symbol(Owner::Namespace, false));
+        }
+        if selected { self.layouts.insert(project.to_vec(), layout); }
+        Ok(())
+    }
+}
+
+impl Index {
+    pub fn layout(&self, project: &[u8]) -> &Layout { &self.layouts[project] }
+
+    pub fn folders(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.symbols.iter().filter_map(|(name, entries)| {
+            let mut namespaces = entries.iter().filter(|s| matches!(s.owner, Owner::Namespace));
+            let first = namespaces.next()?;
+            namespaces.next().is_none().then_some((name.as_str(), first.folder.as_ref()))
+        })
+    }
+
+    pub fn root_cards(&self, references: &mut AssetReferences) {
+        for (file, ns) in &self.roots { references.root_named_file(file, ModuleLanguage::CSharp, ns); }
+    }
+
+    pub fn resolve(&self, project: &[u8], file: &[u8], u: &Using) -> Option<(packages::ImportTarget<'_>, bool)> {
+        let scope = if u.absolute { &[] } else { u.scope.as_slice() };
+        self.lookup(project, file, scope, &u.key, !u.members && !u.type_only, u.members || u.alias.is_some())
+    }
+
+    pub fn qualified_type(&self, project: &[u8], file: &[u8], q: &QualifiedUse, at: usize) -> Option<packages::ImportTarget<'_>> {
+        let parts = &q.name.parts;
+        let arity = if q.name.ends_at(at) { q.arity? } else { 0 };
+        let key = qualified(&parts[..at].join("."), &type_key(&parts[at], arity));
+        let scope = if q.absolute { &[] } else { q.scope.as_ref() };
+        self.lookup(project, file, scope, &key, false, true).map(|(target, _)| target)
+    }
+
+    fn lookup(&self, project: &[u8], file: &[u8], scope: &[String], key: &str, namespaces: bool, types: bool) -> Option<(packages::ImportTarget<'_>, bool)> {
+        if scope.len() > LOOK || key.len() > super::LABEL_BYTES { return None; }
+        let first = key.split('.').next()?;
+        for depth in (0..=scope.len()).rev() {
+            let parent = scope[..depth].join(".");
+            let full = qualified(&parent, key);
+            let candidates = || self.symbols.get(&full).into_iter().flatten().filter(|s| s.visible_in(file) && match s.owner {
+                Owner::Namespace => namespaces,
+                _ => types,
+            });
+            if let Some(s) = candidates().find(|s| s.file_local) { return s.target(); }
+            let mut own = candidates().filter(|s| s.project.as_ref() == project);
+            if let Some(s) = own.next() { return if own.next().is_none() { s.target() } else { None }; }
+            let mut siblings = candidates();
+            if let Some(s) = siblings.next() { return if !self.incomplete && siblings.next().is_none() { s.target() } else { None }; }
+            // Once the first name binds here, a missing member cannot bind in an outer scope.
+            let qualifier = qualified(&parent, first);
+            let prefix = format!("{qualifier}.");
+            if self.symbols.get(&qualifier).is_some_and(|entries| entries.iter().any(|s| s.visible_in(file)))
+                || self.namespace_names.range(prefix.clone()..).next().is_some_and(|n| n.starts_with(&prefix)) {
+                return None;
+            }
+        }
+        None
+    }
 }
 
 /// The `)` that closes the `(` at `k`, within a parameter list's reach.
@@ -712,6 +974,6 @@ interface IRepo { void Save(); Task<int> Count(); }
         assert_eq!(facts.namespace, ["Acme", "Store", "Sql"]);
         let rows: Vec<(String, String)> = facts.outline.iter().map(|(n, o)| (n.join("."), String::from_utf8(o.name.clone()).unwrap())).collect();
         assert_eq!(rows, [("Acme.Store.Sql".to_owned(), "Db".to_owned()), ("Acme".into(), "Top".into()), ("".into(), "Global".into())]);
-        assert!(facts.qualified.iter().any(|q| q.join(".") == "Acme.Util.Strings.Trim"));
+        assert!(facts.qualified.iter().any(|q| q.name.parts.join(".") == "Acme.Util.Strings.Trim"));
     }
 }

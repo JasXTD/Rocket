@@ -5,8 +5,8 @@
 //! preprocessor is not run: `#include` lines are read in every branch but `#if 0`, and
 //! declarations only in an `#if`'s first branch, so that braces split across branches
 //! count once.
-use super::{OutlineItem, OutlineKind};
-use std::collections::{BTreeSet, HashMap};
+use super::{OutlineItem, OutlineKind, references::SourceLocation};
+use std::{collections::{BTreeSet, HashMap}, ops::Range};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Token {
@@ -37,6 +37,8 @@ pub(super) struct Include {
     pub path: String,
     /// `#include <…>` rather than `"…"`.
     pub angle: bool,
+    pub kind: &'static str,
+    pub site: SourceLocation,
 }
 
 /// Outline items and names kept per file.
@@ -101,14 +103,69 @@ struct Lexed {
     macros: Vec<String>,
 }
 
-/// A directive starting after its `#` at `c[i]`: its text, with `\` joining lines and
-/// comments left out, and where the next line starts.
-fn directive(c: &[char], mut i: usize) -> (String, usize) {
+/// C removes backslash-newline before recognizing directives or comments. Keep
+/// the start of each physical line so a joined token still opens in the Git blob.
+struct Source {
+    chars: Vec<char>,
+    rows: Vec<usize>,
+}
+impl Source {
+    fn new(text: &str) -> Self {
+        let mut chars = Vec::new();
+        let mut rows = Vec::new();
+        for line in text.split_inclusive('\n') {
+            rows.push(chars.len());
+            chars.extend(line.strip_suffix("\\\r\n").or_else(|| line.strip_suffix("\\\n")).unwrap_or(line).chars());
+        }
+        Self { chars, rows }
+    }
+
+    fn line(&self, at: usize) -> usize {
+        self.rows.partition_point(|&start| start <= at)
+    }
+
+    fn location(&self, span: Range<usize>) -> SourceLocation {
+        let line = self.line(span.start);
+        let end = self.rows.get(line).copied().unwrap_or(self.chars.len()).min(span.end);
+        let width = |chars: &[char]| chars.iter().map(|c| c.len_utf8() as u32).sum::<u32>();
+        let column = width(&self.chars[self.rows[line - 1]..span.start]);
+        SourceLocation { line: line as u32, columns: (column, column + width(&self.chars[span.start..end])) }
+    }
+}
+
+fn block_end(c: &[char], mut i: usize) -> usize {
+    i += 2;
+    while i < c.len() && !(c[i] == '*' && c.get(i + 1) == Some(&'/')) { i += 1; }
+    (i + 2).min(c.len())
+}
+
+/// Spaces and block comments can appear between the hash, directive name and operand.
+fn directive_space(c: &[char], mut i: usize) -> usize {
+    loop {
+        if c.get(i).is_some_and(|x| x.is_whitespace() && *x != '\n') {
+            i += 1;
+        } else if c[i..].starts_with(&['/', '*']) {
+            i = block_end(c, i);
+        } else {
+            return i;
+        }
+    }
+}
+
+/// Inside a literal header name, backslashes and comment markers are filename characters.
+fn header_span(c: &[char], i: usize) -> Option<Range<usize>> {
+    let close = match c.get(i)? { '"' => '"', '<' => '>', _ => return None };
+    let start = i + 1;
+    let end = start + c[start..].iter().position(|&x| x == close || x == '\n')?;
+    (end > start && c[end] == close).then_some(start..end)
+}
+
+/// The rest of a directive with comments replaced by spaces, and the next logical line.
+fn directive(input: &Source, mut i: usize) -> (String, usize) {
+    let c = &input.chars;
     let mut text = String::new();
     while i < c.len() {
         match c[i] {
-            '\\' if c.get(i + 1) == Some(&'\n') => i += 2,
-            '\\' if c.get(i + 1) == Some(&'\r') && c.get(i + 2) == Some(&'\n') => i += 3,
             '\n' => return (text, i + 1),
             '/' if c.get(i + 1) == Some(&'/') => {
                 while i < c.len() && c[i] != '\n' {
@@ -116,12 +173,25 @@ fn directive(c: &[char], mut i: usize) -> (String, usize) {
                 }
             }
             '/' if c.get(i + 1) == Some(&'*') => {
-                i += 2;
-                while i < c.len() && !(c[i] == '*' && c.get(i + 1) == Some(&'/')) {
-                    i += 1;
-                }
-                i = (i + 2).min(c.len());
+                i = block_end(c, i);
                 text.push(' ');
+            }
+            '"' | '\'' => {
+                let end = string_end(c, i);
+                text.extend(&c[i..end]);
+                i = end;
+            }
+            x if ident_start(x) => {
+                let begin = i;
+                i += 1;
+                while c.get(i).is_some_and(|&x| ident_part(x)) { i += 1; }
+                if c.get(i) == Some(&'"') && raw_prefix(&c[begin..i]) { i = raw_end(input, i); }
+                text.extend(&c[begin..i]);
+            }
+            x if x.is_ascii_digit() => {
+                let end = number_end(c, i);
+                text.extend(&c[i..end]);
+                i = end;
             }
             x => {
                 text.push(x);
@@ -138,9 +208,13 @@ fn ident_start(c: char) -> bool {
 fn ident_part(c: char) -> bool {
     c == '_' || c.is_alphanumeric()
 }
+fn raw_prefix(word: &[char]) -> bool {
+    matches!(word, ['R'] | ['L' | 'u' | 'U', 'R'] | ['u', '8', 'R'])
+}
 
-fn lex(source: &str) -> Lexed {
-    let c: Vec<char> = source.chars().collect();
+fn lex(source: &str, keep_includes: bool) -> Lexed {
+    let input = Source::new(source);
+    let c = input.chars.as_slice();
     let mut out = Lexed::default();
     let mut branches: Vec<Branch> = Vec::new();
     // Only spaces and comments since the line began: a `#` there starts a directive.
@@ -149,7 +223,7 @@ fn lex(source: &str) -> Lexed {
     // that opens the file is a guard; `#ifndef BUFSIZE` later on sets a default.
     let mut guard: Option<String> = None;
     let mut opened = false;
-    let mut i = 0;
+    let mut i = usize::from(c.first() == Some(&'\u{feff}'));
     while i < c.len() {
         let x = c[i];
         if x == '\n' {
@@ -168,36 +242,34 @@ fn lex(source: &str) -> Lexed {
             continue;
         }
         if x == '/' && c.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i < c.len() && !(c[i] == '*' && c.get(i + 1) == Some(&'/')) {
-                i += 1;
-            }
-            i = (i + 2).min(c.len());
+            i = block_end(c, i);
             continue;
         }
         if x == '#' && start {
-            let (text, next) = directive(&c, i + 1);
-            i = next;
-            let text = text.trim();
-            let name_end = text.find(|ch: char| !ident_part(ch)).unwrap_or(text.len());
-            let (name, rest) = (&text[..name_end], text[name_end..].trim());
+            i = directive_space(c, i + 1);
+            let begin = i;
+            while c.get(i).is_some_and(|&x| ident_part(x)) { i += 1; }
+            let name: String = c[begin..i].iter().collect();
+            i = directive_space(c, i);
             let alive = branches.iter().all(|b| !b.dead);
-            let last_guard = guard.take();
-            match name {
-                "include" | "include_next" | "import" if alive => {
-                    let rest = rest.trim();
-                    let (open, close) = match rest.chars().next() {
-                        Some('"') => ('"', '"'),
-                        Some('<') => ('<', '>'),
-                        _ => continue,
-                    };
-                    if let Some(end) = rest[1..].find(close) {
-                        let path = rest[1..1 + end].replace('\\', "/");
-                        if !path.is_empty() {
-                            out.includes.push(Include { path, angle: open == '<' });
-                        }
-                    }
+            let kind = match name.as_str() {
+                "include" => Some("#include"),
+                "include_next" => Some("#include_next"),
+                "import" => Some("#import"),
+                _ => None,
+            };
+            if let Some(kind) = kind && let Some(span) = header_span(c, i) {
+                if alive && keep_includes {
+                    let path = c[span.clone()].iter().map(|&x| if x == '\\' { '/' } else { x }).collect();
+                    out.includes.push(Include { path, angle: c[i] == '<', kind, site: input.location(span.clone()) });
                 }
+                i = span.end + 1;
+            }
+            let (body, next) = directive(&input, i);
+            i = next;
+            let rest = body.trim();
+            let last_guard = guard.take();
+            match name.as_str() {
                 "define" if alive => {
                     let macro_name: String = rest.chars().take_while(|ch| ident_part(*ch)).collect();
                     let body = rest[macro_name.len()..].trim();
@@ -242,14 +314,10 @@ fn lex(source: &str) -> Lexed {
         let reading = branches.iter().all(|b| b.taken);
         let token = if x == '"' {
             let abi_c = c.get(i..i + 3) == Some(&['"', 'C', '"']);
-            i = string_end(&c, i);
+            i = string_end(c, i);
             if abi_c { Token::AbiC } else { Token::Value }
         } else if x == '\'' {
-            let mut j = i + 1;
-            while j < c.len() && c[j] != '\'' && c[j] != '\n' {
-                j += if c[j] == '\\' { 2 } else { 1 };
-            }
-            i = if c.get(j) == Some(&'\'') { j + 1 } else { j.min(c.len()) };
+            i = string_end(c, i);
             Token::Value
         } else if ident_start(x) {
             let begin = i;
@@ -262,25 +330,14 @@ fn lex(source: &str) -> Lexed {
             if quoted && matches!(word.as_str(), "L" | "u" | "U" | "u8") {
                 continue;
             }
-            if c.get(i) == Some(&'"') && matches!(word.as_str(), "R" | "LR" | "uR" | "UR" | "u8R") {
-                i = raw_end(&c, i);
+            if c.get(i) == Some(&'"') && raw_prefix(&c[begin..i]) {
+                i = raw_end(&input, i);
                 Token::Value
             } else {
                 Token::Ident(word)
             }
         } else if x.is_ascii_digit() || x == '.' && c.get(i + 1).is_some_and(char::is_ascii_digit) {
-            i += 1;
-            while i < c.len() {
-                let y = c[i];
-                let exponent = matches!(y, '+' | '-') && matches!(c[i - 1], 'e' | 'E' | 'p' | 'P');
-                // 1'000'000: a digit separator, not a character.
-                let separator = y == '\'' && c.get(i + 1).is_some_and(|n| n.is_ascii_alphanumeric());
-                if y.is_alphanumeric() || y == '_' || y == '.' || exponent || separator {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
+            i = number_end(c, i);
             Token::Value
         } else {
             i += 1;
@@ -293,19 +350,32 @@ fn lex(source: &str) -> Lexed {
     out
 }
 
-/// After the string whose quote is at `c[i]`, or at the line break that cuts it short.
+/// A preprocessing number can contain exponent signs and C++ digit separators.
+fn number_end(c: &[char], mut i: usize) -> usize {
+    i += 1;
+    while let Some(&x) = c.get(i) {
+        let exponent = matches!(x, '+' | '-') && matches!(c[i - 1], 'e' | 'E' | 'p' | 'P');
+        let separator = x == '\'' && c.get(i + 1).is_some_and(|n| n.is_ascii_alphanumeric());
+        if !(x.is_alphanumeric() || x == '_' || x == '.' || exponent || separator) { break; }
+        i += 1;
+    }
+    i
+}
+
+/// After a string or character literal, or at the line break that cuts it short.
 fn string_end(c: &[char], i: usize) -> usize {
     let mut j = i + 1;
-    while j < c.len() && c[j] != '"' && c[j] != '\n' {
+    while j < c.len() && c[j] != c[i] && c[j] != '\n' {
         j += if c[j] == '\\' { 2 } else { 1 };
     }
-    if c.get(j) == Some(&'"') { j + 1 } else { j.min(c.len()) }
+    if c.get(j) == Some(&c[i]) { j + 1 } else { j.min(c.len()) }
 }
 /// After a raw string whose quote is at `c[i]`: `"delim( … )delim"`. C++ allows a
 /// delimiter of up to 16 characters, none a space, parenthesis or backslash; anything
 /// else (C's `R "text"` after a macro named R too), and a raw string that never closes,
 /// is read as a plain string, which ends at its line.
-fn raw_end(c: &[char], i: usize) -> usize {
+fn raw_end(input: &Source, i: usize) -> usize {
+    let c = &input.chars;
     let mut j = i + 1;
     let mut delimiter = String::new();
     while j < c.len() && c[j] != '(' {
@@ -317,7 +387,8 @@ fn raw_end(c: &[char], i: usize) -> usize {
     }
     let close: Vec<char> = format!("){delimiter}\"").chars().collect();
     while j < c.len() {
-        if c[j..].starts_with(&close) {
+        // Line splicing inside a raw string cannot manufacture its closing delimiter.
+        if c[j..].starts_with(&close) && input.line(j) == input.line(j + close.len() - 1) {
             return j + close.len();
         }
         j += 1;
@@ -357,8 +428,7 @@ pub(super) fn definitions(source: &str, cpp: bool) -> Option<BTreeSet<String>> {
 }
 
 fn parse(source: &str, header: bool, cpp: Option<bool>) -> Facts {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let lexed = lex(source);
+    let lexed = lex(source, cpp.is_none());
     let t = &lexed.tokens;
     let mut facts = Facts {
         includes: lexed.includes,
@@ -843,6 +913,31 @@ mod tests {
     }
 
     #[test]
+    fn header_locations_follow_physical_lines_through_splices_and_comments() {
+        let source = [
+            "\u{feff}#inc\\", "lude_next /* 雪 */ \\",
+            "  \"\\", "\\", "dir\\api.h\"", "#/**/import <a/*literal*/b.h>",
+            "#define SAMPLE \"/* no comment */\"",
+            "#define DOC u8R\"tag(", "#include \"macro-decoy.h\"", ")tag\"",
+            "const char *s = R\"r()r\\", "\"", "#include \"raw-decoy.h\"", ")r\";",
+            "// continued \\", "#include \"comment-decoy.h\"", "#include MACRO",
+            "#include \"unfinished", "#include \"ok.h\"",
+            "#define THOUSAND 1'000 /*", "#include \"numeric-comment.h\"", "*/",
+        ].join("\r\n");
+        let includes = read(&source, false).includes;
+        assert_eq!(includes.len(), 3, "{includes:?}");
+        for (include, (row, path, spelling, kind)) in includes.iter().zip([
+            (5, "dir/api.h", r"dir\api.h", "#include_next"), (6, "a/*literal*/b.h", "a/*literal*/b.h", "#import"),
+            (19, "ok.h", "ok.h", "#include"),
+        ]) {
+            let line = source.lines().nth(row - 1).unwrap();
+            let (lo, hi) = include.site.columns;
+            assert_eq!((include.site.line as usize, include.path.as_str(), include.kind, &line[lo as usize..hi as usize]),
+                (row, path, kind, spelling));
+        }
+    }
+
+    #[test]
     fn includes_in_every_branch_but_if_0_and_a_header_declarations() {
         let facts = read(
             r#"/* #include "commented.h" */
@@ -987,7 +1082,8 @@ int after_macro(void) { return 0; }
 "##,
             false,
         );
-        assert_eq!(facts.includes, [Include { path: "vector".into(), angle: true }]);
+        assert_eq!(facts.includes, [Include { path: "vector".into(), angle: true, kind: "#include",
+            site: SourceLocation { line: 1, columns: (10, 16) } }]);
         assert_eq!(
             rows(&facts),
             [

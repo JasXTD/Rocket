@@ -50,7 +50,7 @@ pub enum MapIntent {
     /// History of commits touching this literal path, searched for the text.
     Path(Vec<u8>, String),
     InspectCommit(ObjectId),
-    References { commit: ObjectId, file: Vec<u8> },
+    References { commit: ObjectId, item: CodeItem },
     SelectReference(usize),
     /// Code → Modules, for this package (None keeps the one shown).
     Modules(Option<PackageRef>),
@@ -495,12 +495,12 @@ impl Rocket {
         let mut load = false;
         let mut more = false;
         match intent {
-            MapIntent::References { commit, file } => {
+            MapIntent::References { commit, item } => {
                 let kind = tab.map.kind;
                 let page = tab.map.page_mut();
-                if let Some(sites) = page.reference_sites(&commit, &file) {
+                if let Some((path, sites)) = page.references_for(&commit, item) {
                     let snapshot = snapshot_of(page, kind).unwrap_or_default();
-                    let mut view = ReferenceView::new(commit, sites.iter().cloned().collect(), file, snapshot);
+                    let mut view = ReferenceView::new(commit, sites.cloned().collect(), path.to_vec(), snapshot);
                     // The first opens at once; with several, the list stays beside it.
                     view.open(0, &self.context, backend.clone(), repo.clone());
                     page.reference = Some(view);

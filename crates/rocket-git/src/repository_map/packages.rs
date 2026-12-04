@@ -8,7 +8,24 @@
 //! folder). A small JSON reader takes package.json's name and tsconfig's paths; go.mod's
 //! module line and the build files' project names are read as text. Nothing is run.
 use super::{Dialect, ModuleLanguage};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// Projects whose import targets are identified by declarations in committed source.
+pub(super) trait DeclarationIndex: Default {
+    const LANGUAGE: ModuleLanguage;
+    const READ_STEP: &'static str;
+    fn add_project(&mut self, project: &[u8], files: &[Vec<u8>], texts: &BTreeMap<Vec<u8>, String>, selected: bool, cancel: &crate::CancellationToken) -> crate::Result<()>;
+    fn has_imports(&self) -> bool;
+    fn mark_incomplete(&mut self);
+}
+
+/// A declared package or namespace and the file or directory its import selects.
+pub(super) struct ImportTarget<'a> {
+    pub project: &'a [u8],
+    pub name: &'a str,
+    pub folder: &'a [u8],
+    pub path: &'a [u8],
+}
 
 /// Packages one language may list in one snapshot.
 pub(super) const PACKAGES: usize = 128;
@@ -53,6 +70,16 @@ pub(super) fn file_name(path: &[u8]) -> &[u8] {
 pub(super) fn parent(path: &[u8]) -> &[u8] {
     path.rsplitn(2, |b| *b == b'/').nth(1).unwrap_or_default()
 }
+/// The directory holding the most files of a declared package or namespace.
+/// Break ties by path length, then by path bytes.
+pub(super) fn main_folder<'a>(files: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
+    let mut counts: BTreeMap<&[u8], usize> = BTreeMap::new();
+    for file in files {
+        *counts.entry(parent(file)).or_default() += 1;
+    }
+    counts.into_iter().max_by_key(|(dir, n)| (*n, std::cmp::Reverse(dir.len()), std::cmp::Reverse(*dir))).map(|(dir, _)| dir.to_vec()).unwrap_or_default()
+}
+
 pub(super) fn join(base: &[u8], part: &[u8]) -> Vec<u8> {
     if base.is_empty() {
         part.to_vec()
@@ -86,7 +113,8 @@ pub(super) fn python_file(path: &[u8]) -> bool {
 }
 /// A Go file a build may take: test files are left out, as `go build` leaves them.
 pub(super) fn go_file(path: &[u8]) -> bool {
-    path.ends_with(b".go") && !path.ends_with(b"_test.go") && file_name(path).len() > 3
+    let name = file_name(path);
+    name.ends_with(b".go") && !name.ends_with(b"_test.go") && !name.starts_with(b".") && !name.starts_with(b"_")
 }
 /// Returns the file's original extension, or an empty slice when it has none.
 pub(super) fn extension(path: &[u8]) -> &[u8] {
@@ -176,7 +204,7 @@ pub(super) fn script_language(path: &[u8]) -> Option<ModuleLanguage> {
 
 /// Folders a language's own tools pass over: hidden ones and installed packages, for Go
 /// `testdata`, `vendor` and names starting with `_`, and for C# the build's `bin` and `obj`.
-fn skipped(path: &[u8], language: ModuleLanguage) -> bool {
+pub(super) fn skipped(path: &[u8], language: ModuleLanguage) -> bool {
     let folders = path.split(|b| *b == b'/').collect::<Vec<_>>();
     folders[..folders.len().saturating_sub(1)].iter().any(|f| {
         f.starts_with(b".")
@@ -213,17 +241,18 @@ pub(super) fn top_folder(path: &[u8]) -> &[u8] {
 /// The packages `paths` hold, by language and folder, and whether some were left out
 /// past [`PACKAGES`].
 pub(super) fn find(paths: &[&[u8]]) -> (Vec<Found>, bool) {
-    find_up_to(paths, PACKAGES)
+    let (groups, limited) = find_up_to(paths, PACKAGES);
+    (groups, !limited.is_empty())
 }
 
 /// As [`find`], with up to `limit` packages a language.
-pub(super) fn find_up_to(paths: &[&[u8]], limit: usize) -> (Vec<Found>, bool) {
+pub(super) fn find_up_to(paths: &[&[u8]], limit: usize) -> (Vec<Found>, BTreeSet<ModuleLanguage>) {
     let mut out = Vec::new();
-    let mut limited = false;
+    let mut limited = BTreeSet::new();
     let mut add = |mut list: Vec<Found>, out: &mut Vec<Found>| {
         list.retain(|f| !f.files.is_empty());
         list.sort_by(|a, b| a.folder.cmp(&b.folder));
-        limited |= list.len() > limit;
+        limited.extend(list.iter().skip(limit).map(|f| f.language));
         out.extend(list.into_iter().take(limit));
     };
     add(javascript(paths), &mut out);
@@ -962,7 +991,7 @@ mod tests {
 
     #[test]
     fn go_modules_hold_their_files_without_tests_vendor_or_testdata() {
-        let list = found(&["go.mod", "main.go", "net/http/client.go", "net/http/client_test.go", "net/http/testdata/x.go", "vendor/golang.org/x/y.go", "_tools/gen.go", "tools/go.mod", "tools/gen.go", "loose/a.go"]);
+        let list = found(&["go.mod", "main.go", "net/http/client.go", "net/http/client_test.go", "net/http/_gen.go", "net/http/.temp.go", "net/http/testdata/x.go", "vendor/golang.org/x/y.go", "_tools/gen.go", "tools/go.mod", "tools/gen.go", "loose/a.go"]);
         let go: Vec<_> = list.iter().map(|(f, _, _, _, files)| (f.as_str(), files.clone())).collect();
         assert_eq!(
             go,
