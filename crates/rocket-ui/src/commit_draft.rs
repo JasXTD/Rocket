@@ -29,9 +29,9 @@ pub struct Settings {
     /// Codex's first-use explanation, asked separately.
     pub codex_notice_accepted: bool,
     pub style: DraftStyle,
-    /// Claude Code's claude.exe; empty uses the native installer's location.
+    /// The selected Claude Code program; empty uses installation discovery.
     pub executable: String,
-    /// Codex's codex.exe; empty uses the first Codex found.
+    /// The selected Codex program; empty uses installation discovery.
     pub codex_executable: String,
     pub language: String,
 }
@@ -329,7 +329,7 @@ impl Rocket {
         let provider = self.drafting.provider;
         let codex = provider == DraftProvider::Codex;
         let program = self.drafting.program().map_or_else(
-            || format!("{}.exe (not found)", provider.code()),
+            || format!("{} (not found)", provider.program_name()),
             |p| p.display().to_string(),
         );
         let title = format!("Draft commit messages with {}", provider.label());
@@ -557,10 +557,10 @@ pub(crate) fn preferences(
     let mut browse = false;
     field_row(ui, tr("Program"), |ui| {
         let hint = match provider {
-            DraftProvider::Claude => {
+            DraftProvider::Claude if cfg!(windows) => {
                 default_claude_path().map_or_else(String::new, |p| p.display().to_string())
             }
-            DraftProvider::Codex => tr("Found automatically when empty").into(),
+            _ => tr("Found automatically when empty").into(),
         };
         ui.horizontal(|ui| {
             // The button is measured first and the field takes what it leaves: Browse is

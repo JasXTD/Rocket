@@ -77,6 +77,7 @@ pub struct BranchReviewPreview {
     payload: String,
     /// Where the diff sits in `payload`.
     diff: std::ops::Range<usize>,
+    first_diff_partial: bool,
 }
 impl BranchReviewPreview {
     pub fn payload(&self) -> &str {
@@ -85,6 +86,10 @@ impl BranchReviewPreview {
     /// The diff part of the payload, exactly as sent: whole files while they fit.
     pub fn diff(&self) -> &str {
         &self.payload[self.diff.clone()]
+    }
+    /// The first file's diff was cut short to fit the payload.
+    pub fn first_diff_is_partial(&self) -> bool {
+        self.first_diff_partial
     }
     /// The base as typed, which sending resolves again.
     pub fn base_input(&self) -> &str {
@@ -279,6 +284,8 @@ impl Repository {
                         "--no-textconv",
                         "--no-color",
                         "--no-relative",
+                        "--src-prefix=a/",
+                        "--dst-prefix=b/",
                         "--ignore-submodules=none",
                         "--submodule=short",
                         "-M",
@@ -304,20 +311,22 @@ impl Repository {
             .filter(|line| line.starts_with(b"-\t-\t"))
             .count();
         let diff = String::from_utf8_lossy(&bytes);
-        let (sent, omitted_files) = shorten(&diff, DRAFT_DIFF_LIMIT);
+        let sent = shorten(&diff, DRAFT_DIFF_LIMIT);
         let scope = DraftScope {
             files: comparison.files.len(),
             binary_files,
-            omitted_files,
+            omitted_files: sent.omitted_files,
             diff_bytes: diff.len(),
-            sent_bytes: sent.len(),
+            sent_bytes: sent.text.len(),
         };
         let mut payload = format!(
             "Committed changes since the unique common ancestor. {} target commits; {} changed files. Binary contents are not sent.\n",
             commits, scope.files
         );
         if scope.shortened() {
-            payload.push_str(&format!("LIMITED CONTEXT: diff shortened to {} of {} bytes; {} files omitted or partial. Do not claim the entire branch was reviewed.\n", scope.sent_bytes, scope.diff_bytes, scope.omitted_files));
+            let incomplete = sent.omitted_files + usize::from(sent.first_file_partial);
+            let noun = if incomplete == 1 { "file" } else { "files" };
+            payload.push_str(&format!("LIMITED CONTEXT: diff shortened to {} of {} bytes; {incomplete} {noun} omitted or partial. Do not claim the entire branch was reviewed.\n", scope.sent_bytes, scope.diff_bytes));
         }
         payload.push_str("\nFiles (up to 300 names / 16 KiB):\n");
         let start = payload.len();
@@ -342,8 +351,8 @@ impl Repository {
             ));
         }
         payload.push_str("\n<repository-diff>\n");
-        let diff = payload.len()..payload.len() + sent.len();
-        payload.push_str(&sent);
+        let diff = payload.len()..payload.len() + sent.text.len();
+        payload.push_str(&sent.text);
         payload.push_str("\n</repository-diff>\n");
         cancel.check()?;
         Ok(BranchReviewPreview {
@@ -358,6 +367,7 @@ impl Repository {
             scope,
             payload,
             diff,
+            first_diff_partial: sent.first_file_partial,
         })
     }
 

@@ -54,10 +54,10 @@ impl AiLimits {
 /// The command-line agent that writes drafts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DraftProvider {
-    /// Anthropic's Claude Code (`claude.exe`).
+    /// Anthropic's Claude Code.
     #[default]
     Claude,
-    /// OpenAI's Codex CLI (`codex.exe`).
+    /// OpenAI's Codex CLI.
     Codex,
 }
 impl DraftProvider {
@@ -74,6 +74,14 @@ impl DraftProvider {
             Self::Codex => "codex",
         }
     }
+    /// The filename users can choose in the program picker.
+    pub fn program_name(self) -> &'static str {
+        match self {
+            Self::Claude if cfg!(windows) => "claude.exe",
+            Self::Codex if cfg!(windows) => "codex.exe",
+            _ => self.code(),
+        }
+    }
     /// The diagnostics name of a conflict proposal from this CLI.
     pub fn proposal_operation(self) -> &'static str {
         match self {
@@ -83,33 +91,43 @@ impl DraftProvider {
     }
     /// The program used when the settings name none.
     pub fn default_program(self) -> Option<PathBuf> {
+        let directory = |name| std::env::var_os(name).map(PathBuf::from);
+        #[cfg(unix)]
+        {
+            unix_default_program(self, directory("HOME"), directory("CODEX_INSTALL_DIR"))
+        }
+        #[cfg(not(unix))]
         match self {
-            Self::Claude => default_claude_path(),
-            Self::Codex => default_codex_path(),
+            Self::Claude => directory("USERPROFILE")
+                .map(|home| home.join(".local").join("bin").join("claude.exe")),
+            Self::Codex => codex_candidates(
+                directory("CODEX_INSTALL_DIR"), directory("LOCALAPPDATA"), directory("APPDATA"),
+            )
+            .into_iter()
+            .find(|path| path.is_file()),
         }
     }
-    /// The executable that would run: an absolute `.exe` that exists, resolved once here
-    /// (an installer may link it or its folder), and a regular file after that resolution.
+    /// Resolve an absolute program path, including installer links, to a regular
+    /// executable file. Windows requires the selected file to have an `.exe` suffix.
     pub fn executable(self, configured: Option<&Path>) -> Result<PathBuf> {
+        let program = configured.map(Path::to_owned).or_else(|| self.default_program());
+        self.checked_program(program.as_deref())
+    }
+
+    fn checked_program(self, path: Option<&Path>) -> Result<PathBuf> {
         let (missing, unsupported) = match self {
             Self::Claude => (DraftFailure::ClaudeMissing, DraftFailure::ClaudeUnsupported),
             Self::Codex => (DraftFailure::CodexMissing, DraftFailure::CodexUnsupported),
         };
-        let path = match configured {
-            Some(path) => path.to_path_buf(),
-            None => match self.default_program() {
-                Some(path) => path,
-                None => return refused(self, missing),
-            },
+        let Some(path) = path else {
+            return refused(self, missing);
         };
         if !path.is_absolute()
-            || !path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+            || (cfg!(windows) && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
         {
             return refused(self, unsupported);
         }
-        match std::fs::metadata(&path) {
+        match std::fs::metadata(path) {
             Ok(meta) if meta.is_file() => {}
             Ok(_) => return refused(self, missing),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return refused(self, missing),
@@ -119,10 +137,18 @@ impl DraftProvider {
         let resolved = path
             .canonicalize()
             .map_err(|e| Error::io("resolve the drafting program", e))?;
-        if !std::fs::symlink_metadata(&resolved)
-            .is_ok_and(|m| m.is_file() && !crate::local_files::redirected(&m))
-        {
+        let Ok(meta) = std::fs::symlink_metadata(&resolved) else {
             return refused(self, unsupported);
+        };
+        if !meta.is_file() || crate::local_files::redirected(&meta) {
+            return refused(self, unsupported);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o111 == 0 {
+                return refused(self, unsupported);
+            }
         }
         Ok(resolved)
     }
@@ -249,8 +275,14 @@ impl DraftFailure {
             Self::InvalidSettings => {
                 "Check the AI commit message settings in Preferences: the language must be a name such as English or German (letters, spaces and hyphens, at most 64 characters)."
             }
+            Self::ClaudeMissing if cfg!(unix) => {
+                "Claude Code was not found. Install Claude Code or choose its executable in Preferences."
+            }
             Self::ClaudeMissing => {
                 "Claude Code was not found. Install it with its native installer (it puts claude.exe in %USERPROFILE%\\.local\\bin), or choose its claude.exe in Preferences."
+            }
+            Self::ClaudeUnsupported if cfg!(unix) => {
+                "Choose the absolute path to an executable Claude Code program."
             }
             Self::ClaudeUnsupported => {
                 "Choose Claude Code's claude.exe itself, by its absolute path. Scripts such as npm's claude.cmd and app execution aliases are not run."
@@ -258,8 +290,14 @@ impl DraftFailure {
             Self::ClaudeOutdated => {
                 "This Claude Code does not accept an option Rocket needs to run it without tools or customizations. Update Claude Code (claude update), then try again."
             }
+            Self::CodexMissing if cfg!(unix) => {
+                "Codex was not found. Install the Codex CLI or choose its executable in Preferences."
+            }
             Self::CodexMissing => {
                 "Codex was not found. Install the Codex CLI or the Codex app, or choose its codex.exe in Preferences. Rocket looks in %LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin, npm's global packages and the Codex app."
+            }
+            Self::CodexUnsupported if cfg!(unix) => {
+                "Choose the absolute path to an executable Codex program."
             }
             Self::CodexUnsupported => {
                 "Choose Codex's codex.exe itself, by its absolute path. Scripts such as npm's codex.cmd and app execution aliases are not run."
@@ -306,14 +344,9 @@ fn refused<T>(provider: DraftProvider, failure: DraftFailure) -> Result<T> {
     })
 }
 
-/// `%USERPROFILE%\.local\bin\claude.exe`, where Claude Code's native installer puts it.
+/// Claude Code in its standard installation directories.
 pub fn default_claude_path() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").map(|home| {
-        PathBuf::from(home)
-            .join(".local")
-            .join("bin")
-            .join("claude.exe")
-    })
+    DraftProvider::Claude.default_program()
 }
 
 /// Claude Code's executable; see [`DraftProvider::executable`].
@@ -321,16 +354,30 @@ pub fn claude_executable(configured: Option<&Path>) -> Result<PathBuf> {
     DraftProvider::Claude.executable(configured)
 }
 
-/// The first Codex found when the settings name none; see [`codex_candidates`].
+/// The first installed Codex program when the settings name none.
 pub fn default_codex_path() -> Option<PathBuf> {
-    let var = |name| std::env::var_os(name).map(PathBuf::from);
-    codex_candidates(
-        var("CODEX_INSTALL_DIR"),
-        var("LOCALAPPDATA"),
-        var("APPDATA"),
-    )
-    .into_iter()
-    .find(|path| path.is_file())
+    DraftProvider::Codex.default_program()
+}
+
+#[cfg(unix)]
+fn unix_default_program(
+    provider: DraftProvider,
+    home: Option<PathBuf>,
+    codex_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let mut directories = Vec::new();
+    if provider == DraftProvider::Codex && let Some(dir) = codex_dir {
+        directories.push(dir);
+    }
+    if let Some(home) = home {
+        directories.push(home.join(".local/bin"));
+    }
+    #[cfg(target_os = "macos")]
+    directories.push(PathBuf::from("/opt/homebrew/bin"));
+    directories.extend([PathBuf::from("/usr/local/bin"), PathBuf::from("/usr/bin")]);
+    directories.into_iter().find_map(|dir| {
+        provider.checked_program(Some(&dir.join(provider.program_name()))).ok()
+    })
 }
 
 /// Where Codex is looked for, in order: the official standalone installer's command
@@ -339,6 +386,7 @@ pub fn default_codex_path() -> Option<PathBuf> {
 /// package, then the main package's own copy), and the copies bundled with the Codex
 /// app (`%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`; the build folder changes
 /// with app updates), newest first. No `PATH` search.
+#[cfg(any(not(unix), test))]
 fn codex_candidates(
     install_dir: Option<PathBuf>,
     local: Option<PathBuf>,
@@ -349,20 +397,19 @@ fn codex_candidates(
         .into_iter()
         .collect();
     if let Some(local) = &local {
-        found.push(local.join(r"Programs\OpenAI\Codex\bin\codex.exe"));
+        found.push(local.join("Programs").join("OpenAI").join("Codex").join("bin").join("codex.exe"));
     }
     if let Some(roaming) = &roaming {
-        let npm = roaming.join(r"npm\node_modules\@openai");
-        let binary = r"vendor\x86_64-pc-windows-msvc\bin\codex.exe";
+        let npm = roaming.join("npm").join("node_modules").join("@openai");
+        let binary = Path::new("vendor").join("x86_64-pc-windows-msvc").join("bin").join("codex.exe");
         found.extend([
-            npm.join(r"codex\node_modules\@openai\codex-win32-x64")
-                .join(binary),
-            npm.join("codex-win32-x64").join(binary),
-            npm.join("codex").join(binary),
+            npm.join("codex").join("node_modules").join("@openai").join("codex-win32-x64").join(&binary),
+            npm.join("codex-win32-x64").join(&binary),
+            npm.join("codex").join(&binary),
         ]);
     }
     if let Some(local) = &local {
-        let mut bundled: Vec<_> = std::fs::read_dir(local.join(r"OpenAI\Codex\bin"))
+        let mut bundled: Vec<_> = std::fs::read_dir(local.join("OpenAI").join("Codex").join("bin"))
             .into_iter()
             .flatten()
             .flatten()
@@ -386,7 +433,7 @@ fn codex_candidates(
 struct Staged {
     /// One line per file: status-free name, line counts or `binary`.
     files: Vec<String>,
-    diff: String,
+    diff: ShortenedDiff,
     scope: DraftScope,
 }
 
@@ -522,22 +569,18 @@ impl Repository {
         };
         // Index against HEAD (or the empty tree before the first commit), as committed.
         // No external diff drivers or text conversion: Git's own text and binary rules.
-        let read = |arguments: &[&str]| {
+        let read = |format: &[&str]| {
+            let mut arguments = args(&[
+                "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color",
+                "--ignore-submodules=none", "--submodule=short", "-M",
+            ]);
+            arguments.extend(args(format));
             runner
-                .run(self.cwd(), &args(arguments), Vec::new(), cancel)
+                .run(self.cwd(), &arguments, Vec::new(), cancel)
                 .and_then(|o| o.success("commit-draft"))
                 .map_err(too_large)
         };
-        let numstat = read(&[
-            "diff",
-            "--cached",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "-M",
-            "--numstat",
-            "-z",
-        ])?;
+        let numstat = read(&["--numstat", "-z"])?;
         let mut files = Vec::new();
         let mut binary_files = 0;
         let mut fields = numstat.split(|b| *b == 0);
@@ -578,23 +621,15 @@ impl Repository {
         if files.is_empty() {
             return refused(provider, DraftFailure::NothingStaged);
         }
-        let diff = read(&[
-            "diff",
-            "--cached",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "-M",
-            "--unified=3",
-        ])?;
-        let diff = String::from_utf8_lossy(&diff).into_owned();
-        let (sent, omitted_files) = shorten(&diff, DRAFT_DIFF_LIMIT);
+        let diff = read(&["--unified=3"])?;
+        let diff = String::from_utf8_lossy(&diff);
+        let sent = shorten(&diff, DRAFT_DIFF_LIMIT);
         let scope = DraftScope {
             files: files.len(),
             binary_files,
-            omitted_files,
+            omitted_files: sent.omitted_files,
             diff_bytes: diff.len(),
-            sent_bytes: sent.len(),
+            sent_bytes: sent.text.len(),
         };
         Ok(Staged {
             files,
@@ -604,13 +639,19 @@ impl Repository {
     }
 }
 
-/// The diff within `limit` bytes: each file's whole diff, in order, while it fits;
-/// files that do not fit are left out (the prompt still names them). When no file
-/// fits, the start of the first one, cut at a line boundary. Also returns how many
-/// files were left out.
-pub(crate) fn shorten(diff: &str, limit: usize) -> (String, usize) {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShortenedDiff {
+    pub text: String,
+    pub omitted_files: usize,
+    /// Only the first file can be partial, when no complete file fits.
+    pub first_file_partial: bool,
+}
+
+/// Keep whole file diffs in order while they fit. When none fits, keep complete
+/// lines from the first file and count only entirely absent diffs as omitted.
+pub(crate) fn shorten(diff: &str, limit: usize) -> ShortenedDiff {
     if diff.len() <= limit {
-        return (diff.to_owned(), 0);
+        return ShortenedDiff { text: diff.to_owned(), omitted_files: 0, first_file_partial: false };
     }
     let mut starts: Vec<usize> = diff
         .match_indices("diff --git ")
@@ -631,6 +672,7 @@ pub(crate) fn shorten(diff: &str, limit: usize) -> (String, usize) {
             omitted += 1;
         }
     }
+    let mut first_file_partial = false;
     if kept.is_empty() {
         // Not one file fits: keep whole lines from the start of the first.
         let mut cut = limit.min(files[0].len());
@@ -639,9 +681,10 @@ pub(crate) fn shorten(diff: &str, limit: usize) -> (String, usize) {
         }
         let end = files[0][..cut].rfind('\n').map_or(0, |i| i + 1);
         kept.push_str(&files[0][..end]);
-        omitted = files.len() - 1;
+        first_file_partial = end > 0;
+        omitted -= usize::from(first_file_partial);
     }
-    (kept, omitted)
+    ShortenedDiff { text: kept, omitted_files: omitted, first_file_partial }
 }
 
 fn draft_prompt(request: &DraftRequest, staged: &Staged) -> String {
@@ -663,14 +706,19 @@ fn draft_prompt(request: &DraftRequest, staged: &Staged) -> String {
         ));
     }
     if staged.scope.shortened() {
+        let detail = if staged.diff.first_file_partial {
+            "only the start of the first file's diff is included"
+        } else {
+            "files that did not fit are only named in the list above"
+        };
         prompt.push_str(&format!(
-            "\nThe diff is shortened to {} of {} bytes: files that did not fit are only named in the list above.\n",
+            "\nThe diff is shortened to {} of {} bytes: {detail}.\n",
             staged.scope.sent_bytes, staged.scope.diff_bytes
         ));
     }
     prompt.push_str("\n<diff>\n");
-    prompt.push_str(&staged.diff);
-    if !staged.diff.ends_with('\n') {
+    prompt.push_str(&staged.diff.text);
+    if !staged.diff.text.ends_with('\n') {
         prompt.push('\n');
     }
     prompt.push_str("</diff>\n");
@@ -1003,30 +1051,60 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)]
+    fn unix_provider_paths_accept_executable_install_links() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let directory = crate::hosting::neutral_directory().unwrap();
+        let native = std::env::current_exe().unwrap().canonicalize().unwrap();
+        let local = directory.join(".local/bin");
+        std::fs::create_dir_all(&local).unwrap();
+        let unavailable = directory.join("not-executable");
+        std::fs::write(&unavailable, b"ordinary data").unwrap();
+        std::fs::set_permissions(&unavailable, std::fs::Permissions::from_mode(0o600)).unwrap();
+        for provider in [DraftProvider::Claude, DraftProvider::Codex] {
+            let bin: &Path = if provider == DraftProvider::Codex { &directory } else { &local };
+            let installed = bin.join(provider.code());
+            symlink(&native, &installed).unwrap();
+            let selected = provider.executable(Some(&installed));
+            let discovered = unix_default_program(provider, Some(directory.to_path_buf()), Some(directory.to_path_buf()));
+            std::fs::remove_file(installed).unwrap();
+            assert_eq!(selected.unwrap(), native);
+            assert_eq!(discovered.as_deref(), Some(native.as_path()));
+            assert!(provider.executable(Some(&unavailable)).is_err());
+            assert!(provider.executable(Some(Path::new(provider.code()))).is_err());
+        }
+        std::fs::remove_file(unavailable).unwrap();
+        std::fs::remove_dir(local).unwrap();
+        std::fs::remove_dir(directory.join(".local")).unwrap();
+    }
+
+    #[test]
     fn shortening_keeps_whole_files_that_fit_then_whole_lines() {
         let one = "diff --git a/a b/a\n+1\n+2\n";
         let two = "diff --git a/b b/b\n+3\n";
         let three = "diff --git a/c b/c\n+4\n";
         let diff = format!("{one}{two}{three}");
-        let s = |text: &str, n| (text.to_owned(), n);
-        assert_eq!(shorten(&diff, 1000), s(&diff, 0));
+        let s = |text: &str, omitted_files, first_file_partial| ShortenedDiff {
+            text: text.to_owned(), omitted_files, first_file_partial,
+        };
+        assert_eq!(shorten(&diff, 1000), s(&diff, 0, false));
         assert_eq!(
             shorten(&diff, one.len() + two.len()),
-            s(&format!("{one}{two}"), 1)
+            s(&format!("{one}{two}"), 1, false)
         );
         // A file too large to fit is left out; later ones that fit are kept.
         let big = format!("diff --git a/big b/big\n{}", "+x\n".repeat(10));
         assert_eq!(
             shorten(&format!("{big}{two}{three}"), two.len() + three.len()),
-            s(&format!("{two}{three}"), 1)
+            s(&format!("{two}{three}"), 1, false)
         );
         // No whole file fits: keep complete lines of the first one.
-        assert_eq!(shorten(&diff, 21), s("diff --git a/a b/a\n", 2));
+        assert_eq!(shorten(&diff, 21), s("diff --git a/a b/a\n", 2, true));
         assert_eq!(
             shorten(&format!("{one}{one}"), 23),
-            s("diff --git a/a b/a\n+1\n", 1)
+            s("diff --git a/a b/a\n+1\n", 1, true)
         );
-        assert_eq!(shorten("x".repeat(10).as_str(), 4), s("", 0));
+        assert_eq!(shorten("x".repeat(10).as_str(), 4), s("", 1, false));
     }
 
     #[test]
@@ -1087,7 +1165,7 @@ mod tests {
                 "src/a.rs (+1 -0)".into(),
                 "logo.png (binary, not sent)".into(),
             ],
-            diff: "diff --git a/src/a.rs b/src/a.rs\n+x".into(),
+            diff: ShortenedDiff { text: "diff --git a/src/a.rs b/src/a.rs\n+x".into(), omitted_files: 0, first_file_partial: true },
             scope: DraftScope {
                 files: 2,
                 binary_files: 1,
@@ -1255,7 +1333,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&root);
         let (local, roaming) = (root.join("Local"), root.join("Roaming"));
-        let app = local.join(r"OpenAI\Codex\bin");
+        let app = local.join("OpenAI/Codex/bin");
         let exe = |path: PathBuf, age: u64| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let file = std::fs::File::create(&path).unwrap();
@@ -1263,8 +1341,8 @@ mod tests {
                 .unwrap();
             path
         };
-        let older = exe(app.join(r"1111\codex.exe"), 3600);
-        let newer = exe(app.join(r"2222\codex.exe"), 60);
+        let older = exe(app.join("1111/codex.exe"), 3600);
+        let newer = exe(app.join("2222/codex.exe"), 60);
         std::fs::create_dir_all(app.join("3333")).unwrap(); // rg.exe only, no codex.exe
         let first = |install: Option<PathBuf>| {
             codex_candidates(install, Some(local.clone()), Some(roaming.clone()))
@@ -1275,10 +1353,10 @@ mod tests {
         assert_eq!(
             candidates,
             vec![
-                local.join(r"Programs\OpenAI\Codex\bin\codex.exe"),
-                roaming.join(r"npm\node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe"),
-                roaming.join(r"npm\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe"),
-                roaming.join(r"npm\node_modules\@openai\codex\vendor\x86_64-pc-windows-msvc\bin\codex.exe"),
+                local.join("Programs/OpenAI/Codex/bin/codex.exe"),
+                roaming.join("npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe"),
+                roaming.join("npm/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe"),
+                roaming.join("npm/node_modules/@openai/codex/vendor/x86_64-pc-windows-msvc/bin/codex.exe"),
                 newer.clone(),
                 older,
             ]
@@ -1288,7 +1366,7 @@ mod tests {
         assert_eq!(first(None), Some(npm));
         let standalone = exe(candidates[0].clone(), 9000);
         assert_eq!(first(None), Some(standalone));
-        let chosen = exe(root.join(r"Custom\codex.exe"), 9000);
+        let chosen = exe(root.join("Custom/codex.exe"), 9000);
         assert_eq!(first(Some(root.join("Custom"))), Some(chosen));
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -113,6 +113,31 @@ fn staged(f: &Fixture) {
 }
 
 #[test]
+fn drafts_include_staged_submodules_when_git_hides_them() {
+    let f = Fixture::new();
+    f.write("base", "base\n");
+    f.commit("base");
+    let oid = String::from_utf8(f.run(&["rev-parse", "HEAD"])).unwrap();
+    let oid = oid.trim();
+    f.run(&["update-index", "--add", "--cacheinfo", &format!("160000,{oid},vendor")]);
+    f.run(&["config", "diff.ignoreSubmodules", "all"]);
+    f.run(&["config", "diff.submodule", "log"]);
+    let repo = f.repo();
+    let exe = stub(&f);
+    for n in 1..=2 {
+        if n == 2 {
+            f.write("ordinary", "ordinary staged edit\n");
+            f.run(&["add", "ordinary"]);
+        }
+        let draft = repo.draft_commit_message(&request(&exe), &token()).unwrap();
+        assert_eq!(draft.scope.files, n);
+        let prompt = recorded(&exe, n, "request");
+        assert!(prompt.contains("vendor") && prompt.contains(&format!("+Subproject commit {oid}")));
+        assert_eq!(prompt.contains("+ordinary staged edit"), n == 2);
+    }
+}
+
+#[test]
 fn drafts_from_the_staged_diff_only_through_a_contained_no_tools_run() {
     isolated(
         "ROCKET_DRAFT_CASE",

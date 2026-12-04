@@ -88,6 +88,37 @@ fn prepared() -> Fixture {
     f
 }
 #[test]
+fn branch_review_counts_incomplete_file_diffs_in_the_payload() {
+    let f = Fixture::new();
+    f.write("base", "base\n");
+    f.commit("base");
+    f.run(&["branch", "review-base"]);
+    let large = format!("first line\n{}last line\n", "review content\n".repeat(DRAFT_DIFF_LIMIT / 8));
+    f.write("large", &large);
+    f.commit("large change");
+    let repo = f.repo();
+    let preview = || repo.prepare_branch_review("review-base", "HEAD", &token()).unwrap();
+    let partial = preview();
+    assert!(partial.scope.shortened() && partial.scope.omitted_files == 0);
+    assert!(partial.diff().contains("+first line") && !partial.diff().contains("+last line"));
+    assert!(partial.payload().contains("1 file omitted or partial"), "{}", partial.payload().lines().nth(1).unwrap());
+
+    f.write("small", "small edit\n");
+    f.commit("small change");
+    let omitted = preview();
+    assert_eq!(omitted.scope.omitted_files, 1);
+    assert!(omitted.diff().contains("+small edit") && !omitted.diff().contains("+first line"));
+    assert!(omitted.payload().contains("1 file omitted or partial"));
+
+    f.write("small", "second file\n".repeat(DRAFT_DIFF_LIMIT / 8));
+    f.commit("two large files");
+    let both = preview();
+    assert_eq!(both.scope.omitted_files, 1);
+    assert!(both.diff().contains("+first line") && !both.diff().contains("+last line"));
+    assert!(both.payload().contains("2 files omitted or partial"));
+}
+
+#[test]
 fn preview_is_pinned_uses_merge_base_and_protects_local_state() {
     isolated(
         "ROCKET_BRANCH_REVIEW_CASE",

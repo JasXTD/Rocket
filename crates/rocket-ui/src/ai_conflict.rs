@@ -727,10 +727,10 @@ fn goes_to(
     field(ui, crate::i18n::tr("Goes to"), last, side, |ui| {
         ui.add(Label::new(to).wrap());
         let offer = match check {
-            Some(ProgramCheck::Missing) => {
-                let (name, program) = if s.source == Source::Codex { ("Codex", "codex.exe") } else { ("Claude Code", "claude.exe") };
-                Some((crate::i18n::trf!("Install {name}, or choose its {program}.", name, program), "conflict-ai-browse", crate::i18n::tr("Browse"), Action::Browse))
-            }
+            Some(ProgramCheck::Missing) => s.source.provider().map(|provider| {
+                let (name, program) = (provider.label(), provider.program_name());
+                (crate::i18n::trf!("Install {name}, or choose its {program}.", name, program), "conflict-ai-browse", crate::i18n::tr("Browse"), Action::Browse)
+            }),
             Some(ProgramCheck::Problem(text)) => Some((text.clone(), "conflict-ai-browse", crate::i18n::tr("Browse"), Action::Browse)),
             Some(ProgramCheck::Found(_)) => {
                 ui.label(RichText::new(pays).size(12.0).color(HINT()));

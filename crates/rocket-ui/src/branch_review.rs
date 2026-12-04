@@ -103,7 +103,7 @@ pub struct Changes {
 impl Changes {
     fn new(preview: BranchReviewPreview) -> Self {
         let patch = Patch::parse(preview.diff().as_bytes());
-        let rows = rows(&preview.files, &patch, preview.scope.shortened());
+        let rows = rows(&preview.files, &patch, preview.first_diff_is_partial());
         let shown: Vec<Vec<usize>> = patch
             .files
             .iter()
@@ -137,7 +137,7 @@ fn columns(text: &str) -> usize {
 
 /// Binds each changed file to its part of the sent diff by its shown path; equal paths
 /// go in order. A file with no part was left out to fit.
-fn rows(files: &[ComparedFile], patch: &Patch, shortened: bool) -> Vec<Row> {
+fn rows(files: &[ComparedFile], patch: &Patch, first_diff_partial: bool) -> Vec<Row> {
     let mut parts: HashMap<&str, VecDeque<usize>> = HashMap::new();
     for (i, f) in patch.files.iter().enumerate() {
         parts.entry(f.label.as_str()).or_default().push_back(i);
@@ -147,8 +147,8 @@ fn rows(files: &[ComparedFile], patch: &Patch, shortened: bool) -> Vec<Row> {
         .map(|file| {
             let label = crate::text::raw_path_label(file.path.as_bytes());
             let sent = match parts.get_mut(label.as_str()).and_then(VecDeque::pop_front) {
+                Some(0) if first_diff_partial => Sent::Cut(0),
                 Some(i) if binary(&patch.files[i]) => Sent::Binary,
-                Some(i) if shortened && cut(&patch.files[i]) => Sent::Cut(i),
                 Some(i) => Sent::Diff(i),
                 None => Sent::Named,
             };
@@ -159,34 +159,6 @@ fn rows(files: &[ComparedFile], patch: &Patch, shortened: bool) -> Vec<Row> {
 
 fn binary(file: &FilePatch) -> bool {
     file.lines.iter().any(|l| l.kind == LineKind::Header && l.text.starts_with("Binary files "))
-}
-
-/// Whether the part stops inside its last hunk: what shortening does to a file too big to
-/// send whole.
-fn cut(file: &FilePatch) -> bool {
-    let Some(start) = file.lines.iter().rposition(|l| l.kind == LineKind::Hunk) else {
-        return false;
-    };
-    let count = |field: &str| field.split_once(',').map_or(Some(1), |(_, n)| n.parse::<u64>().ok());
-    let mut fields = file.lines[start].text.strip_prefix("@@ -").unwrap_or("").split_whitespace();
-    let old = fields.next().and_then(count);
-    let new = fields.next().and_then(|f| f.strip_prefix('+')).and_then(count);
-    let (Some(old), Some(new)) = (old, new) else {
-        return false;
-    };
-    let (mut seen_old, mut seen_new) = (0, 0);
-    for line in &file.lines[start + 1..] {
-        match line.kind {
-            LineKind::Context => {
-                seen_old += 1;
-                seen_new += 1;
-            }
-            LineKind::Removed => seen_old += 1,
-            LineKind::Added => seen_new += 1,
-            _ => {}
-        }
-    }
-    seen_old < old || seen_new < new
 }
 
 /// What went wrong with a send, in the page's words; the code and the program's own
@@ -1604,10 +1576,12 @@ fn who_reviews(ui: &mut Ui, s: &mut State, widgets: &mut HashMap<String, UiContr
 
 /// Who gets the changes, and what stands in the way. A narrow card leaves out the account line.
 fn goes_to(ui: &mut Ui, s: &State, check: &ProgramCheck, last: bool, compact: bool, intents: &mut Vec<Intent>, widgets: &mut HashMap<String, UiControl>) {
-    let (to, pays, name, program) = match s.provider {
-        DraftProvider::Claude => ("Anthropic, through Claude Code on this computer", "Your Claude plan or API usage applies", "Claude Code", "claude.exe"),
-        DraftProvider::Codex => ("OpenAI, through Codex on this computer", "Your ChatGPT or OpenAI account applies", "Codex", "codex.exe"),
+    let (to, pays) = match s.provider {
+        DraftProvider::Claude => ("Anthropic, through Claude Code on this computer", "Your Claude plan or API usage applies"),
+        DraftProvider::Codex => ("OpenAI, through Codex on this computer", "Your ChatGPT or OpenAI account applies"),
     };
+    let name = s.provider.label();
+    let program = s.provider.program_name();
     let side = |ui: &mut Ui| match check {
         ProgramCheck::Found(path) => {
             found(ui, "Found");
@@ -1777,7 +1751,28 @@ mod tests {
             file("src/new.rs", Change::Renamed, Some("src/old.rs")),
             file("big/data.csv", Change::Added, None),
         ];
-        rows(&files, &Patch::parse(DIFF.as_bytes()), true)
+        rows(&files, &Patch::parse(DIFF.as_bytes()), false)
+    }
+
+    #[test]
+    fn review_rows_match_the_sent_diff_when_git_hides_prefixes() {
+        let f = crate::test_common::Fixture::new();
+        f.write("a/change.txt", "original\n");
+        f.write("b/change.txt", "original\n");
+        f.commit("base");
+        f.write("a/change.txt", "first edit\n");
+        f.write("b/change.txt", "second edit\n");
+        f.commit("both edits");
+        f.run(&["config", "diff.noprefix", "true"]);
+        let preview = f.repo().prepare_branch_review("HEAD^", "HEAD", &CancellationToken::new()).unwrap();
+        let changes = Changes::new(preview);
+        assert_eq!(changes.rows.len(), 2);
+        for (row, (path, edit)) in changes.rows.iter().zip([("a/change.txt", "+first edit"), ("b/change.txt", "+second edit")]) {
+            assert_eq!(row.label, path);
+            let Sent::Diff(i) = row.sent else { panic!("{} is in the payload but marked {:?}", row.label, row.sent) };
+            assert!(changes.patch.files[i].lines.iter().any(|line| line.text == edit));
+            assert!(changes.preview.payload().contains(edit));
+        }
     }
 
     #[test]
@@ -1788,16 +1783,13 @@ mod tests {
     }
 
     #[test]
-    fn a_diff_that_stops_inside_its_last_hunk_is_cut() {
-        let whole = Patch::parse(b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n a\n-b\n+c\n d\n");
-        assert!(!cut(&whole.files[0]));
-        let cut_short = Patch::parse(b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n a\n-b\n");
-        assert!(cut(&cut_short.files[0]));
-        let single = Patch::parse(b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n");
-        assert!(!cut(&single.files[0]), "a count of one may be left out");
+    fn a_partial_diff_is_marked_even_when_it_ends_between_hunks() {
         let files = [file("x", Change::Modified, None)];
-        assert_eq!(rows(&files, &cut_short, true)[0].sent, Sent::Cut(0));
-        assert_eq!(rows(&files, &cut_short, false)[0].sent, Sent::Diff(0), "only a shortened send cuts a file");
+        for hunk in ["@@ -1,3 +1,3 @@\n a\n-b\n", "@@ -1 +1 @@\n-a\n+b\n"] {
+            let patch = Patch::parse(format!("diff --git a/x b/x\n--- a/x\n+++ b/x\n{hunk}").as_bytes());
+            assert_eq!(rows(&files, &patch, true)[0].sent, Sent::Cut(0));
+            assert_eq!(rows(&files, &patch, false)[0].sent, Sent::Diff(0));
+        }
     }
 
     #[test]
