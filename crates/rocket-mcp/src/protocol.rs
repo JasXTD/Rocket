@@ -579,16 +579,43 @@ mod tests {
         server.handle(br#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let response = responses.recv().unwrap();
         let advertised = response["result"]["tools"].as_array().unwrap();
-        assert_eq!(advertised.len(), 23);
-        for name in ["rocket_ai_conflict_list","rocket_ai_conflict_get","rocket_ai_conflict_propose"] {
-            assert!(advertised.iter().any(|tool|tool["name"]==name));
+        let expected = [
+            ("rocket_ai_conflict_get", true),
+            ("rocket_ai_conflict_list", true),
+            ("rocket_ai_conflict_propose", false),
+            ("rocket_cancel_input", false),
+            ("rocket_capture", true),
+            ("rocket_click", false),
+            ("rocket_close", false),
+            ("rocket_drag", false),
+            ("rocket_drop_files", false),
+            ("rocket_escape", false),
+            ("rocket_logs", true),
+            ("rocket_menu", false),
+            ("rocket_open", false),
+            ("rocket_resize", false),
+            ("rocket_review_capture", true),
+            ("rocket_review_click", false),
+            ("rocket_review_resize", false),
+            ("rocket_scroll", false),
+            ("rocket_shortcut", false),
+            ("rocket_state", true),
+            ("rocket_terminal_enter", false),
+            ("rocket_terminal_probe", false),
+            ("rocket_type", false),
+            ("rocket_wait", true),
+        ];
+        assert_eq!(advertised.len(), expected.len());
+        for (name, read_only) in expected {
+            let tool = advertised.iter().find(|tool| tool["name"] == name)
+                .unwrap_or_else(|| panic!("Missing MCP tool {name}"));
+            assert_eq!(tool["annotations"], json!({
+                "readOnlyHint": read_only,
+                "destructiveHint": !read_only,
+                "idempotentHint": read_only,
+                "openWorldHint": !read_only,
+            }), "Incorrect annotations for {name}");
         }
-        assert!(
-            advertised
-                .iter()
-                .any(|tool| tool["name"] == "rocket_scroll")
-        );
-        assert!(advertised.iter().any(|tool| tool["name"] == "rocket_drag"));
         server.handle(
             br#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rocket_state"}}"#,
         );
