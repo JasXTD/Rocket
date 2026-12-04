@@ -322,7 +322,8 @@ impl Rocket {
                             }
                             for (i, e) in s.entries.iter().enumerate() {
                                 let title = e.path.display_lossy().to_string();
-                                let detail = crate::i18n::trf!("recorded {commit}", commit = &e.target.as_str()[..8]);
+                                let detail = e.target.as_ref().map_or_else(|| crate::i18n::tr("Conflicted").to_owned(),
+                                    |id| crate::i18n::trf!("recorded {commit}", commit = short(id)));
                                 let state = state_label(e).to_string();
                                 let color = if e.blocked.is_some() || e.dirty {
                                     pages::WARN()
@@ -672,8 +673,13 @@ struct Flags {
     mode: Option<ManagementMode>,
 }
 
+fn missing_head_label(entry: &SubmoduleEntry) -> &'static str {
+    if entry.target.is_none() { crate::i18n::tr("Unknown") } else { crate::i18n::tr("Not initialized") }
+}
+
 fn state_label(entry: &SubmoduleEntry) -> &'static str {
     match entry.state() {
+        "Conflicted" => crate::i18n::tr("Conflicted"),
         "Needs attention" => crate::i18n::tr("Needs attention"),
         "Local changes" => crate::i18n::tr("Local changes"),
         "Not initialized" => crate::i18n::tr("Not initialized"),
@@ -687,7 +693,7 @@ fn entry_details(ui: &mut Ui, e: &SubmoduleEntry) {
     ui.with_layout(Layout::top_down(Align::Min), |ui| {
         ui.label(RichText::new(e.path.display_lossy()).font(semibold(15.0)));
         pages::field(ui, crate::i18n::tr("Source"), &e.url.to_string(), true);
-        pages::field(ui, crate::i18n::tr("Recorded"), &e.target.to_string(), true);
+        pages::field(ui, crate::i18n::tr("Recorded"), e.target.as_ref().map_or(crate::i18n::tr("Conflicted"), ObjectId::as_str), true);
         pages::field(
             ui,
             crate::i18n::tr("Checked out"),
@@ -695,7 +701,7 @@ fn entry_details(ui: &mut Ui, e: &SubmoduleEntry) {
                 "{}{}",
                 e.head
                     .as_ref()
-                    .map_or(crate::i18n::tr("Not initialized").into(), ToString::to_string),
+                    .map_or_else(|| missing_head_label(e).to_owned(), ToString::to_string),
                 e.branch
                     .as_ref()
                     .map_or("".into(), |b| format!(" · {}", String::from_utf8_lossy(b)))
@@ -877,9 +883,13 @@ fn module_card(ui: &mut Ui, e: &SubmoduleEntry) {
             key_value(ui, crate::i18n::tr("Fetches from"), 112.0, |ui| source_label(ui, &e.url));
             key_value(ui, crate::i18n::tr("Recorded"), 112.0, |ui| {
                 let mut job = text::LayoutJob::default();
-                job.append(&short(&e.target), 0.0, mono(TEXT()));
+                let Some(target) = &e.target else {
+                    ui.label(crate::i18n::tr("Conflicted"));
+                    return;
+                };
+                job.append(&short(target), 0.0, mono(TEXT()));
                 job.append(crate::i18n::tr(" · pinned by this repository"), 0.0, plain(FAINT()));
-                line(ui, job, e.target.as_str());
+                line(ui, job, target.as_str());
             });
             key_value(ui, crate::i18n::tr("Checked out"), 112.0, |ui| match &e.head {
                 Some(head) => {
@@ -899,7 +909,7 @@ fn module_card(ui: &mut Ui, e: &SubmoduleEntry) {
                     line(ui, job, head.as_str());
                 }
                 None => {
-                    ui.label(RichText::new(crate::i18n::tr("Not initialized")).color(HINT()));
+                    ui.label(RichText::new(missing_head_label(e)).color(HINT()));
                 }
             });
         },
@@ -1178,7 +1188,7 @@ fn descendants_note(n: usize) -> String {
 /// What an add, removal, deinitialization or URL change will do.
 fn action_review(ui: &mut Ui, p: &SubmoduleActionPreview, entry: Option<&SubmoduleEntry>) {
     let path = p.path().display_lossy().to_string();
-    let recorded = entry.map_or_else(String::new, |e| crate::i18n::trf!("recorded {commit}", commit = short(&e.target)));
+    let recorded = entry.and_then(|e| e.target.as_ref()).map_or_else(String::new, |id| crate::i18n::trf!("recorded {commit}", commit = short(id)));
     let mut changes = Vec::new();
     let (title, meta, note, danger) = match p.action() {
         SubmoduleAction::Move { destination, .. } => {
@@ -1288,11 +1298,11 @@ fn effects_card(ui: &mut Ui, effects: &[(Color32, Icon, &str, &str)], note: &str
 /// What updating or initializing the checkout will do: its title and changes.
 fn checkout_changes(p: &SubmodulePreview) -> (String, [Change; 2]) {
     let e = &p.entry;
-    let target = short(&e.target);
+    let target = e.target.as_ref().map_or_else(|| crate::i18n::tr("Conflicted").to_owned(), short);
     let new = crate::i18n::trf!("{target} (detached)", target);
     let (title, old) = if !e.initialized {
         (crate::i18n::trf!("Initializes at {target}", target), None)
-    } else if e.head.as_ref() == Some(&e.target) {
+    } else if e.head == e.target {
         // Shown as unchanged rather than as itself struck through.
         (crate::i18n::trf!("Already at {target}", target), Some(new.clone()))
     } else {

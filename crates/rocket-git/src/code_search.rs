@@ -4,7 +4,7 @@
 //! Binary files are skipped. Paths stay exact bytes; nothing reaches a shell.
 use crate::{lfs::LfsPointer, runner::args, *};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     io::{BufRead, Read},
     ops::Range,
     path::PathBuf,
@@ -139,11 +139,21 @@ pub struct FileWindow {
     pub first: u64,
     /// Raw bytes of each line, without its newline.
     pub lines: Vec<Vec<u8>>,
+    /// Original byte offset for lines whose preview starts near a late match.
+    pub offsets: HashMap<u64, usize>,
     pub size: u64,
     /// Indexes into `lines` of lines cut at [`FILE_WINDOW_LINE_BYTES`], on a character edge.
     pub cut: Vec<usize>,
     /// The file ends inside the window.
     pub reaches_end: bool,
+}
+
+impl FileSearchLine {
+    /// Keep context before the first match when it falls outside the normal line preview.
+    pub fn preview_start(columns: &[Range<usize>]) -> usize {
+        columns.first().filter(|hit| hit.end > FILE_WINDOW_LINE_BYTES)
+            .map_or(0, |hit| hit.start.saturating_sub(BEFORE))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -264,6 +274,7 @@ impl Repository {
         }
         arguments.extend(args(&[
             "grep",
+            "--no-recurse-submodules",
             "--color=always",
             "--no-column",
             "-z",
@@ -558,6 +569,17 @@ impl Repository {
         line: u64,
         cancel: &CancellationToken,
     ) -> Result<SearchFileContent> {
+        self.search_file_at_matches(source, path, line, &HashMap::new(), cancel)
+    }
+
+    pub fn search_file_at_matches(
+        &self,
+        source: &FileSearchSource,
+        path: &[u8],
+        line: u64,
+        columns: &HashMap<u64, Vec<Range<usize>>>,
+        cancel: &CancellationToken,
+    ) -> Result<SearchFileContent> {
         cancel.check()?;
         let first = line.saturating_sub(FILE_WINDOW_LINES).max(1);
         let last = line.saturating_add(FILE_WINDOW_LINES);
@@ -581,7 +603,7 @@ impl Repository {
                         .success("file-search")?;
                     return Ok(SearchFileContent::Whole(historical(bytes)));
                 }
-                let mut window = WindowReader::new(first, last, size);
+                let mut window = WindowReader::new(first, last, size, columns);
                 let limits = CommandLimits {
                     stdout_bytes: usize::MAX,
                     ..self.runner.limits.clone()
@@ -632,7 +654,7 @@ impl Repository {
                 }
                 // Large, or it grew since it was measured: read it again from the start.
                 let file = std::fs::File::open(&real).map_err(|e| Error::io("open the file", e))?;
-                let mut window = WindowReader::new(first, last, meta.len());
+                let mut window = WindowReader::new(first, last, meta.len(), columns);
                 let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
                 loop {
                     cancel.check()?;
@@ -683,10 +705,14 @@ fn grep_failure(query: &FileSearchQuery, output: crate::runner::Output) -> Error
 }
 
 /// Keeps lines `first..=last` of a stream, each cut at [`FILE_WINDOW_LINE_BYTES`].
-struct WindowReader {
+struct WindowReader<'a> {
     first: u64,
     last: u64,
     line: u64,
+    columns: &'a HashMap<u64, Vec<Range<usize>>>,
+    column: usize,
+    start: usize,
+    offsets: HashMap<u64, usize>,
     current: Vec<u8>,
     lines: Vec<Vec<u8>>,
     size: u64,
@@ -695,12 +721,16 @@ struct WindowReader {
     line_cut: bool,
     done: bool,
 }
-impl WindowReader {
-    fn new(first: u64, last: u64, size: u64) -> Self {
+impl<'a> WindowReader<'a> {
+    fn new(first: u64, last: u64, size: u64, columns: &'a HashMap<u64, Vec<Range<usize>>>) -> Self {
         Self {
             first,
             last,
             line: 1,
+            columns,
+            column: 0,
+            start: columns.get(&1).map_or(0, |hits| FileSearchLine::preview_start(hits)),
+            offsets: HashMap::new(),
             current: Vec::new(),
             lines: Vec::new(),
             size,
@@ -712,6 +742,11 @@ impl WindowReader {
     /// Keep the current line: a cut one ends on a character edge, a whole one loses a CRLF's \r.
     fn keep_line(&mut self) {
         let mut line = std::mem::take(&mut self.current);
+        if let Some(start) = self.offsets.get_mut(&self.line) {
+            let partial = line.iter().take(3).take_while(|&&b| b & 0xc0 == 0x80).count();
+            line.drain(..partial);
+            *start += partial;
+        }
         if self.line_cut {
             line.truncate(utf8_prefix(&line));
             self.cut.push(self.lines.len());
@@ -733,7 +768,15 @@ impl WindowReader {
                     self.done = true;
                     return false;
                 }
+                self.column = 0;
+                self.start = self.columns.get(&self.line).map_or(0, |hits| FileSearchLine::preview_start(hits));
             } else if self.line >= self.first {
+                if self.column == self.start && self.start > 0 {
+                    self.current.clear();
+                    self.line_cut = false;
+                    self.offsets.insert(self.line, self.start);
+                }
+                self.column += 1;
                 if self.current.len() < FILE_WINDOW_LINE_BYTES {
                     self.current.push(b);
                 } else {
@@ -749,7 +792,10 @@ impl WindowReader {
         if !self.done && self.line >= self.first && !self.current.is_empty() {
             self.keep_line();
         }
-        FileWindow { first: self.first, lines: self.lines, size: self.size, cut: self.cut, reaches_end }
+        FileWindow {
+            first: self.first, lines: self.lines, offsets: self.offsets,
+            size: self.size, cut: self.cut, reaches_end,
+        }
     }
 }
 
@@ -1267,14 +1313,15 @@ mod tests {
     #[test]
     fn windows_keep_lines_around_the_match_and_cut_long_ones() {
         let text: Vec<u8> = (1..=1000).flat_map(|n| format!("line {n}\r\n").into_bytes()).collect();
-        let mut window = WindowReader::new(498, 502, text.len() as u64);
+        let columns = HashMap::new();
+        let mut window = WindowReader::new(498, 502, text.len() as u64, &columns);
         let more = text.chunks(7).all(|c| window.feed(c));
         assert!(!more);
         let window = window.finish();
         assert_eq!(window.first, 498);
         assert_eq!(window.lines, ["line 498", "line 499", "line 500", "line 501", "line 502"].map(|s| s.as_bytes().to_vec()));
         assert!(!window.reaches_end);
-        let mut window = WindowReader::new(1, 10, 0);
+        let mut window = WindowReader::new(1, 10, 0, &columns);
         // A cut never splits a character: here it stops before the "é" it would halve.
         let mut long = vec![b'x'; FILE_WINDOW_LINE_BYTES - 1];
         long.extend("é".repeat(10).into_bytes());

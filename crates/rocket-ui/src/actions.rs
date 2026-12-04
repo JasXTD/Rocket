@@ -1,7 +1,7 @@
 //! Actions: the repository's CI runs from its host, newest first, one run's
 //! jobs, and the reviewed re-run of that run's failed jobs. Reads only while the
-//! page shows: one request per page of runs or branch filter, the selected run's
-//! jobs when it is chosen, and the newest page again every 30 s while a run runs.
+//! page shows: one request per page of runs, the selected run's jobs when it is
+//! chosen, and the loaded pages again every 30 s while a run runs.
 use crate::{
     app::*,
     ci_checks::{self, ListStyle, RerunSource, host_name, paint_check, rerun_label},
@@ -176,20 +176,10 @@ impl State {
         self.error = None;
         self.paused_until = None;
         self.hidden = list.hidden.then(|| list.missing.clone());
-        if page == 1 {
-            // A refresh: the newest page replaces the top; older pages read before stay below.
-            let mut runs = list.runs;
-            if self.pages > 1 {
-                for old in self.runs.drain(..) {
-                    if !runs.iter().any(|r| r.id == old.id) {
-                        runs.push(old);
-                    }
-                }
-            } else {
-                self.more = list.more;
-            }
-            self.runs = runs;
-            self.pages = self.pages.max(1);
+        self.more = list.more;
+        self.pages = list.page;
+        if page == 1 || list.hidden {
+            self.runs = list.runs;
         } else {
             for run in list.runs {
                 match self.runs.iter_mut().find(|r| r.id == run.id) {
@@ -197,8 +187,6 @@ impl State {
                     None => self.runs.push(run),
                 }
             }
-            self.more = list.more;
-            self.pages = page;
         }
         self.reads += 1;
         self.read = Some(now);
@@ -207,6 +195,14 @@ impl State {
         self.due = running.then(|| now + RUNNING_EVERY);
         if self.linked.as_ref().is_some_and(|l| self.runs.iter().any(|r| r.id == l.id)) {
             self.linked = None;
+        }
+        if self.selected.is_some() && self.selected_run().is_none() {
+            self.selected = None;
+            self.details = None;
+            self.details_task = None;
+            self.details_error = None;
+            self.details_failed = None;
+            self.focused = false;
         }
         // The run read alone says more than its row in a list (GitLab's duration):
         // keep that row while the run is unchanged.
@@ -422,7 +418,11 @@ impl Rocket {
             a.due = None;
             let (r, s, b, k) = (repository.clone(), session.clone(), filter, key);
             let backend = backend.clone();
-            match crate::read_task::spawn(ctx, move |cancel| backend.forge_request("hosting-ci-runs", &s, |s| s.ci_runs(&r, b.as_deref(), page, &cancel))) {
+            let pages = a.pages;
+            match crate::read_task::spawn(ctx, move |cancel| backend.forge_request("hosting-ci-runs", &s, |s| {
+                if page == 1 { s.refresh_ci_runs(&r, b.as_deref(), pages, &cancel) }
+                else { s.ci_runs(&r, b.as_deref(), page, &cancel) }
+            })) {
                 Ok(task) => a.task = Some((k, page, task)),
                 Err(e) => a.error = Some(failure_text(&e)),
             }
@@ -1005,6 +1005,7 @@ fn took(run: &ForgeCiRun, now: u64) -> (String, Color32) {
     match run.state {
         ForgeCheckState::Running => (run.started().map_or_else(|| crate::i18n::tr("Running").into(), |s| crate::i18n::trf!("Running for {duration}", duration = ci_checks::duration_text(now.saturating_sub(s)))), AMBER()),
         ForgeCheckState::Queued => (crate::i18n::tr("Queued").into(), AMBER()),
+        ForgeCheckState::ActionRequired => (crate::i18n::tr("Needs attention").into(), AMBER()),
         ForgeCheckState::Failed => (time.unwrap_or_else(|| crate::i18n::tr("Failed").into()), RED()),
         ForgeCheckState::Cancelled => (crate::i18n::tr("Cancelled").into(), MUTED()),
         ForgeCheckState::Skipped => (crate::i18n::tr("Skipped").into(), MUTED()),
@@ -1099,6 +1100,7 @@ fn state_words(state: ForgeCheckState, run: &str) -> String {
         ForgeCheckState::Failed => crate::i18n::trf!("{run} failed", run),
         ForgeCheckState::Running => crate::i18n::trf!("{run} is running", run),
         ForgeCheckState::Queued => crate::i18n::trf!("{run} is queued", run),
+        ForgeCheckState::ActionRequired => format!("{run} · {}", crate::i18n::tr("Needs attention")),
         ForgeCheckState::Passed => crate::i18n::trf!("{run} passed", run),
         ForgeCheckState::Cancelled => crate::i18n::trf!("{run} was cancelled", run),
         ForgeCheckState::Skipped => crate::i18n::trf!("{run} was skipped", run),

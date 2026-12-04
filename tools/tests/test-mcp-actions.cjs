@@ -59,6 +59,7 @@ const before = sample.git(['rev-parse', 'HEAD']);
 
 // Synthetic GitHub API.
 let attempt = 1, rerunPosts = 0;
+let listedRunLimit = Infinity;
 const requests = [];
 const ago = minutes => new Date(Date.now() - minutes * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
 const rollup = { [S.d]: 'PENDING', [S.c]: 'SUCCESS', [S.b]: 'FAILURE', [S.a]: 'SUCCESS', [S.f]: 'FAILURE' };
@@ -81,7 +82,7 @@ function allRuns() {
     { id: 812, name: 'CI', run_number: 812, run_attempt: 1, event: 'pull_request', pull_requests: [{ number: 42 }], status: 'completed', conclusion: 'failure', head_branch: 'feature/sign-in', head_sha: S.f, created_at: ago(120), run_started_at: '2026-11-04T09:12:03Z', updated_at: '2026-11-04T09:16:44Z' },
     { id: 77, name: 'Docs', run_number: 77, run_attempt: 1, event: 'push', status: 'completed', conclusion: 'success', head_branch: BRANCH, head_sha: S.c, created_at: ago(300), run_started_at: '2026-11-04T08:00:00Z', updated_at: '2026-11-04T08:00:55Z' },
     { id: 807, name: 'CI', run_number: 807, run_attempt: attempt, event: 'push', head_branch: BRANCH, head_sha: S.b, check_suite_id: 8070, created_at: ago(1440), ...(retried ? { status: 'in_progress', conclusion: null, run_started_at: ago(0) } : { status: 'completed', conclusion: 'failure', run_started_at: '2026-11-04T09:12:03Z', updated_at: '2026-11-04T09:16:44Z' }) },
-    { id: 806, name: 'CI', run_number: 806, run_attempt: 1, event: 'push', status: 'completed', conclusion: 'success', head_branch: BRANCH, head_sha: S.a, created_at: ago(1500) },
+    { id: 806, name: 'CI', run_number: 806, run_attempt: 1, event: 'push', status: 'completed', conclusion: 'action_required', head_branch: BRANCH, head_sha: S.a, created_at: ago(1500) },
     { id: 31, name: 'Nightly', run_number: 31, run_attempt: 1, event: 'schedule', status: 'completed', conclusion: 'cancelled', head_branch: BRANCH, head_sha: S.a, created_at: ago(2900) },
   ];
   for (let i = 0; rows.length < 31; i++) rows.push({ id: 700 - i, name: 'CI', run_number: 700 - i, run_attempt: 1, event: 'push', status: 'completed', conclusion: 'success', head_branch: BRANCH, head_sha: S.init, created_at: ago(4000 + i * 60) });
@@ -125,7 +126,7 @@ const server = http.createServer(async (req, res) => {
       if (head) return send(200, { total_count: 1, workflow_runs: allRuns().filter(r => r.head_sha === head && r.id !== 31 && r.id !== 806).slice(0, 1) });
       assert.equal(url.searchParams.get('per_page'), '30');
       const branch = url.searchParams.get('branch');
-      const rows = allRuns().filter(r => !branch || r.head_branch === branch);
+      const rows = allRuns().filter(r => !branch || r.head_branch === branch).slice(0, listedRunLimit);
       const page = Number(url.searchParams.get('page'));
       return send(200, { total_count: rows.length, workflow_runs: rows.slice((page - 1) * 30, page * 30) });
     }
@@ -242,6 +243,7 @@ async function run() {
     const r812 = runOf(812);
     assert.deepEqual([r812.event, r812.branch, r812.took, r812.state], ['pull request #42', 'feature/sign-in', 281, 'failed']);
     assert.equal(runOf(815).state, 'running');
+    assert.equal(runOf(806).state, 'action_required');
     assert.equal(runOf(31).state, 'cancelled');
     assert(control('actions-rerun')?.enabled, 'Hosting\'s account can re-run');
     assert.equal(state.actions.dot, 'Running', 'the current branch\'s newest run is running');
@@ -269,6 +271,19 @@ async function run() {
     assert.deepEqual([state.actions.count, state.actions.more, state.actions.pages], [31, false, 2]);
     assert(lists().at(-1).query.includes('page=2'));
     pass('Filters: failed and running filter what was read; a branch and Load more read once each');
+
+    listedRunLimit = 1;
+    reads = state.actions.reads;
+    await click('actions-refresh');
+    await listed(reads, 'provider removed older runs');
+    assert.deepEqual(state.actions.runs.map(r => r.id), [815]);
+    assert.deepEqual([state.actions.pages, state.actions.more], [1, false]);
+    listedRunLimit = Infinity;
+    reads = state.actions.reads;
+    await click('actions-refresh');
+    await listed(reads, 'provider has more runs again');
+    assert.deepEqual([state.actions.count, state.actions.pages, state.actions.more], [30, 1, true]);
+    pass('Refreshing loaded pages removes deleted runs and restores pagination when runs return');
 
     await click('actions-run-807');
     await until(s => s.actions.details?.run === 807 && !s.actions.reading_details, 'details 807');

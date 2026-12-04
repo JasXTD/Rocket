@@ -8,6 +8,44 @@ fn path(s: &str) -> RepoPath {
     RepoPath::new(s.as_bytes().to_vec()).unwrap()
 }
 #[test]
+fn replacement_refs_cannot_change_a_pinned_path_or_its_history() {
+    isolated("ROCKET_FILE_CASE", "replacement_refs_cannot_change_a_pinned_path_or_its_history", || {
+        let f = Fixture::new();
+        let name = "docs/notes.txt";
+        let p = path(name);
+        f.write(name, "base\n");
+        f.commit("base");
+        let repo = f.repo();
+        let c = token();
+        let base = repo.resolve_commit("HEAD", &c).unwrap();
+        f.write(name, "recorded\n");
+        f.commit("recorded");
+        let tip = repo.resolve_commit("HEAD", &c).unwrap();
+        let blob = String::from_utf8(f.run(&["rev-parse", "HEAD:docs/notes.txt"])).unwrap();
+        f.write(name, "substituted\n");
+        let other = String::from_utf8(f.run(&["hash-object", "-w", name])).unwrap();
+        f.run(&["replace", blob.trim(), other.trim()]);
+        assert_eq!(repo.historical_file(&tip, &p, &c).unwrap().bytes, b"recorded\n");
+        f.run(&["replace", tip.as_str(), base.as_str()]);
+        let history = repo.file_history(FileHistoryStart::File { tip: tip.clone(), path: p.clone() }, 10, &c).unwrap();
+        assert_eq!(history.entries.len(), 2);
+        assert_eq!(history.entries[0].commit.id, tip);
+        assert_eq!(history.entries[0].commit.subject_lossy(), "recorded");
+        let directory = repo.file_history(FileHistoryStart::Directory { tip: tip.clone(), path: path("docs") }, 10, &c).unwrap();
+        assert_eq!(directory.entries[0].commit.id, tip);
+        let lines = repo.line_history(&tip, &p, 1..=1, &c).unwrap();
+        assert!(String::from_utf8_lossy(&lines.entries[0].patch).contains("-base\n+recorded"));
+        assert_eq!(repo.file_blame(&tip, &p, 1, 10, &c).unwrap().lines[0].content, b"recorded");
+        // Even resolving the two endpoints must ignore a replacement of a different type.
+        f.run(&["replace", "-f", base.as_str(), other.trim()]);
+        for from in [None, Some(&base)] {
+            let diff = repo.historical_diff(from, &tip, vec![p.clone()], &c).unwrap();
+            assert!(String::from_utf8(diff.patch).unwrap().contains("-base\n+recorded"));
+        }
+    });
+}
+
+#[test]
 fn renamed_unicode_file_history_and_blame_are_pinned_and_paged() {
     isolated(
         "ROCKET_FILE_CASE",

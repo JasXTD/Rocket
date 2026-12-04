@@ -773,23 +773,43 @@ impl Repository {
     }
 
     pub fn diff(&self, options: &DiffOptions, cancel: &CancellationToken) -> Result<Diff> {
-        let arguments = self.diff_arguments(options, cancel)?;
+        self.diff_with_objects(options, cancel, false)
+    }
+
+    /// Read the versions recorded by the selected history entries, even with replacement refs.
+    pub fn historical_diff(
+        &self, base: Option<&ObjectId>, commit: &ObjectId, paths: Vec<RepoPath>, cancel: &CancellationToken,
+    ) -> Result<Diff> {
+        let target = match base {
+            Some(base) => DiffTarget::Between { base: base.to_string(), target: commit.to_string() },
+            None => DiffTarget::Commit { id: commit.clone() },
+        };
+        self.diff_with_objects(&DiffOptions { target, paths, ..Default::default() }, cancel, true)
+    }
+
+    fn diff_with_objects(&self, options: &DiffOptions, cancel: &CancellationToken, recorded: bool) -> Result<Diff> {
+        let arguments = self.diff_arguments_for(options, recorded, cancel)?;
         if self.is_preview() {
             // The revisions are already resolved: the two IDs before "--" for Between.
             let split = arguments.iter().position(|a| a == "--").unwrap_or(arguments.len());
             let paths = &arguments[(split + 1).min(arguments.len())..];
             match &options.target {
-                DiffTarget::Commit { id } => self.prepare_changes(None, id.as_str(), paths, cancel)?,
-                DiffTarget::Between { .. } if split >= 2 => self.prepare_changes(
+                DiffTarget::Commit { id } => self.prepare_diff_objects(None, id.as_str(), paths, recorded, cancel)?,
+                DiffTarget::Between { .. } if split >= 2 => self.prepare_diff_objects(
                     Some(&arguments[split - 2].to_string_lossy()),
                     &arguments[split - 1].to_string_lossy(),
                     paths,
+                    recorded,
                     cancel,
                 )?,
                 _ => {}
             }
         }
-        let patch = self.read_diff("diff", &arguments, cancel)?;
+        let patch = if recorded {
+            self.read_recorded_objects("diff", &arguments, cancel)?
+        } else {
+            self.read_diff("diff", &arguments, cancel)?
+        };
         cancel.check()?;
         Ok(Diff { patch })
     }
@@ -797,6 +817,15 @@ impl Repository {
     pub(crate) fn diff_arguments(
         &self,
         options: &DiffOptions,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<OsString>> {
+        self.diff_arguments_for(options, false, cancel)
+    }
+
+    fn diff_arguments_for(
+        &self,
+        options: &DiffOptions,
+        recorded: bool,
         cancel: &CancellationToken,
     ) -> Result<Vec<OsString>> {
         cancel.check()?;
@@ -835,8 +864,8 @@ impl Repository {
             ]));
         }
         let resolve = |revision: &str| -> Result<ObjectId> {
-            let output =
-                self.read_diff("resolve commit", &commit_revision_args(revision)?, cancel)?;
+            let read = if recorded { Self::read_recorded_objects } else { Self::read_diff };
+            let output = read(self, "resolve commit", &commit_revision_args(revision)?, cancel)?;
             parse::oid(parse::line(&output), "resolve commit")
         };
         match &options.target {
@@ -874,6 +903,14 @@ impl Repository {
         self.read_diff_input(operation, arguments, Vec::new(), cancel)
     }
 
+    pub(crate) fn read_recorded_objects(
+        &self, operation: &'static str, arguments: &[OsString], cancel: &CancellationToken,
+    ) -> Result<Vec<u8>> {
+        let mut plain = args(&["--no-replace-objects"]);
+        plain.extend_from_slice(arguments);
+        self.read_diff(operation, &plain, cancel)
+    }
+
     pub(crate) fn read_diff_input(
         &self,
         operation: &'static str,
@@ -889,11 +926,9 @@ impl Repository {
             bound.push("--work-tree".into());
             bound.push(git_path(worktree));
         }
-        // Keep empty context lines valid unified-diff input during both review and revalidation.
-        if arguments
-            .first()
-            .is_some_and(|cmd| cmd == "diff" || cmd == "show")
-        {
+        // Preserve blank context even when global options precede the diff subcommand.
+        let verb = arguments.get(crate::transport_scope::config_prefix(arguments));
+        if verb.is_some_and(|cmd| cmd == "diff" || cmd == "show") {
             bound.extend(args(&["-c", "diff.suppressBlankEmpty=false"]));
         }
         bound.extend_from_slice(arguments);

@@ -3558,9 +3558,9 @@ fn lfs_state(s: &rocket_ui::lfs::DialogState) -> Value {
 }
 fn submodule_state(s: &rocket_ui::submodules::DialogState) -> Value {
     let preview = s.action_preview.as_ref().map(|p|json!({"label":p.label(),"source":p.source(),"parent":p.parent(),"directory":p.directory(),"destination":p.move_destination(),"path":p.path().display_lossy(),"target":p.target().map(|id|id.as_str()),"previous_urls":p.previous_urls(),"descendants":p.descendants()}));
-    let entries = s.entries.iter().map(|e|json!({"path":e.path.display_lossy(),"directory":e.directory,"parent":e.parent,"depth":e.depth,"url":e.url,"target":e.target.as_str(),"head":e.head.as_ref().map(|h|h.as_str()),"initialized":e.initialized,"dirty":e.dirty,"state":e.state(),"blocked":e.blocked.map(|f|f.code())})).collect::<Vec<_>>();
+    let entries = s.entries.iter().map(|e|json!({"path":e.path.display_lossy(),"directory":e.directory,"parent":e.parent,"depth":e.depth,"url":e.url,"target":e.target.as_ref().map(|id|id.as_str()),"head":e.head.as_ref().map(|h|h.as_str()),"initialized":e.target.as_ref().map(|_|e.initialized),"dirty":e.target.as_ref().map(|_|e.dirty),"state":e.state(),"blocked":e.blocked.map(|f|f.code())})).collect::<Vec<_>>();
     let checkout = s.preview.as_ref().map(
-        |p| json!({"source":p.source,"local":p.local_source,"target":p.entry.target.as_str()}),
+        |p| json!({"source":p.source,"local":p.local_source,"target":p.entry.target.as_ref().map(|id|id.as_str())}),
     );
     json!({"mode":s.mode.name(),"source":s.source,"new_path":s.new_path,"add_parent":s.add_parent,"action_preview":preview,"loading":s.running(),"applying":s.applying,"reviewing":s.reviewing,"selected":s.selected.as_ref().map(|p|p.display_lossy()),"notice":s.notice,"preview_loaded":s.preview.is_some()||s.action_preview.is_some(),"preview":checkout,"entries":entries})
 }

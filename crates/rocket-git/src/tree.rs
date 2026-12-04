@@ -77,7 +77,7 @@ impl Repository {
         cancel.check()?;
         let commit = self.runner.step("tree-list", "resolve-revision", || {
             let output =
-                self.read_tree_object("tree-list", &commit_revision_args(revision)?, cancel)?;
+                self.read_recorded_objects("tree-list", &commit_revision_args(revision)?, cancel)?;
             parse::oid(parse::line(&output), "tree-list")
         })?;
         // ls-tree accepts a commit as the root tree-ish. Children use tree IDs.
@@ -102,7 +102,7 @@ impl Repository {
         let bytes = self.runner.step("tree-list", "read-directory", || {
             // No recursion or blob sizes: missing promisor blobs must not prevent
             // browsing a locally available tree, or trigger network/filter work.
-            self.read_tree_object(
+            self.read_recorded_objects(
                 "tree-list",
                 &args(&["ls-tree", "-z", "--full-tree", directory.object.as_str()]),
                 cancel,
@@ -151,7 +151,7 @@ impl Repository {
         }
         self.prepare_objects(std::slice::from_ref(entry.object()), cancel)?;
         let size = self.runner.step("tree-content", "check-blob-size", || {
-            let bytes = self.read_tree_object(
+            let bytes = self.read_recorded_objects(
                 "tree-content",
                 &args(&["cat-file", "-s", entry.object().as_str()]),
                 cancel,
@@ -181,7 +181,7 @@ impl Repository {
             } else {
                 self
             };
-            reader.read_tree_object(
+            reader.read_recorded_objects(
                 "tree-content",
                 &args(&["cat-file", "blob", entry.object().as_str()]),
                 cancel,
@@ -197,19 +197,6 @@ impl Repository {
             HistoricalFileKind::Text
         };
         Ok(HistoricalFile { kind, bytes })
-    }
-
-    fn read_tree_object(
-        &self,
-        operation: &'static str,
-        arguments: &[std::ffi::OsString],
-        cancel: &CancellationToken,
-    ) -> Result<Vec<u8>> {
-        // Replacement refs can change between navigation requests. Read the
-        // actual recorded objects so the displayed commit remains a snapshot.
-        let mut plain = args(&["--no-replace-objects"]);
-        plain.extend_from_slice(arguments);
-        self.read_diff(operation, &plain, cancel)
     }
 
     fn check_tree_location(&self, location: &TreeDirectory) -> Result<()> {

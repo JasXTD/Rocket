@@ -163,6 +163,9 @@ impl Repository {
                     .ok_or(Error::Submodule(SubmoduleFailure::StalePreview))?,
             ),
         };
+        if selected.is_some_and(|e| e.blocked == Some(SubmoduleFailure::Conflicted)) {
+            return fail(SubmoduleFailure::Conflicted);
+        }
         if matches!(action, SubmoduleAction::Deinitialize(_)) && selected.is_none_or(|e|!e.initialized) {
             return fail(SubmoduleFailure::RegistrationMissing);
         }
@@ -307,7 +310,7 @@ impl Repository {
         if matches!(action, SubmoduleAction::Add { .. })
             && parent
                 .info()
-                .common_dir
+                .git_dir
                 .join("modules")
                 .join(&name)
                 .exists()
@@ -374,7 +377,7 @@ impl Repository {
             }
         }
         let mut source = String::new();
-        let mut target = selected.map(|e| e.target.clone());
+        let mut target = selected.and_then(|e| e.target.clone());
         let mut child_config = None;
         let mut child_remote = None;
         let mut previous_urls = Vec::new();
@@ -770,7 +773,7 @@ impl Repository {
                     if !all.iter().any(|e| {
                         e.directory == p.directory
                             && e.head == p.target
-                            && Some(&e.target) == p.target.as_ref()
+                            && e.target == p.target
                     }) =>
                 {
                     return fail(SubmoduleFailure::VerificationFailed);
@@ -809,30 +812,7 @@ impl Repository {
         checkout: &Path,
         c: &CancellationToken,
     ) -> Result<()> {
-        let template = workspace.join("empty-template");
-        fs::create_dir(&template).map_err(|e| Error::io("create submodule template", e))?;
-        let mut a = args(&[
-            "-c",
-            "submodule.recurse=false",
-            "-c",
-            "core.longpaths=true",
-            "clone",
-            "--config=core.longpaths=true",
-            "--no-checkout",
-            "--no-local",
-            "--no-hardlinks",
-            "--no-recurse-submodules",
-        ]);
-        let mut option = std::ffi::OsString::from("--template=");
-        option.push(git_path(&template));
-        a.push(option);
-        a.extend(args(&["--", &p.source]));
-        a.push(git_path(checkout));
-        self.check_submodule_transport(&p.source, c)?;
-        self.runner
-            .clone_command(self.cwd(), &a, c, None, p.local_source())?
-            .success("submodule-init")?;
-        let prepared = self.client().open(checkout, c)?;
+        let prepared = self.clone_submodule(&p.source, p.local_source(), workspace, checkout, c)?;
         let id = p
             .target
             .as_ref()

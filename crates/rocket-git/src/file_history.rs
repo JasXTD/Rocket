@@ -146,7 +146,7 @@ impl Repository {
             "--",
         ]);
         arguments.push(path.argument()?);
-        let output = self.read_diff("file-history", &arguments, cancel)?;
+        let output = self.read_recorded_objects("file-history", &arguments, cancel)?;
         let mut records = history_records(&output, &path, cancel)?;
         let more = records.len() > count;
         records.truncate(count);
@@ -217,7 +217,7 @@ impl Repository {
         ]);
         arguments.push(range);
         arguments.push(tip.as_str().into());
-        let output = self.read_diff("line-history", &arguments, cancel)?;
+        let output = self.read_recorded_objects("line-history", &arguments, cancel)?;
         // Each commit is "\0ROCKET-COMMIT <id>\0" followed by its patch.
         const MARKER: &[u8] = b"\0ROCKET-COMMIT ";
         let find = |bytes: &[u8]| bytes.windows(MARKER.len()).position(|w| w == MARKER);
@@ -282,7 +282,7 @@ impl Repository {
             "--",
         ]);
         arguments.push(path.argument()?);
-        let output = self.read_diff("directory-history", &arguments, cancel)?;
+        let output = self.read_recorded_objects("directory-history", &arguments, cancel)?;
         let ids = if output.is_empty() {
             Vec::new()
         } else {
@@ -326,18 +326,11 @@ impl Repository {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        // Bind the repository just like read_diff, including for the stdin batch.
-        let mut arguments = args(&["--git-dir"]);
-        arguments.push(crate::runner::git_path(&self.info().git_dir));
-        arguments.extend(args(&["cat-file", "--batch"]));
         let input = ids
             .iter()
             .flat_map(|id| id.as_str().bytes().chain(std::iter::once(b'\n')))
             .collect();
-        let bytes = self
-            .runner
-            .run(self.cwd(), &arguments, input, cancel)?
-            .success("file-history")?;
+        let bytes = self.read_diff_input("file-history", &args(&["--no-replace-objects", "cat-file", "--batch"]), input, cancel)?;
         parse::commits(&bytes, ids)
     }
 
@@ -353,14 +346,14 @@ impl Repository {
             // ls-tree -l reads the blob for its size: download this version first.
             let mut entry = args(&["ls-tree", "-z", "--full-tree", commit.as_str(), "--"]);
             entry.push(path.argument()?);
-            let listed = self.read_diff("file-content", &entry, cancel)?;
+            let listed = self.read_recorded_objects("file-content", &entry, cancel)?;
             if let Some(id) = listed.split(|b| *b == b' ' || *b == b'\t').nth(2) {
                 self.prepare_objects(&[parse::oid(id, "file-content")?], cancel)?;
             }
         }
         let mut arguments = args(&["ls-tree", "-l", "-z", "--full-tree", commit.as_str(), "--"]);
         arguments.push(path.argument()?);
-        let output = self.read_diff("file-content", &arguments, cancel)?;
+        let output = self.read_recorded_objects("file-content", &arguments, cancel)?;
         if output.is_empty() {
             return Ok(HistoricalFile {
                 kind: HistoricalFileKind::Missing,
@@ -397,7 +390,7 @@ impl Repository {
                 "Historical file exceeds the 2 MiB preview limit.".into(),
             ));
         }
-        let bytes = self.read_diff(
+        let bytes = self.read_recorded_objects(
             "file-content",
             &args(&["cat-file", "blob", oid.as_str()]),
             cancel,
@@ -472,7 +465,7 @@ impl Repository {
             "--",
         ]);
         arguments.push(path.argument()?);
-        let bytes = self.read_diff("file-blame", &arguments, cancel)?;
+        let bytes = self.read_recorded_objects("file-blame", &arguments, cancel)?;
         let lines = blame_records(&bytes, first, last, cancel)?;
         // Verify attribution lines correspond to the immutable blob read above.
         for (line, source) in lines

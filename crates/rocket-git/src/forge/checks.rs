@@ -59,6 +59,7 @@ pub struct ForgeCiMarks {
 pub enum ForgeCheckState {
     Failed,
     Cancelled,
+    ActionRequired,
     Running,
     Queued,
     Passed,
@@ -71,6 +72,7 @@ impl ForgeCheckState {
             Self::Failed => "failed",
             Self::Running => "running",
             Self::Queued => "queued",
+            Self::ActionRequired => "action_required",
             Self::Passed => "passed",
             Self::Neutral => "neutral",
             Self::Cancelled => "cancelled",
@@ -184,7 +186,7 @@ pub struct ForgeRunList {
     repository: ForgeRepository,
     session: u64,
     pub runs: Vec<ForgeCiRun>,
-    /// The page this is, from 1.
+    /// The last page included in this result, from 1.
     pub page: usize,
     /// The host has older runs than this page.
     pub more: bool,
@@ -273,7 +275,7 @@ pub fn ci_rollup(states: impl Iterator<Item = ForgeCheckState>) -> ForgeCiState 
         any = true;
         match s {
             ForgeCheckState::Failed | ForgeCheckState::Cancelled => return ForgeCiState::Failed,
-            ForgeCheckState::Running | ForgeCheckState::Queued => running = true,
+            ForgeCheckState::Running | ForgeCheckState::Queued | ForgeCheckState::ActionRequired => running = true,
             _ => {}
         }
     }
@@ -441,6 +443,25 @@ impl ForgeSession {
             list.more &= page < CI_RUN_PAGES && !list.hidden;
             Ok(list)
         })
+    }
+
+    /// Refresh the displayed pages together. Page numbers can shift as runs appear or disappear.
+    pub fn refresh_ci_runs(&self, repo: &ForgeRepository, branch: Option<&str>, pages: usize, c: &CancellationToken) -> Result<ForgeRunList> {
+        let mut list = self.ci_runs(repo, branch, 1, c)?;
+        if pages <= 1 || !list.more {
+            return Ok(list);
+        }
+        let mut seen: std::collections::HashSet<_> = list.runs.iter().map(|run| run.id).collect();
+        while list.more && list.page < pages {
+            let next = self.ci_runs(repo, branch, list.page + 1, c)?;
+            if next.hidden {
+                return Ok(next);
+            }
+            list.runs.extend(next.runs.into_iter().filter(|run| seen.insert(run.id)));
+            list.page = next.page;
+            list.more = next.more;
+        }
+        Ok(list)
     }
     /// One run read again, with its jobs and whether its failed jobs can be re-run.
     pub fn ci_run(&self, repo: &ForgeRepository, run: &ForgeCiRun, c: &CancellationToken) -> Result<ForgeRunDetails> {
@@ -1029,6 +1050,7 @@ fn github_run(row: &Json, config: &ForgeConfig, _repo: &ForgeRepository) -> Opti
         ("completed", Some("success")) => ForgeCheckState::Passed,
         ("completed", Some("cancelled")) => ForgeCheckState::Cancelled,
         ("completed", Some("skipped")) => ForgeCheckState::Skipped,
+        ("completed", Some("action_required")) => ForgeCheckState::ActionRequired,
         ("completed", _) => ForgeCheckState::Neutral,
         ("in_progress", _) => ForgeCheckState::Running,
         _ => ForgeCheckState::Queued,

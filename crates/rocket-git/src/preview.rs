@@ -579,7 +579,7 @@ impl Repository {
             .collect();
         let output = self
             .runner
-            .run(self.cwd(), &args(&["cat-file", "--batch-check"]), input, cancel)?
+            .run(self.cwd(), &args(&["--no-replace-objects", "cat-file", "--batch-check"]), input, cancel)?
             .success("preview-objects")?;
         let mut missing = Vec::new();
         for line in output.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
@@ -744,7 +744,7 @@ impl Repository {
         let Some(downloads) = &self.downloads else {
             return Ok(());
         };
-        let mut arguments = args(&["rev-list", "--objects", "--missing=print", "--no-object-names", tip, "--"]);
+        let mut arguments = args(&["--no-replace-objects", "rev-list", "--objects", "--missing=print", "--no-object-names", tip, "--"]);
         arguments.push(path.argument()?);
         let missing = self.missing_listed(&arguments, cancel)?;
         self.download_for_read(downloads, missing, cancel)
@@ -753,16 +753,22 @@ impl Repository {
     /// Before a read in a preview: download what `diff-tree` between `from` (or the
     /// commit's first parent, or nothing for a root commit) and `to` touches.
     pub(crate) fn prepare_changes(&self, from: Option<&str>, to: &str, paths: &[OsString], cancel: &CancellationToken) -> Result<()> {
+        self.prepare_diff_objects(from, to, paths, false, cancel)
+    }
+
+    pub(crate) fn prepare_diff_objects(&self, from: Option<&str>, to: &str, paths: &[OsString], recorded: bool, cancel: &CancellationToken) -> Result<()> {
         if self.downloads.is_none() {
             return Ok(());
         }
-        let mut arguments = args(&["diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", "--no-textconv"]);
+        let prefix = if recorded { args(&["--no-replace-objects"]) } else { Vec::new() };
+        let mut arguments = prefix.clone();
+        arguments.extend(args(&["diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", "--no-textconv"]));
         match from {
             Some(from) => arguments.extend([OsString::from(from), OsString::from(to)]),
             None => {
-                let parents = self
-                    .runner
-                    .run(self.cwd(), &args(&["rev-parse", "--verify", "--quiet", &format!("{to}^1")]), Vec::new(), cancel)?;
+                let mut parent_args = prefix;
+                parent_args.extend(args(&["rev-parse", "--verify", "--quiet", &format!("{to}^1")]));
+                let parents = self.runner.run(self.cwd(), &parent_args, Vec::new(), cancel)?;
                 if parents.status.success() {
                     arguments.extend([OsString::from(format!("{to}^1")), OsString::from(to)]);
                 } else {

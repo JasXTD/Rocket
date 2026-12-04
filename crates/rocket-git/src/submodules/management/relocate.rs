@@ -82,7 +82,7 @@ impl Repository {
             // Embedded .git directories and linked worktrees require a different
             // relocation scheme. Refuse them rather than silently breaking links.
             if admin != &child.info().common_dir
-                || !admin.starts_with(self.info().common_dir.join("modules"))
+                || self.submodule_admin_root(admin).is_none()
             {
                 return Err(Error::InvalidInput("Move supports initialized submodules with a gitfile and retained module metadata. Convert embedded .git directories with Git before moving.".into()));
             }

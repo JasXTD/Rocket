@@ -309,16 +309,19 @@ pub(crate) fn tree_error(error: &Error, content: bool) -> String {
 
 /// Lines a preview shows; bytes kept of one line.
 const PREVIEW_LINES: usize = 50_000;
-const LINE_BYTES: usize = 8192;
+const LINE_BYTES: usize = FILE_WINDOW_LINE_BYTES;
 
 /// A line for display, cut at [`LINE_BYTES`]: tabs as four spaces, controls escaped
 /// so they can't change row geometry, bytes that aren't UTF-8 as U+FFFD. Also the
 /// byte in `raw` where each shown character starts, and whether the line was cut.
-fn display_line(raw: &[u8]) -> (String, Vec<usize>, bool) {
-    let shown = crate::text::prefix(raw, LINE_BYTES);
+fn display_line(raw: &[u8], mut offset: usize) -> (String, Vec<usize>, bool) {
     let mut text = String::new();
     let mut starts = Vec::new();
-    let mut offset = 0;
+    if offset > 0 {
+        text.push('…');
+        starts.push(offset - 1);
+    }
+    let shown = crate::text::prefix(raw, LINE_BYTES);
     for chunk in shown.utf8_chunks() {
         for (i, c) in chunk.valid().char_indices() {
             let at = offset + i;
@@ -385,6 +388,7 @@ fn push_lines(
     content: &mut Content,
     raw: &[&[u8]],
     columns: Option<&HashMap<u64, Vec<std::ops::Range<usize>>>>,
+    window_offsets: Option<&HashMap<u64, usize>>,
     cancel: &CancellationToken,
 ) -> rocket_git::Result<()> {
     for line in raw {
@@ -393,9 +397,20 @@ fn push_lines(
             content.limited = true;
             break;
         }
-        let (mut shown, starts, cut) = display_line(line);
         let number = (content.first + content.lines.len()) as u64;
-        if let Some(found) = columns.and_then(|c| c.get(&number)) {
+        let found = columns.and_then(|c| c.get(&number));
+        let (line, offset) = if let Some(offsets) = window_offsets {
+            (*line, offsets.get(&number).copied().unwrap_or(0))
+        } else {
+            let start = found.map_or(0, |hits| FileSearchLine::preview_start(hits));
+            let start = if start > 0 && start < line.len() {
+                start + line[start..].iter().take(3).take_while(|&&b| b & 0xc0 == 0x80).count()
+            } else { 0 };
+            (&line[start..], start)
+        };
+        let (mut shown, starts, cut) = display_line(line, offset);
+        content.limited |= offset > 0;
+        if let Some(found) = found {
             content.marks.insert(content.lines.len(), char_marks(&starts, found));
         }
         if cut {
@@ -415,7 +430,7 @@ fn prepare_content(
     if let Some(lossy) = text_kind(&file) {
         content.kind = HistoricalFileKind::Text;
         content.lossy = lossy;
-        push_lines(&mut content, &split_lines(&file.bytes), None, cancel)?;
+        push_lines(&mut content, &split_lines(&file.bytes), None, None, cancel)?;
     }
     Ok(content)
 }
@@ -445,7 +460,7 @@ pub(crate) fn prepare_search(
                 content.first = first;
                 content.window = true;
             }
-            push_lines(&mut content, &lines[range], Some(columns), cancel)?;
+            push_lines(&mut content, &lines[range], Some(columns), None, cancel)?;
             Ok(content)
         }
         SearchFileContent::Window(window) => {
@@ -454,7 +469,7 @@ pub(crate) fn prepare_search(
             content.window = true;
             content.lossy = window.lines.iter().any(|l| std::str::from_utf8(l).is_err());
             let lines: Vec<&[u8]> = window.lines.iter().map(Vec::as_slice).collect();
-            push_lines(&mut content, &lines, Some(columns), cancel)?;
+            push_lines(&mut content, &lines, Some(columns), Some(&window.offsets), cancel)?;
             for &i in &window.cut {
                 if let Some(line) = content.lines.get_mut(i) {
                     line.push_str("… [display limited]");
@@ -1101,6 +1116,39 @@ mod tests {
     }
 
     #[test]
+    fn late_matches_stay_visible_in_whole_and_streamed_file_previews() {
+        use crate::test_common;
+        test_common::isolated("ROCKET_TREE_SEARCH_CASE", "tree::tests::late_matches_stay_visible_in_whole_and_streamed_file_previews", || {
+            let f = test_common::Fixture::new();
+            let line = format!("{}\tneedle\r\n", "界".repeat(3_335));
+            f.write("small.txt", &line);
+            f.write("large.txt", format!("{line}{}", "padding\n".repeat(300_000)));
+            f.commit("long lines");
+            let c = CancellationToken::new();
+            let repo = f.repo();
+            for source in [FileSearchSource::Checkout, FileSearchSource::Commit(repo.resolve_commit("HEAD", &c).unwrap())] {
+                let query = FileSearchQuery { source: source.clone(), text: "needle".into(), regex: false, match_case: true, path: None };
+                let mut files = Vec::new();
+                repo.search_files(&query, &c, &mut |file| files.push(file)).unwrap();
+                assert_eq!(files.len(), 2);
+                for file in files {
+                    let hit = &file.lines[0];
+                    assert!(hit.columns[0].start > FILE_WINDOW_LINE_BYTES);
+                    let columns = HashMap::from([(hit.number, hit.columns.clone())]);
+                    let body = repo.search_file_at_matches(&source, &file.path, hit.number, &columns, &c).unwrap();
+                    let preview = prepare_search(body, hit.number, &columns, &c).unwrap();
+                    assert_eq!(preview.window, file.path == b"large.txt");
+                    assert!(!preview.lossy);
+                    let shown = &preview.lines[0];
+                    assert!(shown.starts_with('…') && !shown.contains('\u{fffd}'));
+                    let mark = &preview.marks[&0][0];
+                    assert_eq!(shown.chars().skip(mark.start).take(mark.len()).collect::<String>(), "needle");
+                }
+            }
+        });
+    }
+
+    #[test]
     fn non_utf8_text_previews_and_search_hits_open_marked_at_their_line() {
         let token = CancellationToken::new();
         // Latin-1 text without NUL previews with a replacement mark; NUL stays binary.
@@ -1126,6 +1174,7 @@ mod tests {
         // A window keeps its first line number; a huge whole file opens around the match.
         let window = SearchFileContent::Window(FileWindow {
             first: 498,
+            offsets: HashMap::new(),
             lines: vec![b"a".to_vec(), b"RETRY b".to_vec()],
             size: 3_000_000,
             cut: vec![0],

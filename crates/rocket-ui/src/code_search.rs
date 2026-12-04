@@ -267,7 +267,7 @@ impl State {
             backend.log.request("file-search-open", |log| {
                 let content = repo
                     .with_log(log.clone())
-                    .search_file(&source, &path, number, &cancel)?;
+                    .search_file_at_matches(&source, &path, number, &columns, &cancel)?;
                 crate::tree::prepare_search(content, number, &columns, &cancel)
             })
         }) {

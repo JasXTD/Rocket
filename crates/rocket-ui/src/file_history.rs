@@ -113,6 +113,14 @@ impl State {
         self.notice = None;
         self.cancelling = false;
     }
+    fn clear_selection(&mut self) {
+        self.compare = None;
+        self.lines = None;
+        if matches!(self.mode, Mode::Lines | Mode::Compare) {
+            self.mode = Mode::Blame;
+        }
+        self.clear_detail();
+    }
     fn start_detail(&mut self, backend: Backend, repo: Repository, first: usize) {
         let Some(entry) = self.selected.and_then(|i| self.entries.get(i)).cloned() else {
             return;
@@ -190,18 +198,7 @@ impl State {
                             paths.push(old);
                         }
                         Read::Diff(historical_patch(
-                            &repo
-                                .diff(
-                                    &DiffOptions {
-                                        target: DiffTarget::Commit {
-                                            id: entry.commit.id,
-                                        },
-                                        paths,
-                                        ..Default::default()
-                                    },
-                                    &cancel,
-                                )?
-                                .patch,
+                            &repo.historical_diff(None, &entry.commit.id, paths, &cancel)?.patch,
                         ))
                     }
                     Mode::Blame => Read::Blame(repo.file_blame(
@@ -231,19 +228,7 @@ impl State {
                             paths.push(older.path.clone());
                         }
                         Read::Diff(historical_patch(
-                            &repo
-                                .diff(
-                                    &DiffOptions {
-                                        target: DiffTarget::Between {
-                                            base: older.commit.id.to_string(),
-                                            target: newer.commit.id.to_string(),
-                                        },
-                                        paths,
-                                        ..Default::default()
-                                    },
-                                    &cancel,
-                                )?
-                                .patch,
+                            &repo.historical_diff(Some(&older.commit.id), &newer.commit.id, paths, &cancel)?.patch,
                         ))
                     }
                 };
@@ -335,6 +320,11 @@ pub(crate) fn intent(tab: &mut Tab, backend: Backend, intent: FileIntent) {
             }
             FileIntent::FromChange => {
                 if let Some((path, _)) = &tab.selected_change {
+                    let path = tab.snapshot.as_ref().and_then(|s| s.status.as_ref())
+                        .and_then(|status| status.entries.iter().find(|e| &e.path == path
+                            && (e.index == Change::Renamed || e.worktree == Change::Renamed)))
+                        .and_then(|e| e.original_path.as_ref())
+                        .unwrap_or(path);
                     s.path_input = path.display_lossy().into_owned();
                     s.back.clear();
                     tab.view = crate::app::View::FileHistory;
@@ -403,14 +393,9 @@ pub(crate) fn intent(tab: &mut Tab, backend: Backend, intent: FileIntent) {
                     return;
                 }
                 // Line numbers and a comparison belong to the previous selection.
-                s.compare = None;
-                s.lines = None;
-                if matches!(s.mode, Mode::Lines | Mode::Compare) {
-                    s.mode = Mode::Blame;
-                }
                 s.selected = Some(i);
                 s.show_list = false;
-                s.clear_detail();
+                s.clear_selection();
                 s.start_detail(backend, repo, 1);
             }
             FileIntent::Mode(mode) => {
@@ -480,7 +465,7 @@ pub(crate) fn poll_tab(tab: &mut Tab, backend: &Backend, ctx: &Context) {
                 match result {
                     Ok(page) => {
                         if !s.append {
-                            s.clear_detail();
+                            s.clear_selection();
                             s.entries.clear();
                             s.selected = None;
                         }
@@ -1521,6 +1506,59 @@ fn inspector(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn staged_rename_opens_the_committed_path_from_changes() {
+        use crate::{batch::flow_tests::{open, wait}, test_common};
+        test_common::isolated("ROCKET_FILE_HISTORY_UI_CASE", "file_history::tests::staged_rename_opens_the_committed_path_from_changes", || {
+            let f = test_common::Fixture::new();
+            f.write("before.txt", "committed\n");
+            f.commit("before rename");
+            f.run(&["mv", "before.txt", "after.txt"]);
+            let ctx = Context::default();
+            let mut app = open(&ctx, &f);
+            let status = app.tabs[0].snapshot.as_ref().unwrap().status.as_ref().unwrap();
+            let rename = status.entries.iter().find(|e| e.index == Change::Renamed).unwrap().clone();
+            app.dispatch(Intent::SelectChange(rename, true));
+            app.dispatch(Intent::File(FileIntent::FromChange));
+            wait(&ctx, &mut app);
+            let history = &app.tabs[0].file_history;
+            assert_eq!(history.path_input, "before.txt");
+            assert_eq!(history.entries.len(), 1);
+            assert_eq!(history.entries[0].commit.subject_lossy(), "before rename");
+        });
+    }
+
+    #[test]
+    fn replacing_a_compared_path_clears_its_comparison_and_lines() {
+        use crate::{batch::flow_tests::{open, wait}, test_common};
+        test_common::isolated("ROCKET_FILE_HISTORY_UI_CASE", "file_history::tests::replacing_a_compared_path_clears_its_comparison_and_lines", || {
+            let f = test_common::Fixture::new();
+            f.write("single.txt", "only revision\n");
+            for text in ["first", "second", "third"] {
+                f.write("many.txt", text);
+                f.commit(text);
+            }
+            let ctx = Context::default();
+            let mut app = open(&ctx, &f);
+            app.tabs[0].view = crate::app::View::FileHistory;
+            app.tabs[0].file_history.path_input = "many.txt".into();
+            app.dispatch(Intent::File(FileIntent::Load));
+            wait(&ctx, &mut app);
+            app.dispatch(Intent::File(FileIntent::Origin(0)));
+            assert_eq!(app.tabs[0].file_history.lines, Some((1, 1)));
+            app.dispatch(Intent::File(FileIntent::Compare(2)));
+            wait(&ctx, &mut app);
+            assert!(app.tabs[0].file_history.patch.is_some());
+            app.tabs[0].file_history.path_input = "single.txt".into();
+            app.dispatch(Intent::File(FileIntent::Load));
+            wait(&ctx, &mut app);
+            let history = &app.tabs[0].file_history;
+            assert_eq!(history.entries.len(), 1);
+            assert_eq!((history.compare, history.lines, history.mode), (None, None, Mode::Blame));
+            assert!(history.error.is_none() && history.blame.is_some());
+        });
+    }
+
     #[test]
     fn timeline_positions_follow_time_and_keep_commits_apart() {
         // Newest first, as listed: the oldest goes to the left end.

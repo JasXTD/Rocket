@@ -432,7 +432,9 @@ impl Rocket {
 /// Why a submodule stays where it is after a switch; `None` when it can be updated.
 fn left_alone(entry: &SubmoduleEntry, all: &[SubmoduleEntry]) -> Option<&'static str> {
     let below = || all.iter().filter(|e| e.directory.starts_with(&entry.directory) && e.directory != entry.directory);
-    if !entry.initialized {
+    if entry.target.is_none() {
+        Some("needs attention")
+    } else if !entry.initialized {
         Some("not initialized")
     } else if entry.blocked.is_some() || below().any(|e| e.blocked.is_some()) {
         Some("needs attention")
@@ -492,7 +494,7 @@ pub(crate) fn update_submodules(
             if under_held {
                 continue;
             }
-            let behind = entry.head.as_ref() != Some(&entry.target);
+            let behind = entry.target.is_none() || entry.head != entry.target;
             match left_alone(entry, &all) {
                 Some(why) if behind => {
                     left.insert(entry.path.display_lossy().into_owned(), why);

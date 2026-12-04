@@ -23,6 +23,7 @@ const DEPTH: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubmoduleFailure {
     InvalidLayout,
+    Conflicted,
     Dirty,
     Busy,
     HiddenIndex,
@@ -42,6 +43,7 @@ impl SubmoduleFailure {
     pub fn code(self) -> &'static str {
         match self {
             Self::InvalidLayout => "submodule_invalid_layout",
+            Self::Conflicted => "submodule_conflicted",
             Self::Dirty => "submodule_dirty",
             Self::Busy => "submodule_busy",
             Self::HiddenIndex => "submodule_hidden_index",
@@ -60,6 +62,7 @@ impl SubmoduleFailure {
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::Conflicted => "Resolve the submodule conflict in the parent index, then refresh to use the recorded commit.",
             Self::MetadataEdits => {
                 "Commit or unstage/restore existing changes to .gitmodules and the selected gitlink before adding or removing a submodule. Rocket stages only the reviewed metadata; unrelated files stay unchanged."
             }
@@ -120,24 +123,28 @@ pub struct SubmoduleEntry {
     pub relative_path: RepoPath,
     pub name: String,
     pub depth: usize,
-    pub target: ObjectId,
+    /// The parent's recorded commit. An unmerged gitlink has no single target.
+    pub target: Option<ObjectId>,
     pub head: Option<ObjectId>,
     pub branch: Option<Vec<u8>>,
     pub url: String,
     pub dirty: bool,
+    /// True for an inspected checkout. Unmerged paths are left uninspected.
     pub initialized: bool,
     pub blocked: Option<SubmoduleFailure>,
     git_dir: Option<PathBuf>,
 }
 impl SubmoduleEntry {
     pub fn state(&self) -> &'static str {
-        if self.blocked.is_some() {
+        if self.blocked == Some(SubmoduleFailure::Conflicted) {
+            "Conflicted"
+        } else if self.blocked.is_some() {
             "Needs attention"
         } else if self.dirty {
             "Local changes"
         } else if !self.initialized {
             "Not initialized"
-        } else if self.head.as_ref() != Some(&self.target) {
+        } else if self.head != self.target {
             "Update available"
         } else {
             "Up to date"
@@ -208,33 +215,47 @@ impl Repository {
             if out.len() >= LIMIT {
                 return fail(SubmoduleFailure::Limit);
             }
-            let (name, default_url) = modules
-                .get(&path)
-                .ok_or(Error::Submodule(SubmoduleFailure::InvalidLayout))?;
+            let conflicted = target.is_none();
+            let (name, default_url) = match modules.get(&path) {
+                Some(mapping) => mapping.clone(),
+                None if conflicted => (String::from_utf8_lossy(&path).into_owned(), String::new()),
+                None => return fail(SubmoduleFailure::InvalidLayout),
+            };
             validate_path(name.as_bytes())?;
-            let directory = self.submodule_path(&path)?;
+            let directory = if conflicted {
+                // The other side may have replaced this checkout with a file.
+                self.cwd().join(bytes_to_os(&path)?)
+            } else {
+                self.submodule_path(&path)?
+            };
             let relative = directory
                 .strip_prefix(root)
                 .map_err(|_| Error::Submodule(SubmoduleFailure::InvalidLayout))?;
             let display = relative.to_string_lossy().replace('\\', "/");
-            let configured =
-                self.submodule_config_value(&format!("submodule.{name}.url"), cancel)?;
             let mut e = SubmoduleEntry {
                 path: RepoPath::new(display.as_bytes().to_vec())?,
                 relative_path: RepoPath::new(path)?,
                 parent: self.cwd().to_owned(),
                 directory: directory.clone(),
-                name: name.clone(),
+                name,
                 depth,
                 target,
                 head: None,
                 branch: None,
-                url: configured.unwrap_or_else(|| default_url.clone()),
+                url: default_url,
                 dirty: false,
                 initialized: false,
                 blocked: None,
                 git_dir: None,
             };
+            if conflicted {
+                e.blocked = Some(SubmoduleFailure::Conflicted);
+                out.push(e);
+                continue;
+            }
+            if let Some(url) = self.submodule_config_value(&format!("submodule.{}.url", e.name), cancel)? {
+                e.url = url;
+            }
             let child = self.submodule_child(&e, cancel)?;
             if let Some(child) = &child {
                 e.initialized = true;
@@ -257,7 +278,7 @@ impl Repository {
             {
                 e.blocked = Some(SubmoduleFailure::DestinationOccupied)
             }
-            if child.is_none() && self.info().common_dir.join("modules").join(name).exists() {
+            if child.is_none() && self.info().git_dir.join("modules").join(&e.name).exists() {
                 e.blocked = Some(SubmoduleFailure::RetainedMetadata)
             }
             out.push(e);
@@ -377,6 +398,7 @@ impl Repository {
             })
         };
         revalidate()?;
+        let target = p.entry.target.as_ref().ok_or(Error::Submodule(SubmoduleFailure::Conflicted))?;
         let parent_dir = p
             .entry
             .directory
@@ -391,7 +413,7 @@ impl Repository {
             if let Some(child) = &child {
                 self.runner.step(p.label(), "fetch_recorded_commit", || {
                     if child
-                        .resolve_commit(p.entry.target.as_str(), cancel)
+                        .resolve_commit(target.as_str(), cancel)
                         .is_err()
                     {
                         cancel.check()?;
@@ -405,7 +427,7 @@ impl Repository {
                             "--no-auto-maintenance",
                             "--",
                             &p.source,
-                            p.entry.target.as_str(),
+                            target.as_str(),
                         ]);
                         // Restrict protocols after all user-configured URL rewrites.
                         child.check_submodule_transport(&p.source, cancel)?;
@@ -422,7 +444,7 @@ impl Repository {
                         .runner
                         .run(
                             child.cwd(),
-                            &args(&["ls-tree", "-r", "-z", p.entry.target.as_str()]),
+                            &args(&["ls-tree", "-r", "-z", target.as_str()]),
                             vec![],
                             cancel,
                         )?
@@ -491,7 +513,7 @@ impl Repository {
                                     "--detach",
                                     "--no-recurse-submodules",
                                     "--no-overwrite-ignore",
-                                    p.entry.target.as_str(),
+                                    target.as_str(),
                                     "--",
                                 ]),
                                 vec![],
@@ -508,32 +530,10 @@ impl Repository {
                         // existing folder to that behavior, including concurrent edits.
                         let workspace = allocate(self.info().git_dir.as_path())?;
                         retained = Some(workspace.clone());
-                        let template = workspace.join("empty-template");
-                        fs::create_dir(&template)
-                            .map_err(|e| Error::io("create submodule template", e))?;
                         let checkout = workspace.join("checkout");
-                        let mut a = args(&[
-                            "-c",
-                            "submodule.recurse=false",
-                            "clone",
-                            "--no-checkout",
-                            "--no-local",
-                            "--no-hardlinks",
-                            "--no-recurse-submodules",
-                        ]);
-                        let mut option = std::ffi::OsString::from("--template=");
-                        option.push(git_path(&template));
-                        a.push(option);
-                        a.extend(args(&["--", &p.source]));
-                        a.push(git_path(&checkout));
-                        parent.check_submodule_transport(&p.source, cancel)?;
-                        parent
-                            .runner
-                            .clone_command(parent.cwd(), &a, cancel, None, p.local_source)?
-                            .success("submodule-init")?;
-                        let prepared = self.client().open(&checkout, cancel)?;
+                        let prepared = parent.clone_submodule(&p.source, p.local_source, &workspace, &checkout, cancel)?;
                         if prepared
-                            .resolve_commit(p.entry.target.as_str(), cancel)
+                            .resolve_commit(target.as_str(), cancel)
                             .is_err()
                         {
                             cancel.check()?;
@@ -549,7 +549,7 @@ impl Repository {
                                         "--no-write-fetch-head",
                                         "--",
                                         &p.source,
-                                        p.entry.target.as_str(),
+                                        target.as_str(),
                                     ]),
                                     cancel,
                                     None,
@@ -568,7 +568,7 @@ impl Repository {
                                     "--detach",
                                     "--no-recurse-submodules",
                                     "--no-overwrite-ignore",
-                                    p.entry.target.as_str(),
+                                    target.as_str(),
                                     "--",
                                 ]),
                                 vec![],
@@ -618,7 +618,7 @@ impl Repository {
                 .iter()
                 .find(|e| e.path == p.entry.path)
                 .ok_or(Error::Submodule(SubmoduleFailure::VerificationFailed))?;
-            if e.head.as_ref() != Some(&p.entry.target)
+            if e.head.as_ref() != Some(target)
                 || parent.submodule_index(&fresh)? != p.parent_index
                 || parent.head(&fresh)? != p.parent_head
                 || parent.modules_bytes()? != p.modules
@@ -640,8 +640,25 @@ impl Repository {
             .run(self.cwd(), &args(&["ls-files", "--stage", "-z"]), vec![], c)?
             .success("submodule-index")
     }
-    fn submodule_links(&self, c: &CancellationToken) -> Result<Vec<(Vec<u8>, ObjectId)>> {
-        let mut out = Vec::new();
+    fn clone_submodule(&self, source: &str, local: bool, workspace: &Path, checkout: &Path, c: &CancellationToken) -> Result<Repository> {
+        let template = workspace.join("empty-template");
+        fs::create_dir(&template).map_err(|e| Error::io("create submodule template", e))?;
+        let mut a = args(&[
+            "-c", "submodule.recurse=false", "-c", "core.longpaths=true",
+            "clone", "--config=core.longpaths=true", "--no-checkout", "--no-local",
+            "--no-hardlinks", "--no-recurse-submodules",
+        ]);
+        let mut option = std::ffi::OsString::from("--template=");
+        option.push(git_path(&template));
+        a.push(option);
+        a.extend(args(&["--", source]));
+        a.push(git_path(checkout));
+        self.check_submodule_transport(source, c)?;
+        self.runner.clone_command(self.cwd(), &a, c, None, local)?.success("submodule-init")?;
+        self.client().open(checkout, c)
+    }
+    fn submodule_links(&self, c: &CancellationToken) -> Result<BTreeMap<Vec<u8>, Option<ObjectId>>> {
+        let mut out = BTreeMap::new();
         for line in self
             .submodule_index(c)?
             .split(|b| *b == 0)
@@ -655,18 +672,17 @@ impl Repository {
                 return fail(SubmoduleFailure::InvalidLayout);
             }
             if fields[0] == b"160000" {
-                if fields[2] != b"0" {
-                    return fail(SubmoduleFailure::InvalidLayout);
-                }
                 let path = line[tab + 1..].to_vec();
                 validate_path(&path)?;
-                out.push((
-                    path,
-                    ObjectId::parse(
+                let target = match fields[2] {
+                    b"0" => Some(ObjectId::parse(
                         std::str::from_utf8(fields[1])
                             .map_err(|_| Error::Submodule(SubmoduleFailure::InvalidLayout))?,
-                    )?,
-                ));
+                    )?),
+                    b"1" | b"2" | b"3" => None,
+                    _ => return fail(SubmoduleFailure::InvalidLayout),
+                };
+                out.insert(path, target);
             }
         }
         Ok(out)
@@ -681,7 +697,7 @@ impl Repository {
     fn modules_config(&self, c: &CancellationToken) -> Result<BTreeMap<Vec<u8>, (String, String)>> {
         let before = self.modules_bytes()?;
         if before.is_empty() {
-            return fail(SubmoduleFailure::InvalidLayout);
+            return Ok(BTreeMap::new());
         }
         let b = self
             .runner
@@ -795,6 +811,10 @@ impl Repository {
     ) -> Result<Option<Repository>> {
         self.submodule_read_repository(&e.relative_path, c)
     }
+    fn submodule_admin_root(&self, admin: &Path) -> Option<&Path> {
+        [self.info().git_dir.as_path(), self.info().common_dir.as_path()]
+            .into_iter().find(|root| admin.starts_with(root.join("modules")))
+    }
     pub(crate) fn submodule_read_repository(&self, path: &RepoPath, c: &CancellationToken) -> Result<Option<Repository>> {
         let directory = self.submodule_path(path.as_bytes())?;
         let git = directory.join(".git");
@@ -812,14 +832,10 @@ impl Repository {
         }
         let admin = &child.info().git_dir;
         let embedded = directory.join(".git");
-        let modules = self.info().common_dir.join("modules");
-        if admin != &embedded && !admin.starts_with(&modules) {
-            return fail(SubmoduleFailure::InvalidLayout);
-        }
         let root = if admin == &embedded {
-            &directory
+            directory.as_path()
         } else {
-            &self.info().common_dir
+            self.submodule_admin_root(admin).ok_or(Error::Submodule(SubmoduleFailure::InvalidLayout))?
         };
         let _pin = local_files::pin_directories(root, admin)?;
         Ok(Some(child))
@@ -921,14 +937,9 @@ fn existing_parent(path: &Path) -> Result<PathBuf> {
 fn allocate(parent: &Path) -> Result<PathBuf> {
     use std::time::{SystemTime, UNIX_EPOCH};
     for n in 0..64 {
-        let p = parent.join(format!(
-            "rocket-submodule-{}-{}-{n}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
+        // Git for Windows also uses this prefix in paths to its temporary pack files.
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().subsec_nanos();
+        let p = parent.join(format!("rsm{nonce:08x}{n:x}"));
         match fs::create_dir(&p) {
             Ok(()) => return Ok(p),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -1033,10 +1044,15 @@ fn validate_source(s: &str) -> Result<()> {
 }
 fn resolve_relative(base: &str, relative: &str) -> Result<String> {
     let mut base = base.replace('\\', "/").trim_end_matches('/').to_owned();
+    // In SCP syntax the colon separates the host from its first path component.
+    let scp_root = base.split_once(':')
+        .filter(|(host, _)| host.contains('@') && !host.contains('/'))
+        .map(|(host, _)| host.len() + 1);
+    let home_relative = scp_root.is_some_and(|root| !base[root..].starts_with('/'));
     let mut rest = relative;
     while let Some(tail) = rest.strip_prefix("../") {
-        let pos = base
-            .rfind('/')
+        let pos = base.rfind('/')
+            .or_else(|| scp_root.filter(|&root| base.len() > root))
             .ok_or(Error::Submodule(SubmoduleFailure::UnsupportedSource))?;
         base.truncate(pos);
         rest = tail;
@@ -1044,7 +1060,8 @@ fn resolve_relative(base: &str, relative: &str) -> Result<String> {
     while let Some(tail) = rest.strip_prefix("./") {
         rest = tail;
     }
-    let result = format!("{base}/{rest}");
+    let separator = if home_relative && scp_root == Some(base.len()) { "" } else { "/" };
+    let result = format!("{base}{separator}{rest}");
     validate_source(&result)?;
     Ok(result)
 }

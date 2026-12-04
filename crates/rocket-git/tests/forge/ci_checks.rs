@@ -546,6 +546,46 @@ fn github_runs(req: &Request, mode: usize) -> (u16, String, Vec<(String, String)
     }
     (404, "{}".into(), vec![])
 }
+case!(github_workflow_action_required_is_visible_in_actions, {
+    fn required(req: &Request, mode: usize) -> (u16, String, Vec<(String, String)>) {
+        if req.path.split('?').next().unwrap().ends_with("/actions/runs") {
+            return response(r#"{"total_count":1,"workflow_runs":[{"id":17,"name":"CI","status":"completed","conclusion":"action_required"}]}"#);
+        }
+        github_runs(req, mode)
+    }
+    let h = Host::new(ForgeProvider::GitHub, required);
+    let runs = list(&h, None, 1);
+    assert_eq!(runs.runs[0].state, ForgeCheckState::ActionRequired);
+    assert_eq!(ci_rollup(runs.runs.iter().map(|run| run.state)), ForgeCiState::Running);
+});
+
+case!(refresh_rebuilds_loaded_pages_after_runs_are_added_or_removed, {
+    fn changing(req: &Request, mode: usize) -> (u16, String, Vec<(String, String)>) {
+        if !req.path.split('?').next().unwrap().ends_with("/actions/runs") {
+            return github_runs(req, mode);
+        }
+        let total = [60usize, 1, 91][mode];
+        let page: usize = query(req).split('&').find_map(|p| p.strip_prefix("page=")).unwrap().parse().unwrap();
+        let rows = (1..=total).rev().skip((page - 1) * 30).take(30)
+            .map(|id| format!(r#"{{"id":{id},"name":"CI","status":"completed","conclusion":"success"}}"#))
+            .collect::<Vec<_>>().join(",");
+        response(&format!(r#"{{"total_count":{total},"workflow_runs":[{rows}]}}"#))
+    }
+    let h = Host::new(ForgeProvider::GitHub, changing);
+    let refresh = |pages| h.session.refresh_ci_runs(&h.repo, None, pages, &CancellationToken::new()).unwrap();
+    let first = refresh(2);
+    assert_eq!((first.runs.len(), first.page, first.more), (60, 2, false));
+    h.mode(1);
+    let shrunk = refresh(2);
+    assert_eq!((shrunk.runs.len(), shrunk.page, shrunk.more), (1, 1, false));
+    h.mode(2);
+    let grown = refresh(2);
+    let ids: Vec<_> = grown.runs.iter().map(|run| run.id).collect();
+    assert_eq!(ids, (32..=91).rev().collect::<Vec<_>>());
+    assert_eq!((grown.page, grown.more), (2, true));
+    assert_eq!(list(&h, None, grown.page + 1).runs[0].id, 31);
+});
+
 case!(github_runs_list_pages_and_rerun_one_run, {
     let h = Host::new(ForgeProvider::GitHub, github_runs);
     let l = list(&h, None, 1);

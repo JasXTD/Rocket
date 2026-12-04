@@ -62,6 +62,94 @@ fn snapshot(f: &Fixture) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     )
 }
 #[test]
+fn linked_worktree_uses_its_own_submodule_metadata() {
+    isolated("ROCKET_SUBMODULE_CASE", "linked_worktree_uses_its_own_submodule_metadata", || {
+        let (f, _source, _, _) = setup();
+        let init = ["-c", "protocol.file.allow=always", "submodule", "update", "--init", "--", NAME];
+        f.run(&init);
+        let linked = f.root.join("linked");
+        f.run(&["worktree", "add", "--detach", linked.to_str().unwrap(), "HEAD"]);
+        let c = CancellationToken::new();
+        let repo = f.git.open(&linked, &c).unwrap();
+        let initial = repo.submodules(&c).unwrap().remove(0);
+        assert!(!initial.initialized);
+        assert_eq!(initial.blocked, None);
+        f.run_at(&linked, &init);
+        let entry = repo.submodules(&c).unwrap().remove(0);
+        assert!(entry.initialized);
+        assert_eq!(entry.head, entry.target);
+        assert_eq!(repo.open_submodule(&entry, &c).unwrap(), entry.directory);
+        assert!(repo.preview_submodule(&entry, &c).is_ok());
+    });
+}
+
+#[test]
+fn conflicted_gitlink_stays_visible_alongside_healthy_siblings() {
+    use std::{io::Write, process::Stdio};
+    isolated("ROCKET_SUBMODULE_CASE", "conflicted_gitlink_stays_visible_alongside_healthy_siblings", || {
+        let (f, source, first, second) = setup();
+        f.run(&["config", "--file", ".gitmodules", "submodule.other.path", "other"]);
+        f.run(&["config", "--file", ".gitmodules", "submodule.other.url", source.repository.to_str().unwrap()]);
+        let input = format!("160000 {first} 1\tother\n160000 {second} 2\tother\n160000 {first} 3\tother\n");
+        let mut update = f.command(&f.repository, &["update-index", "--index-info"])
+            .stdin(Stdio::piped()).spawn().unwrap();
+        update.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        assert!(update.wait().unwrap().success());
+        let repo = f.repo();
+        let c = CancellationToken::new();
+        let entries = repo.submodules(&c).unwrap();
+        assert_eq!(entries.len(), 2);
+        let other = entries.iter().find(|e| e.path.as_bytes() == b"other").unwrap();
+        assert_eq!(other.target, None);
+        assert_eq!(other.blocked, Some(SubmoduleFailure::Conflicted));
+        assert!(matches!(repo.preview_submodule(other, &c), Err(Error::Submodule(SubmoduleFailure::Conflicted))));
+        let healthy = entries.iter().find(|e| e.path.as_bytes() == NAME.as_bytes()).unwrap();
+        assert_eq!(healthy.blocked, None);
+        assert_eq!(healthy.target.as_ref().unwrap().as_str(), first);
+        repo.preview_submodule(healthy, &c).unwrap();
+    });
+}
+
+#[test]
+fn relative_scp_submodule_matches_native_git_init() {
+    isolated("ROCKET_SUBMODULE_CASE", "relative_scp_submodule_matches_native_git_init", || {
+        let (f, _source, _, _) = setup();
+        f.run(&["config", "--file", ".gitmodules", "submodule.renderer.url", "../sibling.git"]);
+        f.run(&["remote", "add", "origin", "git@example.invalid:parent.git"]);
+        let c = CancellationToken::new();
+        let repo = f.repo();
+        for base in ["git@example.invalid:parent.git", "git@example.invalid:group/parent.git", "git@example.invalid:/parent.git"] {
+            f.run(&["remote", "set-url", "origin", base]);
+            let entry = repo.submodules(&c).unwrap().remove(0);
+            let preview = repo.preview_submodule(&entry, &c).unwrap();
+            f.run(&["submodule", "init", "--", NAME]);
+            let native = String::from_utf8(f.run(&["config", "--get", "submodule.renderer.url"])).unwrap();
+            assert_eq!(preview.source, native.trim(), "{base}");
+            f.run(&["config", "--unset", "submodule.renderer.url"]);
+        }
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn initialize_submodule_in_a_long_windows_checkout() {
+    isolated("ROCKET_SUBMODULE_CASE", "initialize_submodule_in_a_long_windows_checkout", || {
+        let (f, _source, _, _) = setup();
+        let length = f.root.to_string_lossy().encode_utf16().count();
+        let checkout = f.root.join("p".repeat(160usize.saturating_sub(length + 1).max(1)));
+        f.run(&["clone", "--local", "--no-recurse-submodules", "--", f.repository.to_str().unwrap(), checkout.to_str().unwrap()]);
+        let c = CancellationToken::new();
+        let repo = f.git.open(&checkout, &c).unwrap();
+        let entry = repo.submodules(&c).unwrap().remove(0);
+        let p = repo.preview_submodule(&entry, &c).unwrap();
+        let report = repo.apply_submodule(&p, &c).unwrap();
+        assert!(report.result.is_ok(), "{:?}", report.result);
+        report.verification.unwrap();
+        assert_eq!(fs::read(checkout.join(NAME).join("file.txt")).unwrap(), b"first\n");
+    });
+}
+
+#[test]
 fn initialize_update_unicode_and_parent_staging() {
     isolated(
         "ROCKET_SUBMODULE_CASE",
@@ -73,7 +161,7 @@ fn initialize_update_unicode_and_parent_staging() {
             let entries = list(&f);
             assert_eq!(entries.len(), 1);
             assert!(!entries[0].initialized);
-            assert_eq!(entries[0].target.as_str(), first);
+            assert_eq!(entries[0].target.as_ref().unwrap().as_str(), first);
             let result = apply(&f, &entries[0]);
             assert!(result.result.is_ok(), "{:?}", result.result);
             assert!(result.verification.is_ok(), "{:?}", result.verification);

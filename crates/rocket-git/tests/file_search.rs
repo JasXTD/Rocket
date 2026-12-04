@@ -42,6 +42,21 @@ fn head(f: &Fixture) -> FileSearchSource {
 }
 
 #[test]
+fn checkout_search_works_with_recursive_submodules_enabled() {
+    common::isolated("ROCKET_SEARCH_RECURSE", "checkout_search_works_with_recursive_submodules_enabled", || {
+        let f = Fixture::new();
+        f.write("tracked.txt", "needle\n");
+        f.commit("tracked");
+        f.write("new.txt", "needle\n");
+        f.run(&["config", "submodule.recurse", "true"]);
+        let (files, _) = search(&f.repo(), &query("needle", FileSearchSource::Checkout)).unwrap();
+        assert_eq!(paths(&files), ["new.txt", "tracked.txt"]);
+        let (committed, _) = search(&f.repo(), &query("needle", head(&f))).unwrap();
+        assert_eq!(paths(&committed), ["tracked.txt"]);
+    });
+}
+
+#[test]
 fn checkout_and_commit_searches_group_matches_and_skip_binary_and_ignored_files() {
     let f = fixture();
     let repo = f.repo();

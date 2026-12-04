@@ -290,7 +290,7 @@ pub(crate) fn paint_check(painter: &Painter, center: Pos2, state: ForgeCheckStat
         ForgeCheckState::Failed => paint_mark(painter, center, ForgeCiState::Failed, false),
         ForgeCheckState::Passed => paint_mark(painter, center, ForgeCiState::Passed, false),
         ForgeCheckState::Running => paint_mark(painter, center, ForgeCiState::Running, false),
-        ForgeCheckState::Queued => {
+        ForgeCheckState::Queued | ForgeCheckState::ActionRequired => {
             painter.circle_stroke(center, 3.6, Stroke::new(1.8, AMBER()));
         }
         ForgeCheckState::Skipped | ForgeCheckState::Neutral => {
@@ -346,6 +346,7 @@ pub(crate) fn check_label(state: ForgeCheckState) -> &'static str {
         ForgeCheckState::Failed => crate::i18n::tr("Failed"),
         ForgeCheckState::Running => crate::i18n::tr("Running"),
         ForgeCheckState::Queued => crate::i18n::tr("Queued"),
+        ForgeCheckState::ActionRequired => crate::i18n::tr("Needs attention"),
         ForgeCheckState::Neutral => crate::i18n::tr("Neutral"),
         ForgeCheckState::Cancelled => crate::i18n::tr("Cancelled"),
         ForgeCheckState::Skipped => crate::i18n::tr("Skipped"),
