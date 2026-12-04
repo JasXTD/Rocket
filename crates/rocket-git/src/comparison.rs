@@ -17,8 +17,19 @@ pub struct Comparison {
     pub target: ObjectId,
     pub files: Vec<ComparedFile>,
     pub local_staged: Option<bool>,
-    local_guard: Option<(std::path::PathBuf, std::sync::Arc<[u8]>)>,
+    local_guard: Option<(std::path::PathBuf, std::sync::Arc<LocalComparisonGuard>)>,
 }
+
+#[derive(PartialEq, Eq)]
+struct LocalComparisonGuard {
+    index: Vec<u8>,
+    // Staged comparisons bind the visible file list; working comparisons bind file contents.
+    diff: Vec<u8>,
+}
+
+const FILE_LIST: &[&str] = &["--name-status", "-z"];
+const BINARY_PATCH: &[&str] = &["--patch", "--binary", "--full-index", "--unified=3"];
+
 impl std::fmt::Debug for Comparison {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Comparison")
@@ -125,11 +136,12 @@ impl Repository {
         let raw = self.read_diff("resolve commit", &commit_revision_args(base)?, cancel)?;
         let base = parse::oid(parse::line(&raw), "compare base")?;
         let guard = self.local_comparison_guard(&base, staged, cancel)?;
-        let arguments = local_arguments(&base, staged, true);
-        let files = parse_files(
-            &self.read_diff("compare files", &arguments, cancel)?,
-            cancel,
-        )?;
+        let files = if staged {
+            parse_files(&guard.diff, cancel)?
+        } else {
+            let arguments = local_arguments(&base, false, FILE_LIST);
+            parse_files(&self.read_diff("compare files", &arguments, cancel)?, cancel)?
+        };
         let comparison = Comparison {
             target: base.clone(),
             base,
@@ -146,29 +158,29 @@ impl Repository {
         base: &ObjectId,
         staged: bool,
         cancel: &CancellationToken,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<LocalComparisonGuard> {
         self.runner
             .step("compare-check", "read-local-snapshot", || {
                 let mut bounded = self.clone();
                 bounded.runner.limits.stdout_bytes = 16 * 1024 * 1024;
                 // Detect index changes even if the resulting worktree diff is identical.
-                let mut guard = bounded.read_diff(
+                let index = bounded.read_diff(
                     "compare local snapshot",
                     &args(&["ls-files", "--stage", "-z"]),
                     cancel,
                 )?;
-                // Index blob IDs already bind staged contents; only working
-                // comparisons need to read mutable bodies on each validation.
-                if !staged {
-                    guard.push(0);
-                    guard.extend(bounded.read_diff(
-                        "compare local snapshot",
-                        &local_arguments(base, false, false),
-                        cancel,
-                    )?);
-                }
+                // An intent-to-add empty file and a staged empty file have the same
+                // index blob and mode. Git's staged file list distinguishes them.
+                // Keep the caller's normal limit for the file list and the snapshot
+                // limit for a working-tree patch.
+                let (reader, format) = if staged { (self, FILE_LIST) } else { (&bounded, BINARY_PATCH) };
+                let diff = reader.read_diff(
+                    "compare local snapshot",
+                    &local_arguments(base, staged, format),
+                    cancel,
+                )?;
                 cancel.check()?;
-                Ok(guard)
+                Ok(LocalComparisonGuard { index, diff })
             })
     }
 
@@ -183,10 +195,7 @@ impl Repository {
         if let (Some(staged), Some((directory, observed))) =
             (comparison.local_staged, &comparison.local_guard)
             && (*directory != self.info().git_dir
-                || self
-                    .local_comparison_guard(&comparison.base, staged, cancel)?
-                    .as_slice()
-                    != observed.as_ref())
+                || self.local_comparison_guard(&comparison.base, staged, cancel)? != **observed)
         {
             return Err(Error::InvalidInput("Local comparison changed. The index or tracked working files changed after loading. Compare again to refresh; no files were written.".into()));
         }
@@ -196,7 +205,7 @@ impl Repository {
 
 // Base has already been peeled to a commit. Avoid resolving it again on each
 // local validation; only mutable index/worktree data need a fresh read.
-fn local_arguments(base: &ObjectId, staged: bool, metadata: bool) -> Vec<std::ffi::OsString> {
+fn local_arguments(base: &ObjectId, staged: bool, format: &[&str]) -> Vec<std::ffi::OsString> {
     let mut a = args(&[
         "diff",
         "--no-color",
@@ -210,11 +219,7 @@ fn local_arguments(base: &ObjectId, staged: bool, metadata: bool) -> Vec<std::ff
         "--find-renames",
         "--no-exit-code",
     ]);
-    a.extend(if metadata {
-        args(&["--name-status", "-z"])
-    } else {
-        args(&["--patch", "--binary", "--full-index", "--unified=3"])
-    });
+    a.extend(args(format));
     if staged {
         a.push("--cached".into());
     }

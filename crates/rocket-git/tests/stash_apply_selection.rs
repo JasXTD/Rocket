@@ -42,6 +42,34 @@ fn choose(r: &StashApplyReview, name: &str, hunks: Vec<usize>) -> StashApplySele
     }
 }
 #[test]
+fn selected_stash_hunks_keep_blank_context_with_suppressed_empty_lines() {
+    isolated(
+        "ROCKET_STASH_APPLY_CASE",
+        "selected_stash_hunks_keep_blank_context_with_suppressed_empty_lines",
+        || {
+            let f = Fixture::new();
+            f.write("lines", "first\n\nold\n\nlast\n");
+            f.commit("base");
+            let saved = "first\n\nnew\n\nlast\n";
+            f.write("lines", saved);
+            f.run(&["stash", "push"]);
+            f.run(&["config", "diff.suppressBlankEmpty", "true"]);
+            let repo = f.repo();
+            let stashes = repo.stashes(&c()).unwrap();
+            let review = repo.review_stash_apply(&stashes[0], StashPart::Tracked, &c()).unwrap();
+            assert_eq!(review.files()[0].hunk_count(), 1);
+            let preview = repo.preview_stash_apply(&review, &[choose(&review, "lines", vec![0])], &c()).unwrap();
+            let report = repo.apply_stash_selection(&preview, &c()).unwrap();
+            report.result.unwrap();
+            report.verification.unwrap();
+            assert_eq!(fs::read_to_string(f.repository.join("lines")).unwrap(), saved);
+            assert_eq!(repo.stashes(&c()).unwrap(), stashes);
+            assert!(f.run(&["diff", "--cached"]).is_empty());
+        },
+    );
+}
+
+#[test]
 fn hunks_and_whole_files_keep_stash_index_and_unrelated_edits() {
     isolated(
         "ROCKET_STASH_APPLY_CASE",

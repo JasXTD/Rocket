@@ -33,6 +33,28 @@ fn stages(f: &Fixture, path: &str, mode: &str, ids: &[String; 3]) {
     input(f, &["update-index", "-z", "--index-info"], data.as_bytes());
 }
 #[test]
+fn staging_an_empty_intent_to_add_file_invalidates_the_comparison() {
+    let f = Fixture::new();
+    f.write("base", "base\n");
+    f.commit("base");
+    f.write("ordinary", "staged\n");
+    f.run(&["add", "ordinary"]);
+    f.write("empty", "");
+    f.run(&["add", "-N", "--", "empty"]);
+    let repo = f.repo();
+    let before = repo.compare_local("HEAD", true, &c()).unwrap();
+    assert_eq!(before.files.len(), 1);
+    f.write("ordinary", "only the working file changed\n");
+    repo.validate_comparison(&before, &c()).unwrap();
+    f.run(&["add", "--", "empty"]);
+    let after = repo.compare_local("HEAD", true, &c()).unwrap();
+    assert_eq!(after.files.len(), 2);
+    assert!(after.files.iter().any(|f| f.path.as_bytes() == b"empty"));
+    assert!(matches!(repo.validate_comparison(&before, &c()), Err(Error::InvalidInput(_))));
+    repo.validate_comparison(&after, &c()).unwrap();
+}
+
+#[test]
 fn local_comparisons_bind_content_and_index_without_writing() {
     isolated(
         "ROCKET_LOCAL_COMPARE_CASE",
