@@ -10,7 +10,11 @@ the About dialog, MCP server information and diagnostic session records. Update
 that value and this file together. Record observable changes and migration notes;
 keep detailed test evidence in `VALIDATION.md`.
 
-## Unreleased
+## 0.92.8 — Live Code Map and more reliable Git workflows
+
+See the [release notes](docs/releases/0.92.8.md) for downloads and platform requirements.
+
+### Code Map
 
 - Code Map has a live Mermaid preview in Folders, Packages and Modules. It follows the selected revision and visible cards, with pan, zoom and Fit.
 - In Folders and Modules, **Go to reference** opens each use of a Rust name brought in by a local wildcard import. Select the caller or the defining file to see the written name, including aliases and repeated uses on one line.
@@ -29,6 +33,24 @@ keep detailed test evidence in `VALIDATION.md`.
 - Code Map’s **Go to reference** opens the committed line that loads a PowerShell or Bash helper. It highlights the written path, including in UTF-16 PowerShell scripts and continued commands.
 - Code Map’s **Go to reference** opens the exact committed JavaScript or TypeScript import line in Folders and Modules, including re-exports, type-only imports, `require()` and `import()`.
 - Code Map follows Rust imports to the local dependency declared by the importing package, including renamed dependencies. Packages and Folders also resolve local paths inherited from the workspace.
+
+### Files, history and Git operations
+
+- Path History follows staged renames, clears a comparison when its selection changes and reads the selected commits even when Git replacement refs are present.
+- File search works when Git is configured to recurse into submodules. Matches on long lines stay visible in the preview.
+- Linked worktrees use their own submodule metadata. Unconflicted submodules remain available for inspection during a conflict. Relative SSH URLs and long Windows checkout paths work during initialization.
+- Git LFS distinguishes a pointer file from an example embedded in Markdown. Fetch counts each distinct object once and reuses verified local objects if the remote copy is missing.
+- Tags report name conflicts between a tag and its parent path. Tags whose names begin with `refs/` open correctly. Worktrees on branches without a first commit retain their individual status.
+- Staged comparisons refresh when an empty file marked intent-to-add becomes fully staged.
+
+### Pull requests, Actions and AI
+
+- Refresh updates previously loaded pages of GitHub Actions runs. GitHub checks that require action are distinguished from skipped checks. GitLab reviews preserve the recorded target commit for closed merge requests and show checks from the current pipeline.
+- On Linux and macOS, commit drafts, branch reviews and conflict suggestions find Codex and Claude in their standard installation locations. Commit drafts include staged submodule changes even when Git hides them. Branch Review identifies partial diffs even when the output ends between hunks.
+
+### Updates and spelling
+
+- Windows and Linux portable updates verify the release manifest and recheck installed files before restarting Rocket.
 - macOS checks again when its spelling service cannot confirm a commit message. Returning to a field retries an unavailable check and preserves the draft.
 
 ## 0.92.7 — Code Map references and safer Git workflows

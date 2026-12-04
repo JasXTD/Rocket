@@ -40,17 +40,17 @@ open **Help → Setup Guide** in the app. **Ctrl+K** opens the command palette a
 guide.
 
 > [!NOTE]
-> [Download Rocket 0.92.7](https://github.com/JasXTD/Rocket/releases/tag/v0.92.7)
+> [Download Rocket 0.92.8](https://github.com/JasXTD/Rocket/releases/tag/v0.92.8)
 > Windows x64, Linux x64 (glibc 2.43+) and macOS 15+ previews for Apple Silicon and Intel.
 > The Mac preview is not Developer-ID-signed or notarized.
 > Pick your package on the [download page](https://jasxtd.github.io/Rocket/get.html), or
 > [build from source](#build-and-run).
 
-**New in 0.92.7** — Select a Rust module, embedded file or web asset in Code Map
-and choose **Go to reference** to see the exact line in the selected commit,
-even after local edits. You can also trace scripts loaded by PowerShell, Bash,
-Lua and GitHub Actions. This release fixes partial staging, stash protection and
-linked-worktree repair. [Full release notes](docs/releases/0.92.7.md)
+**New in 0.92.8** — Open **Map → Code → Mermaid** for a live diagram of the
+selected revision. Choose **Go to reference** in the map to open the exact import
+or call in that commit, even when several share a line. Path History now follows
+staged renames, and AI commit drafts include staged submodule changes.
+[Full release notes](docs/releases/0.92.8.md)
 
 ## Features
 
