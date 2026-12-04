@@ -237,6 +237,19 @@ results and captures are kept under `tools/maintenance/repository-scan-ux-202611
 Focused Rust checks: `cargo test --offline --locked --release -p rocket-ui --lib repository_scan`
 and `cargo test --offline --locked --release -p rocket-ui --lib repository_manager`.
 
+## Dependency release check
+
+Before publishing, select a current commit from the official RustSec advisory
+database and check it out locally. Run
+`node tools/audit-lockfiles.cjs PATH_TO_ADVISORY_DB FULL_RUSTSEC_COMMIT` with
+Git, Node and cargo-audit (tested with 0.22.2). The command scans the workspace,
+standalone macOS Lua helper and vendored epaint lockfiles without network access.
+It reports each lockfile's SHA-256, package and finding counts, the scanner version
+and database revision. Keep that output to reproduce the check. A vulnerability,
+informational warning or scan failure makes the command exit unsuccessfully.
+The crates.io yanked-version check needs registry data and is excluded from this
+RustSec snapshot check. [RustSec advisory database](https://github.com/RustSec/advisory-db)
+
 ## Windows package acceptance
 
 Use Test-ReleaseChecks.ps1 -Offline for the five exact sequential release gates,

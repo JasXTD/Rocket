@@ -84,6 +84,8 @@ manual recovery from the retained directories; this is not an unattended updater
 ## Release requirements for maintainers
 
 - Publish a stable `major.minor.patch` or `vmajor.minor.patch` tag, with notes.
+- Run the three-lockfile RustSec check against a current advisory database and
+  retain its printed revision with the release evidence. [Dependency release check](../../tools/README.md#dependency-release-check)
 - Attach the exact file `Rocket-<version>-windows-x64.zip` produced by
   `tools/New-UpdateArchive.ps1` or `tools/Package-Release.ps1`. Do not attach a
   single executable: the GUI, helpers and runtimes must match.
