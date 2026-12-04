@@ -739,16 +739,18 @@ mod tests {
         let value = format!(
             r#"{{"draft":false,"prerelease":false,"tag_name":"v{version}","html_url":"https://github.com/JasXTD/Rocket/releases/tag/v{version}","assets":[{{"name":"{asset}","state":"uploaded","id":1,"size":15,"digest":"sha256:{digest}"}}]}}"#
         );
-        assert!(matches!(
-            parse_release(value.as_bytes(), installed).unwrap(),
-            UpdateCheck::Available(_)
-        ));
+        let release = parse_release(value.as_bytes(), installed).unwrap();
+        assert!(matches!(release, UpdateCheck::Available(_)));
+        let other_asset = format!(r#""assets":[{{"name":"{asset}.sig","state":"starter"}},"#);
+        let with_extra = value.replace(r#""assets":["#, &other_asset);
+        assert_eq!(parse_release(with_extra.as_bytes(), installed).unwrap(), release);
         assert_eq!(
             parse_release(value.as_bytes(), UpdateVersion::parse(version).unwrap()).unwrap(),
             UpdateCheck::Current
         );
         for bad in [
             value.replace("uploaded", "starter"),
+            with_extra.replace(r#""digest":"#, r#""unused":"#),
             value.replace("sha256:", "sha512:"),
             value.replace(target.platform, &format!("{}-arm64", target.platform)),
             // Only this platform's bundle: Linux is never offered the Windows ZIP.

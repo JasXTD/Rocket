@@ -110,8 +110,10 @@ manual recovery from the retained directories; this is not an unattended updater
   both must belong to root and be changeable by no one else. No replacement helper
   is installed automatically. This follows [curl's size-limit contract](https://curl.se/docs/manpage.html#--max-filesize).
 
-These checks trust the release hosted by the configured GitHub repository. A
-checksum is not a publisher signature; unsigned Rocket builds remain supported.
+Windows and Linux portable updates trust the configured GitHub repository.
+Publish the archive as a release asset. Rocket requires GitHub's SHA-256 and
+checks it before extraction. Anyone who controls the release can replace both
+the archive and its published checksum.
 On macOS, the additional Developer ID/notarization gate is mandatory; unsigned
 builds can check releases but cannot install them in place. The updater never
 executes a script downloaded in the archive.

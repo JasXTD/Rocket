@@ -352,16 +352,23 @@ fn apply_verified(path: &Path, verify: impl Fn(&Path, Option<rocket_git::app_upd
         plain(&target)?;
         plain(&stage)?;
         plain(&backup)?;
-        if backup.exists()
-            || inventory(&target, &token, None)? != old
-            || inventory(&stage, &token, None)? != new
-        {
+        if backup.exists() || inventory(&target, &token, None)? != old {
             return Err(error(
                 "Installation or prepared files changed. Nothing was replaced.",
             ));
         }
         let version = plan["version"].as_str().and_then(rocket_git::app_update::UpdateVersion::parse)
             .ok_or_else(|| error("Invalid update version."))?;
+        #[cfg(any(windows, target_os = "linux"))]
+        let staged_files = {
+            let current = rocket_git::app_update::UpdateVersion::parse(env!("CARGO_PKG_VERSION"))
+                .ok_or_else(|| error("Installed version is invalid."))?;
+            if version <= current { return Err(error("The update must be newer than the installed version.")); }
+            manifest(&stage, version, &token, None)?
+        };
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let staged_files = inventory(&stage, &token, None)?;
+        if staged_files != new { return Err(error("Prepared files changed. Nothing was replaced.")); }
         verify(&target, None, &token)?;
         verify(&stage, Some(version), &token)?;
         // Cancellation is accepted until the first rename. Once replacement starts,
@@ -377,8 +384,13 @@ fn apply_verified(path: &Path, verify: impl Fn(&Path, Option<rocket_git::app_upd
         installed_new = true;
         // Keep the complete old directory; never delete user files to recover.
         let executable = target.join(ENTRYPOINT);
+        #[cfg(not(any(windows, target_os = "linux")))]
         if digest(&executable, &token)? != new[ENTRYPOINT] {
             return Err(error("Installed executable changed before restart."));
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        if inventory(&target, &token, None)? != staged_files {
+            return Err(error("Installed files changed before restart."));
         }
         verify(&target, Some(version), &token)?;
         // Publish the receipt before the new process starts reading it.

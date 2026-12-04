@@ -249,13 +249,14 @@ pub(super) fn inventory(root: &Path, cancel: &CancellationToken, counter: FileCo
     })?;
     Ok(files.into_iter().map(|(name, _, _, hash)| (name, hash)).collect())
 }
-pub fn manifest(
+pub(super) fn manifest(
     bundle: &Path,
     version: UpdateVersion,
     cancel: &CancellationToken,
     counter: FileCounter<'_>,
 ) -> Result<BTreeMap<String, String>> {
-    let value = json_file(&bundle.join("rocket-update.json"))?;
+    let metadata = read(&bundle.join("rocket-update.json"), 4 * 1024 * 1024)?;
+    let value: Value = serde_json::from_slice(&metadata).map_err(|_| error("Update metadata is invalid."))?;
     #[cfg(target_os = "macos")]
     let app = bundle.join("Rocket.app");
     #[cfg(target_os = "macos")]
@@ -313,6 +314,10 @@ pub fn manifest(
         }
     }
     let actual = installed(bundle, cancel, counter)?;
+    #[cfg(any(windows, target_os = "linux"))]
+    if actual.get("rocket-update.json") != Some(&rocket_git::sha256_bytes(&metadata)?) {
+        return Err(error("Update manifest changed during verification."));
+    }
     #[cfg(target_os = "macos")]
     rocket_git::app_update::macos::verify_app(bundle, Some(version), cancel)?;
     let mut payload = actual.clone();
