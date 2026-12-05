@@ -27,6 +27,20 @@ function runBlocks(text) {
   return blocks;
 }
 
+// Read a job or step without including its siblings. Its own fields start at column zero.
+function workflowBlock(source, heading) {
+  const lines = source.split(/\r?\n/);
+  const start = lines.indexOf(heading);
+  assert.notEqual(start, -1, 'Missing workflow block ' + heading.trim());
+  const indent = heading.search(/\S/);
+  const body = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() && line.search(/\S/) <= indent) break;
+    body.push(line.slice(indent + 2));
+  }
+  return body.join('\n');
+}
+
 test('Agent security qualification uses public standard native runners and separates concurrent architectures', () => {
   const source=fs.readFileSync(path.join(root,'.github/workflows/macos-arm64.yml'),'utf8');
   assert.match(source,/if: \$\{\{ \(inputs\.checks != 'agent-security' && inputs\.checks != 'agent-mcp' && inputs\.checks != 'security-followups'\) \|\| github\.event\.repository\.private == false \}\}/);
@@ -42,17 +56,50 @@ test('Agent security qualification uses public standard native runners and separ
   assert(runner.includes('tee "$RUNNER_TEMP/rocket-macos-invocation.log"'),'Keep an allowed log artifact for early failures');
 });
 
-test('Release packages use public standard runners, independent architectures and reserved artifact time', () => {
-  const source=fs.readFileSync(path.join(root,'.github/workflows/macos-wasm-prototype.yml'),'utf8');
-  assert.equal((source.match(/if: \$\{\{ inputs\.checks != 'release-package' \|\| github\.event\.repository\.private == false \}\}/g)||[]).length,2);
-  assert.match(source,/runs-on: ubuntu-24\.04/);
-  assert.match(source,/runs-on: \$\{\{ inputs\.architecture == 'x64' && 'macos-15-intel' \|\| 'macos-15' \}\}/);
-  assert.match(source,/group: rocket-macos-wasm-\$\{\{ inputs\.architecture \}\}-\$\{\{ inputs\.checks \}\}/);
-  assert.match(source,/cancel-in-progress: false/);
-  assert.match(source,/inputs\.checks == 'release-package' && \(inputs\.architecture == 'x64' && 50 \|\| 30\)/);
-  assert.match(source,/inputs\.checks == 'release-package' && \(inputs\.architecture == 'x64' && 45 \|\| 25\)/);
-  assert.match(source,/if: \$\{\{ always\(\) && \(inputs\.checks == 'release-package' \|\| !cancelled\(\)\) \}\}\n        timeout-minutes: 2/);
-  assert.equal((source.match(/retention-days: 1/g)||[]).length,2);
+test('Release packages require a public repository and a successful Defender scan', () => {
+  const source = fs.readFileSync(path.join(root, '.github/workflows/macos-wasm-prototype.yml'), 'utf8');
+  const guest = workflowBlock(source, '  guest:');
+  const scan = workflowBlock(source, '  scan_git:');
+  const mac = workflowBlock(source, '  mac:');
+  const condition = block => block.match(/^if: \$\{\{ (.+) \}\}$/m)?.[1];
+
+  assert.equal(condition(guest), "inputs.checks != 'release-package' || github.event.repository.private == false");
+  assert.match(guest, /^runs-on: ubuntu-24\.04$/m);
+  assert.equal(condition(scan), "inputs.checks == 'release-package' && github.event.repository.private == false");
+  assert.match(scan, /^runs-on: windows-2025$/m);
+  const defender = workflowBlock(scan, '  - name: Verify and scan the pinned Git source with Microsoft Defender');
+  assert.match(defender, /^id: scan$/m);
+  assert.match(defender, /^run: \.\/tools\/windows\/Scan-MacReleaseGit\.ps1$/m);
+  assert.match(workflowBlock(scan, 'outputs:'), /^sha256: \$\{\{ steps\.scan\.outputs\.sha256 \}\}$/m);
+
+  assert.match(mac, /^needs: \[guest, scan_git\]$/m);
+  assert.equal(condition(mac), "!cancelled() && needs.guest.result == 'success' && " +
+    "(inputs.checks != 'release-package' || (github.event.repository.private == false && needs.scan_git.result == 'success'))");
+  const prepareGit = workflowBlock(mac, '  - name: Prepare a security-patched Git for native release tests');
+  assert.equal(condition(prepareGit), "inputs.checks == 'release-package'");
+  assert.match(prepareGit, /^  ROCKET_DEFENDER_SCANNED_GIT_SHA: \$\{\{ needs\.scan_git\.outputs\.sha256 \}\}$/m);
+  assert.match(prepareGit, /^run: bash tools\/macos\/select-release-git\.sh$/m);
+
+  const concurrency = workflowBlock(source, 'concurrency:');
+  assert.match(concurrency, /^group: rocket-macos-wasm-\$\{\{ inputs\.architecture \}\}-\$\{\{ inputs\.checks \}\}$/m);
+  assert.match(concurrency, /^cancel-in-progress: false$/m);
+  assert.match(mac, /^runs-on: \$\{\{ inputs\.architecture == 'x64' && 'macos-15-intel' \|\| 'macos-15' \}\}$/m);
+  assert.match(mac, /^timeout-minutes: \$\{\{ inputs\.checks == 'release-package' && \(inputs\.architecture == 'x64' && 50 \|\| 30\)/m);
+  const checks = workflowBlock(mac, '  - name: Run only the selected Lua checks');
+  assert.match(checks, /^timeout-minutes: \$\{\{ inputs\.checks == 'release-package' && \(inputs\.architecture == 'x64' && 45 \|\| 25\)/m);
+
+  const guestUpload = workflowBlock(guest, '  - name: Retain guest and build evidence');
+  const releaseUpload = workflowBlock(mac, '  - name: Retain release package and verification');
+  const diagnostics = workflowBlock(mac, '  - name: Retain native qualification results');
+  assert.equal(condition(releaseUpload), "success() && inputs.checks == 'release-package'");
+  assert.match(releaseUpload, /^  path: \$\{\{ runner\.temp \}\}\/release-artifact\/$/m);
+  assert.match(releaseUpload, /^  if-no-files-found: error$/m);
+  assert.equal(condition(diagnostics), "always() && inputs.checks != 'release-package' && !cancelled()");
+  assert.match(diagnostics, /^timeout-minutes: 2$/m);
+  for (const upload of [guestUpload, releaseUpload, diagnostics]) {
+    assert.match(upload, /^uses: actions\/upload-artifact@[a-f0-9]{40}\b/m);
+    assert.match(upload, /^  retention-days: 1$/m);
+  }
 });
 
 for (const [name, modes] of workflows) {
