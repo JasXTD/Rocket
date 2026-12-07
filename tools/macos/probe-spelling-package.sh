@@ -5,12 +5,25 @@ umask 077
 [[ ${ROCKET_MACOS_SANDBOX_DISPOSABLE_USER:-} == 1 && $(uname -m) == x86_64 && $(id -u) != 0 ]]
 out="$RUNNER_TEMP/rocket-spelling-package"
 mkdir -m 700 "$out"
+exec > >(tee "$out/preparation.log") 2>&1
+release=47455bba97325f1c93d5b50b6acf1b20be331fea
 archive=Rocket-0.92.8-macos-x64-preview.zip
 curl --proto '=https' --proto-redir '=https' -fsSL --max-time 180 \
   "https://github.com/JasXTD/Rocket/releases/download/v0.92.8/$archive" -o "$out/$archive"
 printf '%s  %s\n' 77bd8b89adfaac94413452106f83112cd2f85a500e533c90da55c9e53f874ad7 "$out/$archive" | shasum -a 256 --check --status
 ditto -x -k "$out/$archive" "$out/released"
-node tools/macos/bundle.cjs verify "$out/released/package"
+# Match the package's own notices and metadata, not this newer source tree.
+# The two first-party verifier scripts are unchanged between these revisions.
+git fetch --no-tags --depth=1 origin "$release"
+mkdir "$out/verifier"
+git archive "$release" tools/macos/bundle.cjs tools/macos/lua-helper.cjs Cargo.toml \
+  LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md \
+  runtime/fonts/noto-sans-cjk/2.004/LICENSE runtime/fonts/noto-sans-cjk/2.004/NOTICE \
+  runtime/fonts/noto-emoji/3.002/LICENSE runtime/fonts/noto-emoji/3.002/NOTICE > "$out/verifier.tar"
+tar -xf "$out/verifier.tar" -C "$out/verifier"
+cmp tools/macos/bundle.cjs "$out/verifier/tools/macos/bundle.cjs"
+cmp tools/macos/lua-helper.cjs "$out/verifier/tools/macos/lua-helper.cjs"
+node "$out/verifier/tools/macos/bundle.cjs" verify "$out/released/package"
 export ROCKET_MCP_EXE="$out/released/package/Rocket.app/Contents/MacOS/rocket-mcp"
 export ROCKET_MCP_RESULTS="$out/mcp"
 export ROCKET_SPELL_OBSERVER="$out/observer.dylib"
