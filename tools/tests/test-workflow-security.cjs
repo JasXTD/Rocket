@@ -91,12 +91,18 @@ test('Release packages require a public repository and a successful Defender sca
   const guestUpload = workflowBlock(guest, '  - name: Retain guest and build evidence');
   const releaseUpload = workflowBlock(mac, '  - name: Retain release package and verification');
   const diagnostics = workflowBlock(mac, '  - name: Retain native qualification results');
+  const failures = workflowBlock(mac, '  - name: Retain failed release diagnostics');
   assert.equal(condition(releaseUpload), "success() && inputs.checks == 'release-package'");
   assert.match(releaseUpload, /^  path: \$\{\{ runner\.temp \}\}\/release-artifact\/$/m);
   assert.match(releaseUpload, /^  if-no-files-found: error$/m);
   assert.equal(condition(diagnostics), "always() && inputs.checks != 'release-package' && !cancelled()");
   assert.match(diagnostics, /^timeout-minutes: 2$/m);
-  for (const upload of [guestUpload, releaseUpload, diagnostics]) {
+  assert.equal(condition(failures), "failure() && inputs.checks == 'release-package' && !cancelled()");
+  assert.match(failures, /^timeout-minutes: 2$/m);
+  assert.match(failures, /^  name: lua-mac-failure-/m);
+  assert.doesNotMatch(failures, /release-artifact|\.zip|\.wasm|\.key|\.keychain|cargo-home|root-target/);
+  assert.match(failures, /prototype-results\/evidence\/\*\.log/);
+  for (const upload of [guestUpload, releaseUpload, diagnostics, failures]) {
     assert.match(upload, /^uses: actions\/upload-artifact@[a-f0-9]{40}\b/m);
     assert.match(upload, /^  retention-days: 1$/m);
   }
