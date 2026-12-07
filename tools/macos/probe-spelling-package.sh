@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_OS:-} == macOS && ${GITHUB_REPOSITORY:-} == JasXTD/Rocket ]]
+[[ ${ROCKET_MACOS_SANDBOX_DISPOSABLE_USER:-} == 1 && $(uname -m) == x86_64 && $(id -u) != 0 ]]
+out="$RUNNER_TEMP/rocket-spelling-package"
+mkdir -m 700 "$out"
+archive=Rocket-0.92.8-macos-x64-preview.zip
+curl --proto '=https' --proto-redir '=https' -fsSL --max-time 180 \
+  "https://github.com/JasXTD/Rocket/releases/download/v0.92.8/$archive" -o "$out/$archive"
+printf '%s  %s\n' 77bd8b89adfaac94413452106f83112cd2f85a500e533c90da55c9e53f874ad7 "$out/$archive" | shasum -a 256 --check --status
+ditto -x -k "$out/$archive" "$out/released"
+node tools/macos/bundle.cjs verify "$out/released/package"
+export ROCKET_MCP_EXE="$out/released/package/Rocket.app/Contents/MacOS/rocket-mcp"
+export ROCKET_MCP_RESULTS="$out/mcp"
+export ROCKET_SPELL_OBSERVER="$out/observer.dylib"
+xcrun clang -arch x86_64 -mmacosx-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -Werror -dynamiclib -framework AppKit \
+  tools/tests/macos-spelling-observer.m -o "$ROCKET_SPELL_OBSERVER"
+codesign --force --sign - "$ROCKET_SPELL_OBSERVER"
+unset ROCKET_SPELL_TEST_MODE
+result=0
+for attempt in 1 2 3; do
+  # Same native menus, profile/Keychain and typing sequence as release acceptance.
+  # This explicit diagnostic mode stops before Lua or terminal execution.
+  node tools/tests/test-mcp-macos-package.cjs --spelling-diagnostic || result=1
+done
+exit "$result"

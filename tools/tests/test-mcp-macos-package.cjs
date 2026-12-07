@@ -3,6 +3,8 @@
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto'),net=require('node:net'),http=require('node:http'),assert=require('node:assert/strict');
 const {RocketHttpClient}=require('../mcp/mcp-http-client.cjs');
 assert.equal(process.platform,'darwin');assert(['arm64','x64'].includes(process.arch));
+const spellingOnly=process.argv[2]==='--spelling-diagnostic';assert(process.argv.length===2||(process.argv.length===3&&spellingOnly));
+if(spellingOnly){assert.equal(process.env.GITHUB_ACTIONS,'true');assert(process.env.ROCKET_SPELL_OBSERVER);}
 const exe=fs.realpathSync(process.env.ROCKET_MCP_EXE||''),out=path.resolve(process.env.ROCKET_MCP_RESULTS||'');
 assert(exe.endsWith('/Rocket.app/Contents/MacOS/rocket-mcp'),'Run the helper inside the verified app');
 fs.mkdirSync(out,{recursive:true});
@@ -85,7 +87,7 @@ async function run(){try{
  prepareKeychain();
  await new Promise(r=>server.listen(0,'127.0.0.1',r));fs.writeFileSync(path.join(root,'rocket-update-api'),'http://127.0.0.1:'+server.address().port);
  cp.execFileSync(exe,['--init-http',profile,root],{env,stdio:'pipe'});const port=net.createServer();await new Promise(r=>port.listen(0,'127.0.0.1',r));const number=port.address().port;await new Promise(r=>port.close(r));fs.writeFileSync(path.join(profile,'settings'),`ROCKET-MCP-1\n${number}\n${root}\n`);
- const fd=fs.openSync(path.join(root,'service.log'),'w');service=cp.spawn(exe,['--http-profile',profile],{env,stdio:['ignore','ignore',fd]});fs.closeSync(fd);client=new RocketHttpClient(profile);
+ const fd=fs.openSync(path.join(root,'service.log'),'w');if(spellingOnly){env.DYLD_INSERT_LIBRARIES=fs.realpathSync(process.env.ROCKET_SPELL_OBSERVER);env.ROCKET_SPELL_OBSERVE='1';} service=cp.spawn(exe,['--http-profile',profile],{env,stdio:['ignore','ignore',fd]});fs.closeSync(fd);client=new RocketHttpClient(profile);
  for(let n=0;;n++){try{assert.equal((await client.raw('GET','/health')).status,200);break}catch(e){if(n>150)throw e;await delay(100)}}
  await client.initialize();await client.tool('rocket_open',{path:repo});await settled();await resize(1180,620);
  await until(s=>s.native_menus?.length>60&&s.updates.startup_checked&&!s.updates.running,'native menu and startup check');assert.equal(metadata,1);
@@ -110,6 +112,7 @@ async function run(){try{
  },'native spelling results');assert(!state.spelling.failed);await capture('native-spelling');
  await type('commit-message','');await native('preferences');await click('pref-page-commit');await click('pref-spell-check');await click('dialog-submit');await until(s=>!s.spelling.ready&&!s.spelling.waiting,'spelling stopped');
  pass('Cocoa spelling checks actual commit input and stops cleanly without learning dictionary words');
+ if(spellingOnly){assert.deepEqual(fingerprint(),before);report.scope='spelling-diagnostic';report.passed=true;return;}
  await native('repository-playground');await until(()=>play()?.loaded&&control('int-play-run')?.enabled,'Lua scratch editor');await click('int-play-run');await until(()=>!play().busy&&play().has_preview,'bound Lua preview');assert.equal(play().error,null);assert(play().widget_ids.includes('increment'));await click('int-play-ui-increment');await until(()=>!play().busy&&play().text?.labels?.some(t=>t.includes('updated 1 times')),'Lua interaction');await capture('bound-lua-preview');
  await type('int-play-source','return function(ctx) return { view = ui.text("資料 Mac helper") } end');await click('int-play-run');await until(()=>!play().busy&&play().has_preview&&play().preview_current,'Unicode Lua preview');assert.equal(play().error,null);
  await type('int-play-source','return function( -- invalid');await click('int-play-run');await until(()=>!play().busy&&play().error,'Lua diagnostic');await capture('lua-error');
@@ -144,6 +147,7 @@ async function run(){try{
  const logs=fs.readdirSync(root).filter(n=>n.startsWith('mcp-logs-')).map(n=>path.join(root,n)).concat(path.join(profile,'logs')).filter(p=>fs.existsSync(p));
  const events=logs.flatMap(p=>fs.readdirSync(p).filter(n=>/^rocket(?:\.\d+)?\.jsonl$/.test(n)).flatMap(n=>fs.readFileSync(path.join(p,n),'utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)));
  report.events=events.length;if(!events.length||events.some(e=>e.dropped_before!==0)||JSON.stringify(events).includes('PRIVATE_MAC_')){report.passed=false;report.log_error='Missing, dropped or private diagnostic events';process.exitCode=1}
+ if(spellingOnly){const log=path.join(root,'service.log'),text=fs.existsSync(log)?fs.readFileSync(log,'utf8'):'';report.spelling_observer=text.includes('ROCKET_SPELL_OBSERVER_READY');report.native=text.split(/\r?\n/).filter(l=>l.startsWith('ROCKET_SPELL_TRACE ')).map(l=>JSON.parse(l.slice(19)));if(!report.spelling_observer){report.passed=false;process.exitCode=1;}}
  fs.writeFileSync(path.join(root,'result.json'),JSON.stringify(report,null,2));console.log('RESULT '+path.join(root,'result.json'));
 }}
 run().catch(e=>{console.error(e);process.exitCode=1});

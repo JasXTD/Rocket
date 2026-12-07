@@ -14,6 +14,7 @@ on:
         type: choice
         default: followups
         options:
+          - spelling-package-diagnostic
           - spelling-diagnostic
           - followups
           - platform
@@ -33,7 +34,7 @@ concurrency:
 jobs:
   build:
     # This qualification is authorized only on free public-repository runners.
-    if: ${{ inputs.checks != 'spelling-diagnostic' && ((inputs.checks != 'agent-security' && inputs.checks != 'agent-mcp' && inputs.checks != 'security-followups') || github.event.repository.private == false) }}
+    if: ${{ inputs.checks != 'spelling-diagnostic' && inputs.checks != 'spelling-package-diagnostic' && ((inputs.checks != 'agent-security' && inputs.checks != 'agent-mcp' && inputs.checks != 'security-followups') || github.event.repository.private == false) }}
     runs-on: ${{ inputs.architecture == 'x64' && 'macos-15-intel' || 'macos-15' }}
     # Native Intel cold compilation needs room for both tests and the MCP binary.
     timeout-minutes: ${{ inputs.checks == 'agent-mcp' && 40 || (inputs.checks == 'agent-security' || inputs.checks == 'security-followups') && 30 || 15 }}
@@ -136,5 +137,47 @@ jobs:
           path: |
             ${{ runner.temp }}/rocket-spelling-probe/*.json
             ${{ runner.temp }}/rocket-spelling-probe/*.log
+          if-no-files-found: error
+          retention-days: 1
+
+  spelling_git:
+    if: ${{ inputs.checks == 'spelling-package-diagnostic' && github.event.repository.private == false }}
+    runs-on: windows-2025
+    timeout-minutes: 8
+    outputs:
+      sha256: ${{ steps.scan.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify and scan the pinned Git source
+        id: scan
+        shell: pwsh
+        run: ./tools/windows/Scan-MacReleaseGit.ps1
+
+  spelling_package:
+    needs: spelling_git
+    if: ${{ inputs.checks == 'spelling-package-diagnostic' && github.event.repository.private == false }}
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    env:
+      ROCKET_MACOS_SANDBOX_DISPOSABLE_USER: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the scanned Git runtime
+        env:
+          ROCKET_DEFENDER_SCANNED_GIT_SHA: ${{ needs.spelling_git.outputs.sha256 }}
+        run: bash tools/macos/select-release-git.sh
+      - name: Observe spelling in the unchanged published app
+        timeout-minutes: 7
+        run: bash tools/macos/probe-spelling-package.sh
+      - name: Retain synthetic editor results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spelling-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rocket-spelling-package/mcp/*/result.json
           if-no-files-found: error
           retention-days: 1
