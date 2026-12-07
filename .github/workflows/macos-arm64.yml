@@ -14,6 +14,7 @@ on:
         type: choice
         default: followups
         options:
+          - spelling-diagnostic
           - followups
           - platform
           - sandbox
@@ -32,7 +33,7 @@ concurrency:
 jobs:
   build:
     # This qualification is authorized only on free public-repository runners.
-    if: ${{ (inputs.checks != 'agent-security' && inputs.checks != 'agent-mcp' && inputs.checks != 'security-followups') || github.event.repository.private == false }}
+    if: ${{ inputs.checks != 'spelling-diagnostic' && ((inputs.checks != 'agent-security' && inputs.checks != 'agent-mcp' && inputs.checks != 'security-followups') || github.event.repository.private == false) }}
     runs-on: ${{ inputs.architecture == 'x64' && 'macos-15-intel' || 'macos-15' }}
     # Native Intel cold compilation needs room for both tests and the MCP binary.
     timeout-minutes: ${{ inputs.checks == 'agent-mcp' && 40 || (inputs.checks == 'agent-security' || inputs.checks == 'security-followups') && 30 || 15 }}
@@ -114,3 +115,26 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
           compression-level: 0
+
+  spelling_probe:
+    if: ${{ inputs.checks == 'spelling-diagnostic' && github.event.repository.private == false }}
+    runs-on: macos-15-intel
+    timeout-minutes: 5
+    env:
+      ROCKET_MACOS_SANDBOX_DISPOSABLE_USER: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Observe cold native spelling calls
+        run: bash tools/macos/probe-spelling.sh
+      - name: Retain synthetic diagnostic results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spelling-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/rocket-spelling-probe/*.json
+            ${{ runner.temp }}/rocket-spelling-probe/*.log
+          if-no-files-found: error
+          retention-days: 1

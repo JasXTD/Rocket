@@ -67,7 +67,7 @@ static NSArray *observedFull(id self, SEL selector, NSString *text, NSRange rang
             if (orthography) *orthography = options[NSTextCheckingOrthographyKey];
         }
     }
-    if (inject) record(@{@"event":@"spell_confirmation", @"text_units":@(text.length), @"start":@(range.location),
+    record(@{@"event":@"spell_confirmation", @"text_units":@(text.length), @"start":@(range.location),
         @"same_document":@(tag == lastTag), @"spelling_only":@(types == NSTextCheckingTypeSpelling),
         @"language": [options[NSTextCheckingOrthographyKey] dominantLanguage] ?: @"",
         @"answered":@(results != nil), @"matches":@(results.count),
@@ -85,7 +85,7 @@ __attribute__((constructor)) static void install(void) {
         original = (void *)method_setImplementation(method, (IMP)observed);
         const char *mode = getenv("ROCKET_SPELL_TEST_MODE");
         inject = mode && !strcmp(mode, "availability-fixtures");
-        if (inject) {
+        {
             Method full = class_getInstanceMethod([NSSpellChecker class],
                 @selector(checkString:range:types:options:inSpellDocumentWithTag:orthography:wordCount:));
             if (!full) abort();
