@@ -5,6 +5,12 @@
 <h1 align="center">Rocket</h1>
 
 <p align="center">
+  <a href="https://apps.microsoft.com/store/detail/9N8DMN87HF0S?cid=DevShareMCLPCS">
+    <img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get GitRocket from the Microsoft Store" width="200">
+  </a>
+</p>
+
+<p align="center">
   <strong>A native Git client built in Rust.</strong><br>
   An open-source alternative to Fork and GitKraken for Windows, Linux and macOS.
 </p>
@@ -194,8 +200,8 @@ staged rename. [Full list of fixes](docs/releases/0.92.8.md#git-workflow-fixes)
   storage locations.
 - Choice of Git program (bundled, installed or custom), and commit identity globally or per
   repository.
-- In-app updates from [GitHub Releases](https://github.com/JasXTD/Rocket/releases), with the
-  previous version kept.
+- Standalone builds update from [GitHub Releases](https://github.com/JasXTD/Rocket/releases),
+  with the previous version kept. Microsoft Store installations use Windows-managed updates.
 - A JSON [CLI](CLI.md) for Git, hosting and reviewed composed workflows, plus a
   localhost [MCP service](tools/README.md#localhost-mcp) for UI automation.
 
@@ -221,10 +227,12 @@ translate or modify your repository.
 
 See [Current limits](#current-limits) for what still differs between platforms.
 
-Windows supports an [Inno Setup installer](docs/Windows-installer.md) and a portable
-ZIP. [MSIX packaging](docs/Windows-MSIX.md) adds a Microsoft Store option using the
-**GitRocket** identity. GitHub downloads are available as the Windows installer and
-portable ZIP. Store certification and distribution are separate.
+On Windows, install **GitRocket** from the
+[Microsoft Store](https://apps.microsoft.com/store/detail/9N8DMN87HF0S?cid=DevShareMCLPCS),
+or download the [Inno Setup installer](docs/Windows-installer.md) or portable ZIP
+from [GitHub Releases](https://github.com/JasXTD/Rocket/releases).
+The Store edition uses Windows-managed updates and a separate settings profile.
+See [Windows MSIX](docs/Windows-MSIX.md) for storage and uninstall behavior.
 
 ## Command-line interface
 
