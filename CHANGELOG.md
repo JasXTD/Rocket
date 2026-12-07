@@ -10,6 +10,17 @@ the About dialog, MCP server information and diagnostic session records. Update
 that value and this file together. Record observable changes and migration notes;
 keep detailed test evidence in `VALIDATION.md`.
 
+## 0.92.10 — Dependency security updates
+
+- Update serde_json to 1.0.157 across all three dependency graphs for
+  RUSTSEC-2026-0649 and RUSTSEC-2026-0650. Rocket does not enable the affected
+  `raw_value` feature; the update also protects future feature combinations.
+- Update the macOS Lua helper to Wasmtime/Pulley 50.0.4 and the matching
+  Cranelift 0.137.4 packages. Keep its fixed guest, memory and execution limits,
+  App Sandbox boundary and parent-exit cleanup.
+- Handle expected connection resets from the portable-update test's blocking
+  localhost proxy, so closing an update connection does not abort the test runner.
+
 ## 0.92.9 — Microsoft Store profile compatibility
 
 - The MSIX package uses Windows-managed file and registry redirection and requests

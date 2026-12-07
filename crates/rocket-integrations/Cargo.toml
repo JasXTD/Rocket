@@ -11,7 +11,7 @@ runtime = ["dep:mlua", "dep:mlua-sys", "dep:lua-src"]
 
 [dependencies]
 rocket-git = { path = "../rocket-git" }
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 mlua = { version = "=0.12.2", optional = true, default-features = false, features = ["lua55"] }
 # Build the one audited Lua version ourselves, using mlua's supported external
 # linking mode. This avoids bringing the unused LuaJIT source/build dependencies.

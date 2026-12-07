@@ -7119,7 +7119,7 @@ DEALINGS IN THE SOFTWARE.
 ########################################################################
 Kind: crate
 Name: serde_json
-Version: 1.0.151
+Version: 1.0.157
 License: MIT OR Apache-2.0
 Platforms: Windows, Linux, macOS
 Source: https://github.com/serde-rs/json

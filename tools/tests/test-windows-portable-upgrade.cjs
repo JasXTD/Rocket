@@ -120,7 +120,12 @@ async function serve() {
   });
   // A normal desktop checks for public updates on startup. Its inherited proxy
   // terminates that attempt locally. The fixture updater uses loopback directly.
-  server.on('connect', (_request, socket) => socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'));
+  server.on('connect', (_request, socket) => {
+    // This loopback proxy intentionally refuses startup update traffic. A client
+    // may reset the socket as it closes; other transport errors still fail.
+    socket.on('error', error => { if (error.code !== 'ECONNRESET') throw error; });
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port;
   Object.assign(env, {HTTP_PROXY: url, HTTPS_PROXY: url, ALL_PROXY: url, NO_PROXY: '127.0.0.1,localhost'});

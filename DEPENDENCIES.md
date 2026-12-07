@@ -1,5 +1,34 @@
 # Dependency review
 
+## JSON and macOS Lua security patches — 2026-12-07
+
+With the user's approval, Rocket pins serde_json 1.0.157 in all three lockfiles.
+The macOS Lua graph also pins Wasmtime/Pulley 50.0.4 and its matching Cranelift
+0.137.4 packages: 26 existing registry packages change version, with no new
+package names or system toolchain. `approved-crates.json` records the exact Mac
+versions and checksums.
+
+Official crates.io ownership and metadata, the maintainers' release tags and
+the archives' SHA-256 hashes were checked. The user reported a clean Malwarebytes
+scan of all 26 archives before extraction. Build scripts were reviewed for their
+code generation, compiler invocation and filesystem behavior; no network bootstrap
+or credential access was found. This is not an exhaustive compiler/VM audit.
+The serde_json MIT and Apache license texts are unchanged.
+
+The root dependency graph does not enable serde_json's `raw_value` feature,
+which is required for the two new JSON advisories. Separate bounded tests with
+that feature enabled reproduce both failures on 1.0.151 and pass on 1.0.157,
+alongside an ordinary Unicode JSON round trip. Production features are unchanged.
+The Mac worker still uses only its fixed reviewed guest, App Sandbox, Pulley,
+bounded memory/fuel and parent-exit cleanup. Windows/Linux retain native workers.
+
+The three-lockfile audit against official RustSec revision
+`3fb8d8a3cefedbe6f98a6ecea0b2af55080e800b` reports zero findings after these
+updates, without ignored advisories. This is a dated advisory check, not proof
+that every dependency is free of vulnerabilities. Sources:
+[serde_json fixes](https://github.com/serde-rs/json/releases/tag/v1.0.157),
+[Wasmtime fixes](https://github.com/bytecodealliance/wasmtime/releases/tag/v50.0.4).
+
 ## egui and eframe 0.37.0 — 2026-11-12
 
 With the user's approval ("Yes, download"), the interface moves from eframe/egui 0.36.2

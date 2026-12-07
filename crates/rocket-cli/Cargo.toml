@@ -10,7 +10,7 @@ description = "Rocket command-line Git client with a versioned JSON contract"
 [dependencies]
 rocket-git = { path = "../rocket-git" }
 # Already pinned, reviewed and used by Rocket UI/MCP. No parser dependency added.
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 
 [lints]
 workspace = true

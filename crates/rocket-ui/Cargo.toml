@@ -20,7 +20,7 @@ eframe = { version = "=0.37.0", default-features = false, features = ["clipboard
 # height; it adds no crate.
 egui = { version = "=0.37.0", default-features = false, features = ["experimental", "monochrome_emoji_fonts"] }
 unicode-segmentation = "=1.13.3"
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "tga", "webp"] }
 
 # Linux windows need winit's X11 and Wayland backends. eframe's own x11/wayland features

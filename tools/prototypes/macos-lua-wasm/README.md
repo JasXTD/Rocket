@@ -15,10 +15,12 @@ and the native VM are trusted, hash-reviewed build inputs.
 Dependencies were approved on 2026-11-09. All 127 archives matched their official
 SHA-256 hashes and the user reported a clean Malwarebytes scan before extraction.
 The standalone lockfile and `approved-crates.json` bind all 124 registry versions.
-The November 25 security update pins Wasmtime and Pulley 50.0.2 and Cranelift
-0.137.2. It changes 25 of those entries. The November 9 results below apply to
-the earlier pins. [Wasmtime 50.0.2 security fixes](https://github.com/bytecodealliance/wasmtime/releases/tag/v50.0.2)
-No system toolchain, root Cargo dependency or production package is changed.
+The December 7 security update pins Wasmtime and Pulley 50.0.4, Cranelift
+0.137.4 and serde_json 1.0.157. It changes 26 of those entries. The November 9
+results below apply to the earlier pins.
+[Wasmtime 50.0.4 security fixes](https://github.com/bytecodealliance/wasmtime/releases/tag/v50.0.4)
+The serde_json update also applies to the root workspace; Windows and Linux
+continue using their existing native Lua sandboxes. No system toolchain changes.
 
 The first build with stable Rust's prebuilt WASI std failed four Rust callback
 error paths. Rebuilding std with approved nightly-2026-11-08 and SDK 34's existing
