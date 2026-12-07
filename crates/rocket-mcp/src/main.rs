@@ -177,7 +177,7 @@ fn run() -> Result<(), String> {
                 ..Default::default()
             },
             Box::new(move |cc| {
-                let mut ui = Ui::new(&cc.egui_ctx, ui_policy, ui_shared, ui_queue, open, logs, ui_scope);
+                let mut ui = Ui::new(&cc.egui_ctx, ui_policy, ui_shared, ui_queue, open, logs, ui_scope)?;
                 if let Some(profile) = profile {
                     ui.app.mcp.set_profile(profile, true);
                 }

@@ -30,13 +30,18 @@ sideloaded compatibility package is updated by installing a newer signed MSIX;
 opening the Store does not turn it into a Store installation. Portable and
 existing Inno installations retain their current GitHub update behavior.
 
-The manifest disables AppData and registry write virtualization so Rocket and
-its Git tools keep using ordinary user state, shared with an existing portable
-installation. Settings, drafts, credentials and external repositories survive
-uninstall. This needs the `unvirtualizedResources` restricted capability as well
-as `runFullTrust`; Microsoft must approve these capabilities for the Store.
-Installation does not import, move or delete existing user data. Avoid using
-different Rocket versions against the same settings at the same time.
+Starting with 0.92.9, the manifest uses normal Windows AppData and registry write
+redirection and requests `runFullTrust` for desktop execution. Microsoft denied
+the previous `unvirtualizedResources` request. Rocket obtains the physical Store
+AppData path from Windows and keeps preferences, drafts, diagnostics, extension
+state and recovery data in that package's own profile. Helpers receive physical
+paths to files they need to access.
+
+Store updates retain that profile. Uninstalling the Store app removes its profile,
+including unsaved drafts and recovery files. Export any data you need before
+uninstalling. Repositories and existing SSH keys remain in their external user
+locations. Portable and Inno installations use their existing profile. The Store
+app starts with its own settings and does not migrate the portable profile.
 
 ## Build an unsigned package
 
@@ -50,14 +55,13 @@ product display name `GitRocket`. These public identity strings are not signing 
 
 ```powershell
 .\tools\Package-MSIX.ps1 `
-  -Archive '.\work\msix-portable\Rocket-0.92.6-windows-x64.zip' `
+  -Archive '.\work\msix-portable\Rocket-0.92.9-windows-x64.zip' `
   -ArchiveSha256 '<reviewed ZIP SHA-256>' `
   -MakeAppx '<Windows SDK>\x64\makeappx.exe' `
   -CompareLocalSshKeys
 ```
 
-Use a **new build including MSIX update detection**, not the previously published
-0.92.5 ZIP. For a local candidate without replacing published files:
+Use a build including the 0.92.9 Store profile changes. To prepare a local candidate:
 
 ```powershell
 .\tools\Package-Release.ps1 -Offline -OutputDirectory '.\work\msix-portable'
@@ -65,8 +69,8 @@ Use a **new build including MSIX update detection**, not the previously publishe
 
 The packager derives the Store version from the reviewed portable ZIP. It adds
 one to the Rocket major version, preserves minor and patch, and appends the
-Store-reserved zero. Rocket 0.92.6 produces MSIX 1.92.6.0, which upgrades
-1.92.5.0 under the same identity and publisher. An explicit `-PackageVersion`
+Store-reserved zero. Rocket 0.92.9 produces MSIX 1.92.9.0, which upgrades
+1.92.8.0 under the same identity and publisher. An explicit `-PackageVersion`
 must match. A disposable `-CompatibilityTest` identity can override it to
 exercise Windows package upgrades with the same Rocket build.
 
@@ -102,6 +106,8 @@ PFX, enable Developer Mode or change execution policy for this test.
 - `node --test tools/tests/test-installer-payload.cjs`: package privacy and paths.
 - `tools/tests/Test-MSIXSecurity.ps1` checks package integrity, deployment identity
   and certificate policy with disposable files and an in-memory trust store.
+- `tools/tests/Test-MSIXManifest.ps1` checks that the generated Store manifest
+  requests only desktop execution and keeps Windows write redirection enabled.
 - `node --test tools/tests/test-msix-installed-tools.cjs` checks which registered
   installation supplies the test executables.
 - `tools/tests/Test-InstallerInput.ps1 -ScriptPath tools/Package-MSIX.ps1`: metadata
@@ -123,8 +129,8 @@ and reports any registration or process that could not be cleaned up.
 
 Store certification, Partner Center identity/capability approval, production
 signing, and a fresh Windows 11 installation are separate acceptance steps.
-Maintainers can find the capability explanations, reviewer notes and restricted-use
-caveat for `unvirtualizedResources` in `docs/Microsoft-Store-submission.md` in
+Maintainers can find the capability explanation and reviewer notes in
+`docs/Microsoft-Store-submission.md` in
 the source checkout.
 
 Microsoft references: [package identity](https://learn.microsoft.com/en-us/windows/msix/detect-package-identity),

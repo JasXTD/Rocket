@@ -109,6 +109,11 @@ pub fn execute(
 fn output_folder() -> Result<PathBuf> {
     #[cfg(windows)]
     {
+        if let Some(root) = rocket_git::windows_package::data_directory()
+            .map_err(|source| Error::Io { action: "open private bisect output storage", source })?
+        {
+            return Ok(root.join("cli").join("bisect-output"));
+        }
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())

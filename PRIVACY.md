@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 18 November 2026
+Last updated: 7 December 2026
 
 Rocket is an open-source desktop Git client. Its Microsoft Store package is named
 **GitRocket**, with **TwinCatz** as the publisher. This policy covers the desktop
@@ -146,9 +146,12 @@ credentials and personal information before posting.
 
 Saved preferences, drafts, accounts, extension data and recovery files can remain
 until you remove or replace them. Closing Rocket is not a request to erase saved
-data. Uninstalling the Windows Inno or MSIX app deliberately retains settings and
-recovery data; deleting a portable app folder also does not clear a separate
-profile. Repositories and SSH keys are not removed by uninstalling Rocket.
+data. Uninstalling the Windows Inno app retains settings and recovery data;
+deleting a portable app folder also retains its separate profile. Starting with
+0.92.9, the MSIX app uses its own Windows-managed profile. Store updates preserve
+it, while uninstall removes its settings, drafts and recovery data. Export what
+you need before uninstalling. External repositories and existing SSH keys remain
+in their user locations.
 
 Use the account and extension controls to disconnect, forget or remove entries.
 To clear the whole local profile, close Rocket and its helpers, review and back

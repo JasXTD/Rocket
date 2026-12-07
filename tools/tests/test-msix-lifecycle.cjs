@@ -7,7 +7,7 @@ const {RocketHttpClient}=require('../mcp/mcp-http-client.cjs');
 const {readDraftPayload}=require('./state-fixture.cjs');
 const {installedTools}=require('./msix-installed-tools.cjs');
 assert.equal(process.platform,'win32');
-const [firstRecord,secondRecord,signingRecord]=process.argv.slice(2);
+const [firstRecord,secondRecord,signingRecord,setupDirectory='target/release',fixtureDirectory='work/msix-fixtures']=process.argv.slice(2);
 assert(firstRecord&&secondRecord&&signingRecord,'Supply two MSIX build records and the disposable signing record');
 const first=JSON.parse(fs.readFileSync(firstRecord)),second=JSON.parse(fs.readFileSync(secondRecord));
 assert(first.compatibilityTest&&second.compatibilityTest);assert.equal(first.identity,second.identity);
@@ -15,18 +15,29 @@ assert.match(first.identity,/^Rocket\.CompatibilityTest\.[a-f0-9]{12}$/);
 assert.notEqual(first.packageVersion,second.packageVersion);
 const id=first.identity.split('.').at(-1),pwsh='C:/Program Files/PowerShell/7/pwsh.exe';
 const runId=id+'-'+require('node:crypto').randomBytes(4).toString('hex');
-const root=path.join(process.env.LOCALAPPDATA,'Rocket-MSIX-Tests',runId);
+const root=path.resolve(fixtureDirectory,runId);
 assert(!fs.existsSync(root),'Refusing to reuse test data');
 const repo=path.join(root,'資料 repository'),profile=path.join(root,'profile'),ssh=path.join(root,'ssh-home');
-const evidence=path.resolve('tools/maintenance/msix-20261117',runId);fs.mkdirSync(evidence,{recursive:true});
+const evidence=path.resolve('tools/maintenance/store-virtualization-20261207',runId);fs.mkdirSync(evidence,{recursive:true});
 for(const dir of [repo,profile,ssh,path.join(root,'template')])fs.mkdirSync(dir,{recursive:true});
 for(const n of ['global','system'])fs.writeFileSync(path.join(root,n),'');
 fs.writeFileSync(path.join(root,'rocket-private-state'),'synthetic-content-only-v1\n');
 const env={...process.env};for(const k of Object.keys(env))if(/^(GIT_|SSH_|GH_TOKEN$|GITHUB_TOKEN$)|_PROXY$/i.test(k))delete env[k];
 Object.assign(env,{GIT_CONFIG_GLOBAL:path.join(root,'global'),GIT_CONFIG_SYSTEM:path.join(root,'system'),GIT_CONFIG_NOSYSTEM:'1',GIT_ALLOW_PROTOCOL:'file',GIT_TEMPLATE_DIR:path.join(root,'template'),GIT_TERMINAL_PROMPT:'0'});
 const run=(exe,args,options={})=>cp.execFileSync(exe,args,{env,windowsHide:true,encoding:'utf8',timeout:180000,maxBuffer:4*1024*1024,...options});
+// Windows can refuse direct execution from WindowsApps without package
+// activation. Only setup uses our matching verified build; UI operations still
+// execute Git from the registered, activated MSIX installation.
+const setup={git:path.resolve(setupDirectory,'git/2.56.1.windows.1/cmd/git.exe'),mcp:path.resolve(setupDirectory,'rocket-mcp.exe')};
+for(const file of Object.values(setup)){
+  const name='app/'+path.relative(path.resolve(setupDirectory),file).replaceAll('\\','/');
+  assert.equal(f.sha(fs.readFileSync(file)),first.inventory.find(entry=>entry.path===name)?.sha256,'Setup binary differs from the reviewed package: '+name);
+}
 const host=path.join(__dirname,'MSIX-TestHost.ps1');
-function operation(action,record=firstRecord,extra=[]){return run(pwsh,['-NoProfile','-File',host,'-Action',action,'-Record',path.resolve(record),'-SigningRecord',path.resolve(signingRecord),...extra]).trim()}
+function operation(action,record=firstRecord,extra=[]){
+  console.log('CHECK MSIX '+action);
+  return run(pwsh,['-NoProfile','-File',host,'-Action',action,'-Record',path.resolve(record),'-SigningRecord',path.resolve(signingRecord),...extra]).trim();
+}
 function inspect(){const raw=operation('Inspect');return raw?JSON.parse(raw):[]}
 function prepareRepository(gitExe){
   const git=(...args)=>run(gitExe,['-C',repo,...args]).trimEnd();
@@ -43,7 +54,7 @@ function personal(){const result={};for(const dir of [path.join(process.env.USER
   const visit=p=>{const st=fs.lstatSync(p);if(st.isSymbolicLink())return;if(st.isDirectory()){for(const n of fs.readdirSync(p))visit(path.join(p,n))}else if(st.isFile())result[p]=f.sha(fs.readFileSync(p))};visit(dir);
 }return result}
 const personalBefore=personal(),protectedBefore={keys:f.inventory(ssh)};
-let client,state,servicePid,api,requests=0,owned=false;
+let client,state,servicePid,api,storage,packageData,requests=0,owned=false;
 const report={schema:1,passed:false,root,identity:first.identity,cases:[]};
 const pass=s=>{report.cases.push(s);console.log('PASS '+s)},delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function wait(fn,label,ms=60000){const end=performance.now()+ms;while(!await fn()){assert(performance.now()<end,label+' timeout');await delay(80)}}
@@ -54,7 +65,14 @@ async function stable(){let prev='',n=0;await stateUntil(s=>{const text=JSON.str
 async function click(id){await stable();assert(control(id)?.enabled,'Missing/disabled '+id);await client.tool('rocket_click',{target:id,expected_tab:state.active_tab});await settle()}
 async function type(id,text){await client.tool('rocket_type',{target:id,text,expected_tab:state.active_tab});await settle()}
 async function capture(name){const r=await client.tool('rocket_capture');const img=r.content.find(c=>c.type==='image');assert(img);fs.writeFileSync(path.join(evidence,name+'.png'),Buffer.from(img.data,'base64'))}
-function unchanged(){assert.deepEqual(f.inventory(repo),protectedBefore.repo);assert.deepEqual(f.inventory(ssh),protectedBefore.keys);assert.deepEqual(personal(),personalBefore)}
+function unchanged(){
+  assert.deepEqual(f.inventory(repo),protectedBefore.repo);
+  assert.deepEqual(f.inventory(ssh),protectedBefore.keys);
+  const now=personal(),names=new Set([...Object.keys(now),...Object.keys(personalBefore)]);
+  const changed=[...names].filter(name=>now[name]!==personalBefore[name]);
+  // Never render the user's credential filenames or hashes in assertion output.
+  assert.equal(changed.length,0,'Existing user profile or SSH files changed');
+}
 async function start(packageVersion=first.packageVersion){
   servicePid=Number(operation('Activate',firstRecord,['-Profile',profile]));assert(servicePid>0);
   client=new RocketHttpClient(profile);await wait(async()=>{try{return(await client.raw('GET','/health')).status===200}catch{return false}},'Activated MCP host');
@@ -63,6 +81,12 @@ async function start(packageVersion=first.packageVersion){
   assert.equal(state.updates.status,'windows_managed','Native process did not have MSIX identity');assert.equal(state.updates.enabled,false);
   assert(state.git_settings.active_executable.toLowerCase().includes('windowsapps'),'Git was not loaded from the installed MSIX');
   assert(state.git_settings.active_executable.includes('_'+packageVersion+'_'),'Activation did not use the expected installed package version');
+  assert.equal(typeof state.storage_directory,'string','Missing installed Store profile');
+  const actualStorage=path.resolve(state.storage_directory);
+  assert(actualStorage.toLowerCase().startsWith(packageData.toLowerCase()+path.sep),'Settings escaped the Windows package profile');
+  if(storage)assert.equal(actualStorage,storage,'Package upgrade changed the profile location');
+  storage=actualStorage;
+  assert(!storage.toLowerCase().startsWith(path.join(process.env.LOCALAPPDATA,'Rocket').toLowerCase()+path.sep));
 }
 async function close(){
   if(client){
@@ -81,13 +105,24 @@ async function close(){
   api=http.createServer((q,r)=>{requests++;r.writeHead(500);r.end('Unexpected updater request')});await new Promise(r=>api.listen(0,'127.0.0.1',r));
   fs.writeFileSync(path.join(root,'rocket-update-api'),'http://127.0.0.1:'+api.address().port+'\n');
   operation('Install');owned=true;
+  packageData=path.join(process.env.LOCALAPPDATA,'Packages',[inspect()].flat()[0].PackageFamilyName);
   const tools=installedTools(inspect(),first);
-  prepareRepository(tools.git);
+  prepareRepository(setup.git);
   protectedBefore.repo=f.inventory(repo);
-  run(tools.mcp,['--init-http',profile,root]);
+  run(setup.mcp,['--init-http',profile,root]);
   const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
   fs.writeFileSync(path.join(profile,'settings'),`ROCKET-MCP-1\n${port}\n${root}\n`);
-  await start();pass('Signed package installs and activates its MCP host with real Windows package identity and bundled Git');
+  await start();pass('Signed package activates with Windows identity, bundled Git and a separate physical Store profile');
+  const statusBefore=run(setup.git,['-C',repo,'status','--porcelain=v1','-z']);
+  await click('view-changes');await click('stage-all');
+  assert(run(setup.git,['-C',repo,'diff','--cached','--name-only']).includes('untracked.md'));
+  await click('unstage-all');
+  assert.equal(run(setup.git,['-C',repo,'status','--porcelain=v1','-z']),statusBefore);
+  const afterStaging=f.inventory(repo);
+  const withoutStageData=inventory=>Object.fromEntries(Object.entries(inventory).filter(([name])=>name!=='.git/index'&&!name.startsWith('.git/objects/')));
+  assert.deepEqual(withoutStageData(afterStaging),withoutStageData(protectedBefore.repo));
+  protectedBefore.repo=afterStaging;unchanged();
+  pass('Packaged Git stages and unstages external files while preserving the dirty Unicode repository');
   await click('menu-help');await click('help-updates');await stateUntil(s=>s.updates.open);assert(control('update-store')?.enabled);assert(!control('update-download'));assert(!control('update-install'));
   await click('update-store');assert(state.github.opened_urls.includes('ms-windows-store://downloadsandupdates'));
   await client.tool('rocket_resize',{width:780,height:620});await stable();for(const id of ['update-store','update-close','update-later']){const r=control(id);assert(r?.enabled);assert(r.rect.every(Number.isFinite));const [w,h]=state.viewport;assert(r.rect[0]>=0&&r.rect[1]>=0&&r.rect[2]<=w&&r.rect[3]<=h,'Control outside compact window: '+id);}
@@ -101,12 +136,25 @@ async function close(){
   await stateUntil(s=>!s.integrations.playground.busy&&(s.integrations.playground.has_preview||s.integrations.playground.error));
   assert(!state.integrations.playground.error,state.integrations.playground.error);assert(state.integrations.playground.text.labels.includes('MSIX_LUA_OK'));
   pass('Packaged Lua helper runs inside the existing AppContainer sandbox');
+  await type('int-play-source',"return function() local s=string.rep('a',6*1024*1024); for i=1,100 do s=s:gsub('a','a') end; return ui.text('done') end");
+  await client.tool('rocket_click',{target:'int-play-run',expected_tab:state.active_tab});
+  await stateUntil(s=>s.integrations.playground.busy&&!s.input_pending);
+  const cancelAt=performance.now();
+  await client.tool('rocket_click',{target:'int-play-cancel',expected_tab:state.active_tab});
+  await stateUntil(s=>!s.integrations.playground.busy&&!s.input_pending);
+  report.luaCancelMilliseconds=performance.now()-cancelAt;
+  assert(state.integrations.playground.has_preview);
+  await type('int-play-source',"return function() return ui.text('MSIX_LUA_RECOVERED') end");await click('int-play-run');
+  await stateUntil(s=>!s.integrations.playground.busy);
+  assert(!state.integrations.playground.error,state.integrations.playground.error);
+  assert(state.integrations.playground.text.labels.includes('MSIX_LUA_RECOVERED'));
+  pass('Packaged Lua cancellation stops the worker and a subsequent run succeeds with write redirection enabled');
   await click('view-changes');await click('menu-terminal');await click('terminal-new');await stateUntil(s=>s.terminal.running&&s.terminal.tail.includes('PS '));const shellPid=state.terminal.pid;
   await type('terminal-command',"Write-Output ('ROCKET_' + 'TERMINAL_OK')");await click('terminal-send');await stateUntil(s=>s.terminal.tail.includes('ROCKET_TERMINAL_OK'));assert.equal(state.terminal.pid,shellPid);
   await capture('packaged-terminal');await close();unchanged();
-  assert(readDraftPayload(path.join(root,'rocket-ui-state')).includes(Buffer.from('MSIX saved draft 日本語')));
-  pass('Terminal helper works and real drafts/preferences persist outside package virtualization');
-  const saved=f.inventory(path.join(root,'rocket-ui-state'));
+  assert(readDraftPayload(storage).includes(Buffer.from('MSIX saved draft 日本語')));
+  pass('Terminal helper works and drafts/preferences persist inside the physical Windows Store profile');
+  const saved=f.inventory(storage);
   const signed=path.join(path.dirname(secondRecord),'compatibility-signed.msix'),bad=path.join(evidence,'corrupted.msix');
   // Target the signature rather than an arbitrary payload block, which Windows
   // may reconstruct/reuse from the already installed version during an update.
@@ -118,11 +166,20 @@ async function close(){
   ].join('\n')]);
   fs.writeFileSync(path.join(evidence,'corrupted-rejection.log'),operation('ExpectRejection',secondRecord,['-Candidate',bad]));assert.equal([inspect()].flat()[0].Version,first.packageVersion);unchanged();
   pass('Corrupted upgrade is refused and the installed version and local data remain intact');
-  operation('Install',secondRecord);assert.equal([inspect()].flat()[0].Version,second.packageVersion);assert.deepEqual(f.inventory(path.join(root,'rocket-ui-state')),saved);
-  await start(second.packageVersion);assert.equal(state.preferences.row_height,29);assert(state.tabs[0].draft_present);await close();unchanged();pass('MSIX upgrade launches the new package version and preserves draft, preferences, dirty Unicode repository and disposable SSH key');
-  const afterUpgrade=f.inventory(path.join(root,'rocket-ui-state'));operation('Uninstall');owned=false;
-  assert.equal([inspect()].flat().filter(Boolean).length,0);assert.deepEqual(f.inventory(path.join(root,'rocket-ui-state')),afterUpgrade);unchanged();
-  pass('Uninstall removes only the package; AppData settings/draft, repositories, SSH files and existing user data survive');
+  operation('Install',secondRecord);assert.equal([inspect()].flat()[0].Version,second.packageVersion);assert.deepEqual(f.inventory(storage),saved);
+  await start(second.packageVersion);assert.equal(state.preferences.row_height,29);assert(state.tabs[0].draft_present);
+  await click('menu-view');await click('view-goto');await click('goto-integrations');
+  if(!state.integrations.playground.open){if(!control('int-open-playground'))await click('int-developer');await click('int-open-playground')}
+  await stateUntil(s=>s.integrations.playground.loaded&&!s.integrations.playground.busy);
+  await type('int-play-source',"return function() return ui.text('MSIX_UPGRADE_LUA_OK') end");await click('int-play-run');
+  await stateUntil(s=>!s.integrations.playground.busy);
+  assert(!state.integrations.playground.error,state.integrations.playground.error);
+  assert(state.integrations.playground.text.labels.includes('MSIX_UPGRADE_LUA_OK'));
+  await close();unchanged();pass('MSIX upgrade launches the new package and Lua worker while preserving draft, preferences, dirty Unicode repository and disposable SSH key');
+  operation('Uninstall');owned=false;
+  assert.equal([inspect()].flat().filter(Boolean).length,0);
+  await wait(()=>!fs.existsSync(path.dirname(storage)),'Windows removes the Store profile');unchanged();
+  pass('Uninstall removes the Store profile and preserves external repositories, SSH files and the portable user profile');
   report.passed=true;
  }catch(e){report.error=e.message;if(state?.startup_error)report.startupError=state.startup_error;if(state?.integrations?.playground?.error)report.luaError=state.integrations.playground.error;console.error(e);console.error('Evidence: '+evidence);process.exitCode=1}
  finally{

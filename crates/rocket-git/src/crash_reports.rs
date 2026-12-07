@@ -320,7 +320,9 @@ impl Runtime {
 
 pub fn default_directory() -> io::Result<PathBuf> {
     #[cfg(windows)]
-    let directory = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Rocket/crashes"));
+    let directory = crate::windows_package::data_directory()?
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Rocket")))
+        .map(|p| p.join("crashes"));
     #[cfg(not(windows))]
     let directory = Some(crate::local_storage::directory()?.join("crashes"));
     directory

@@ -173,14 +173,15 @@ impl Ui {
         open: Request,
         logs: PathBuf,
         scope: rocket_git::TransportScope,
-    ) -> Self {
+    ) -> std::io::Result<Self> {
         let path = PathBuf::from(open.args["path"].as_str().unwrap());
         *shared.context.lock().unwrap() = Some(ctx.clone());
         shared.window.store(2, Ordering::Release);
-        let storage = path
-            .parent()
-            .expect("fixture parent")
-            .join("rocket-ui-state");
+        let storage = rocket_git::windows_package::data_directory()?
+            .map(|root| root.join("mcp-fixture-state"))
+            .unwrap_or_else(|| {
+                path.parent().expect("fixture parent").join("rocket-ui-state")
+            });
         let mut app = Rocket::with_storage_scoped(ctx, vec![path.clone()], logs, storage.clone(), Some(scope));
         *shared.diagnostics.lock().unwrap() = app.backend.as_ref().map(|b| b.log.clone());
         open.ticket.timing.mark(Phase::Ui);
@@ -227,7 +228,7 @@ impl Ui {
         app.auto_fetch.test_interval = policy.auto_fetch_fixture();
         app.auto_fetch.blocked = app.auto_fetch.test_interval.is_none();
         app.opened_urls = Some(Vec::new());
-        Self {
+        Ok(Self {
             app,
             policy,
             shared,
@@ -245,7 +246,7 @@ impl Ui {
             shots: Shots::default(),
             viewport: [0.0, 0.0],
             first_presentation: None,
-        }
+        })
     }
     fn scope_ok(&self) -> bool {
         self.app
@@ -344,6 +345,7 @@ impl Ui {
         state["spelling"] = self.app.spelling_status();
         if self.policy.private_state_allowed() {
             state["integrations"]["playground"]["text"] = self.app.integrations.playground.private_snapshot();
+            state["storage_directory"] = json!(self.app.state_directory);
         }
         state["input_validation"] = self
             .input

@@ -154,14 +154,11 @@ $manifest=@"
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
- xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
- IgnorableNamespaces="uap desktop6 rescap">
+ IgnorableNamespaces="uap rescap">
   <Identity Name="$(Xml $IdentityName)" Publisher="$(Xml $Publisher)" Version="$(Xml $PackageVersion)" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>$display</DisplayName><PublisherDisplayName>$(Xml $PublisherDisplayName)</PublisherDisplayName><Logo>Assets\Logo50.png</Logo>
-    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
-    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
   </Properties>
   <Resources><Resource Language="en-US" /></Resources>
   <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
@@ -171,7 +168,7 @@ $manifest=@"
     </Application>
 $testApplication
   </Applications>
-  <Capabilities><rescap:Capability Name="runFullTrust" /><rescap:Capability Name="unvirtualizedResources" /></Capabilities>
+  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
 </Package>
 "@
 Write-GeneratedFile 'AppxManifest.xml' ([Text.Encoding]::UTF8.GetBytes($manifest))

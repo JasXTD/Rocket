@@ -182,6 +182,7 @@ impl Fixture {
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GIT_CONFIG_COUNT", "0")
             .env("ROCKET_LOG_DIR", self.root.join("logs"))
+            .env("LOCALAPPDATA", self.root.join("local"))
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
@@ -672,7 +673,10 @@ fn missing_repository_logging_failure_and_identity_failure_are_json() {
     fs::write(&badlog, b"preserve").unwrap();
     f.init();
     let result = f.cli(&["--log-dir", badlog.to_str().unwrap(), "status"], 0);
-    assert_eq!(result["warnings"][0]["code"], "diagnostics_unavailable");
+    let mut warnings: Vec<_> = result["warnings"].as_array().unwrap().iter()
+        .map(|warning| warning["code"].as_str().unwrap()).collect();
+    warnings.sort_unstable();
+    assert_eq!(warnings, ["crash_capture_unavailable", "diagnostics_unavailable"]);
     assert_eq!(fs::read(&badlog).unwrap(), b"preserve");
     f.g(&["config", "--unset", "user.email"]);
     f.g(&["config", "user.useConfigOnly", "true"]);

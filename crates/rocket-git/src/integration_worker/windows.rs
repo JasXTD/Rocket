@@ -541,7 +541,18 @@ impl Stage {
             descriptor: descriptor.0,
             inherit: 0,
         };
-        let directory = std::env::temp_dir().join(format!("rocket-lua-{nonce}"));
+        // The bridge runs outside package context. Give it the physical package
+        // path so it can open the same hash-locked bytes with virtualization on.
+        let temporary = match crate::windows_package::data_directory()? {
+            Some(root) => {
+                let temporary = root.join("tmp");
+                local_path(&temporary)?;
+                fs::create_dir_all(&temporary)?;
+                temporary
+            }
+            None => std::env::temp_dir(),
+        };
+        let directory = temporary.join(format!("rocket-lua-{nonce}"));
         local_path(&directory)?;
         let encoded = wide(directory.as_os_str())?;
         // SAFETY: fresh random path and explicit DACL; existing paths cause failure.

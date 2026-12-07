@@ -35,7 +35,9 @@ fn log_directory(options: &Options) -> io::Result<PathBuf> {
         None => {
             #[cfg(windows)]
             {
-                std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Rocket/logs/cli"))
+                rocket_git::windows_package::data_directory()?
+                    .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Rocket")))
+                    .map(|p| p.join("logs/cli"))
                     .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "log directory unavailable"))?
             }
             #[cfg(not(windows))]

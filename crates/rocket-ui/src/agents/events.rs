@@ -430,13 +430,17 @@ impl Bridge {
             }
             Provider::Copilot => {
                 #[cfg(windows)]
-                let root = std::env::var_os("LOCALAPPDATA")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .ok_or_else(|| {
-                        io::Error::other("Private local application storage is unavailable")
-                    })?
-                    .join("Rocket/agent-events");
+                let root = match rocket_git::windows_package::data_directory()? {
+                    Some(root) => root,
+                    None => std::env::var_os("LOCALAPPDATA")
+                        .map(PathBuf::from)
+                        .filter(|p| p.is_absolute())
+                        .ok_or_else(|| {
+                            io::Error::other("Private local application storage is unavailable")
+                        })?
+                        .join("Rocket"),
+                }
+                .join("agent-events");
                 #[cfg(not(windows))]
                 let root = rocket_git::local_storage::directory()?.join("agent-events");
                 #[cfg(windows)]

@@ -10,6 +10,14 @@ the About dialog, MCP server information and diagnostic session records. Update
 that value and this file together. Record observable changes and migration notes;
 keep detailed test evidence in `VALIDATION.md`.
 
+## 0.92.9 — Microsoft Store profile compatibility
+
+- The MSIX package uses Windows-managed file and registry redirection and requests
+  only `runFullTrust`. Store settings, drafts, diagnostics and recovery data use a
+  separate profile, retained across updates and removed on Store uninstall.
+- Lua's isolated worker and Copilot's activity hooks receive the physical Store
+  paths so external helpers can read their reviewed files with redirection enabled.
+
 ## 0.92.8 — Live Code Map and more reliable Git workflows
 
 Three Git workflow reviews contributed 26 fixes in this version. The [release notes](docs/releases/0.92.8.md#git-workflow-fixes) list each fix and include downloads and platform requirements.

@@ -901,10 +901,14 @@ pub struct Rocket {
 impl Rocket {
     pub fn new(ctx: &Context, paths: Vec<PathBuf>) -> std::io::Result<Self> {
         #[cfg(windows)]
-        let log_path = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Rocket/logs");
+        let log_path = rocket_git::windows_package::data_directory()?
+            .unwrap_or_else(|| {
+                std::env::var_os("LOCALAPPDATA")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("Rocket")
+            })
+            .join("logs");
         #[cfg(not(windows))]
         let log_path = rocket_git::local_storage::directory()?.join("logs");
         let state_path = log_path.parent().expect("Rocket directory").join("state");
