@@ -7,13 +7,16 @@ Portable and existing Inno installations check public releases from
 starts. The request runs in the background. There is no periodic check or silent
 installation. Use **Help → Check for Updates** for another check.
 
-An MSIX installation uses Windows-managed updates instead. **Help → Check for
-Updates** offers Microsoft Store's update page; Rocket does not download or swap
-portable ZIPs in that installation. Sideloaded test MSIX packages require a newer
-signed package with the same identity. This does not affect your repositories or
-settings. MSIX compatibility packaging is not yet a published Store release.
+[GitRocket from Microsoft Store](https://apps.microsoft.com/store/detail/9N8DMN87HF0S?cid=DevShareMCLPCS) uses
+Windows-managed updates instead. **Help → Check for Updates** offers Microsoft
+Store's update page; Rocket does not download or swap portable ZIPs in that
+installation. Updates preserve the separate Store profile. Uninstalling the Store
+app removes that profile, including drafts and recovery files, so export anything
+you need first. External repositories and existing SSH keys stay in place.
+Sideloaded test MSIX packages require a newer signed package with the same identity.
 
-The 0.92.8 packages are also available for manual download from GitHub Releases.
+The [0.92.10 portable packages](https://github.com/JasXTD/Rocket/releases/tag/v0.92.10)
+are also available for manual download from GitHub Releases.
 The Mac preview ZIP cannot be installed through the updater because Developer ID
 signing and notarization are still pending.
 

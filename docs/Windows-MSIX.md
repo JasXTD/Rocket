@@ -1,9 +1,10 @@
 # Windows MSIX packaging
 
-MSIX adds a Microsoft Store distribution option alongside the
-[Inno Setup installer](Windows-installer.md) and portable ZIP. All three build
-routes remain supported. This work is local compatibility preparation; it does
-not publish a Microsoft Store listing or remove the 0.92.5 installer.
+[GitRocket is available from Microsoft Store](https://apps.microsoft.com/store/detail/9N8DMN87HF0S?cid=DevShareMCLPCS).
+Starting with 0.92.9, the Store is the Windows installer channel; the optional
+[portable ZIP](https://github.com/JasXTD/Rocket/releases/tag/v0.92.10) remains
+available. Older [Inno installers and their update support](Windows-installer.md)
+are retained. Local MSIX packaging does not submit or publish a Store update.
 
 ## What changes for an installed app
 

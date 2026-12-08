@@ -12,6 +12,10 @@ keep detailed test evidence in `VALIDATION.md`.
 
 ## 0.92.10 — Dependency security updates
 
+- Fix false clean results when the macOS spelling service times out. Inconclusive
+  empty fallback replies stay unavailable; refocusing retries the unchanged draft.
+  Native service-timeout recovery and nine focused bridge regressions were tested.
+
 - Update serde_json to 1.0.157 across all three dependency graphs for
   RUSTSEC-2026-0649 and RUSTSEC-2026-0650. Rocket does not enable the affected
   `raw_value` feature; the update also protects future feature combinations.

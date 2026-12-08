@@ -1,11 +1,14 @@
-# Windows installer
+# Legacy Windows installer
 
-Rocket keeps the portable ZIP. The optional Inno Setup package wraps the same
-verified files; it does not download Git or another runtime during installation.
-Download Setup or the portable ZIP from [GitHub Releases](https://github.com/JasXTD/Rocket/releases/tag/v0.92.8).
+Starting with 0.92.9, install GitRocket from [Microsoft Store](https://apps.microsoft.com/store/detail/9N8DMN87HF0S?cid=DevShareMCLPCS).
+The [portable ZIP](https://github.com/JasXTD/Rocket/releases/tag/v0.92.10) remains
+available. No new Inno Setup installer is published for this release. See
+[Windows MSIX](Windows-MSIX.md) for the Store profile and uninstall behavior.
 
-[MSIX packaging](Windows-MSIX.md) provides a separate Microsoft Store option
-under the GitRocket identity. It does not replace this installer or the ZIP.
+Earlier [Inno installers](https://github.com/JasXTD/Rocket/releases/tag/v0.92.8)
+remain available. Existing installations keep their ZIP-based update support.
+The following describes that legacy installer and its retained build tools; it
+wraps verified files without downloading Git or another runtime during installation.
 
 ## Installation and removal
 

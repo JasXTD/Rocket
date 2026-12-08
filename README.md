@@ -46,18 +46,18 @@ open **Help → Setup Guide** in the app. **Ctrl+K** opens the command palette a
 guide.
 
 > [!NOTE]
-> [Download Rocket 0.92.8](https://github.com/JasXTD/Rocket/releases/tag/v0.92.8)
+> [Download Rocket 0.92.10](https://github.com/JasXTD/Rocket/releases/tag/v0.92.10)
 > Windows x64, Linux x64 (glibc 2.43+) and macOS 15+ previews for Apple Silicon and Intel.
 > The Mac preview is not Developer-ID-signed or notarized.
 > Pick your package on the [download page](https://jasxtd.github.io/Rocket/get.html), or
 > [build from source](#build-and-run).
 
-**New in 0.92.8** — Open **Map → Code → Mermaid** for a live diagram of the
-selected revision. Choose **Go to reference** in the map to open the exact import
-or call in that commit, even when several share a line. The 26 Git workflow fixes
-cover applying selected stash hunks, previewing diffs sent to AI, including staged
-submodules in commit drafts, fetching Git LFS objects and opening history after a
-staged rename. [Full list of fixes](docs/releases/0.92.8.md#git-workflow-fixes)
+**New in 0.92.10** — The portable packages update JSON and Mac Lua dependencies
+for newly reported security advisories. Mac spelling timeouts no longer appear as
+clean checks. The approved Store edition is currently
+0.92.9 and uses its own settings profile: updates preserve it, while uninstall
+removes its settings, drafts and recovery files. External repositories and existing
+SSH keys stay in place. [Release notes](docs/releases/0.92.10.md)
 
 ## Features
 
@@ -229,8 +229,9 @@ See [Current limits](#current-limits) for what still differs between platforms.
 
 On Windows, install **GitRocket** from the
 [Microsoft Store](https://apps.microsoft.com/store/detail/9N8DMN87HF0S?cid=DevShareMCLPCS),
-or download the [Inno Setup installer](docs/Windows-installer.md) or portable ZIP
-from [GitHub Releases](https://github.com/JasXTD/Rocket/releases).
+or download the optional portable ZIP from
+[GitHub Releases](https://github.com/JasXTD/Rocket/releases/tag/v0.92.10).
+Starting with 0.92.9, Microsoft Store is the Windows installer channel.
 The Store edition uses Windows-managed updates and a separate settings profile.
 See [Windows MSIX](docs/Windows-MSIX.md) for storage and uninstall behavior.
 
