@@ -80,13 +80,17 @@ __attribute__((constructor)) static void install(void) {
         strcmp(getprogname(), "rocket-mcp")) return;
     @autoreleasepool {
         SEL selector = @selector(checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:);
-        Method method = class_getInstanceMethod([NSSpellChecker class], selector);
+        // Avoid sending +class here: that can run +initialize and warm the native
+        // service before the UI requests checking, hiding cold-start failures.
+        Class checker = objc_lookUpClass("NSSpellChecker");
+        if (!checker) abort();
+        Method method = class_getInstanceMethod(checker, selector);
         if (!method) abort();
         original = (void *)method_setImplementation(method, (IMP)observed);
         const char *mode = getenv("ROCKET_SPELL_TEST_MODE");
         inject = mode && !strcmp(mode, "availability-fixtures");
         {
-            Method full = class_getInstanceMethod([NSSpellChecker class],
+            Method full = class_getInstanceMethod(checker,
                 @selector(checkString:range:types:options:inSpellDocumentWithTag:orthography:wordCount:));
             if (!full) abort();
             originalFull = (void *)method_setImplementation(full, (IMP)observedFull);
