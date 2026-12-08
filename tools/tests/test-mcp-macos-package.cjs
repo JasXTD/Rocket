@@ -106,7 +106,16 @@ async function run(){try{
  const typo='Ths sentnce has misspelled wrds';await type('commit-message',typo);
  await until(s=>{
   const field=s.spelling.fields?.summary;
-  return s.spelling.ready&&!s.spelling.waiting&&field?.state==='checked'&&field.bytes===Buffer.byteLength(typo)&&field.misspellings>0;
+  return s.spelling.ready&&!s.spelling.waiting&&field?.bytes===Buffer.byteLength(typo)&&['checked','unavailable'].includes(field.state);
+ },'native spelling completion');
+ if(state.spelling.fields.summary.state==='unavailable'){
+  assert(state.spelling.failed);assert.equal(state.spelling.fields.summary.misspellings,null);
+  report.spelling_recovered_after_refocus=true;
+  await click('commit-description');await click('commit-message');
+ }
+ await until(s=>{
+  const field=s.spelling.fields?.summary;
+  return s.spelling.ready&&!s.spelling.waiting&&field?.state==='checked'&&field.bytes===Buffer.byteLength(typo)&&field.misspellings===3;
  },'native spelling results');assert(!state.spelling.failed);await capture('native-spelling');
  await type('commit-message','');await native('preferences');await click('pref-page-commit');await click('pref-spell-check');await click('dialog-submit');await until(s=>!s.spelling.ready&&!s.spelling.waiting,'spelling stopped');
  pass('Cocoa spelling checks actual commit input and stops cleanly without learning dictionary words');

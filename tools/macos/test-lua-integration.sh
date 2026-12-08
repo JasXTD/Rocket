@@ -30,6 +30,11 @@ export ROCKET_TEST_MAC_LUA_APP="$ROCKET_MACOS_LUA_APP"
 export ROCKET_LUA_WORKER_SHA256=$(cat "$out/helper/worker.sha256")
 export CARGO_HOME="$root_cargo" CARGO_TARGET_DIR="$out/root-target"
 cd "$root"
+if [ "$mode" = release-package ]; then
+  xcrun clang -arch "$ROCKET_MAC_CLANG_ARCH" -mmacosx-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -Werror -framework AppKit \
+    crates/rocket-spell/src/macos.m tools/tests/macos-spelling-contract.m -o "$out/spelling-contract"
+  "$out/spelling-contract" > "$out/spelling-contract.json"
+fi
 if [ "$mode" = integration ]; then
   cargo test --locked -p rocket-git --lib integration_worker:: -- --test-threads=1
   cargo test --locked -p rocket-integrations --features runtime --test unsupported_worker
@@ -103,6 +108,12 @@ JS
   unset ROCKET_SPELL_OBSERVER
   node tools/tests/test-mcp-macos-package.cjs
   if [ "$mode" = release-package ]; then
+    # Controlled native failure replies belong in a separate process after the
+    # uninstrumented package check. Exercise real refocus recovery and Unicode.
+    xcrun clang -arch "$ROCKET_MAC_CLANG_ARCH" -mmacosx-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -Werror -dynamiclib -framework AppKit \
+      tools/tests/macos-spelling-observer.m -o "$out/spelling-observer.dylib"
+    codesign --force --sign - "$out/spelling-observer.dylib"
+    ROCKET_SPELL_OBSERVER="$out/spelling-observer.dylib" node tools/tests/test-mcp-spelling.cjs service-recovery
     # Qualify the changed Agents lifecycle against the actual extracted release.
     export ROCKET_AGENTS_EXE="$ROCKET_MCP_EXE"
     export ROCKET_AGENTS_REPORT_ROOT="$out/mcp-fixtures"

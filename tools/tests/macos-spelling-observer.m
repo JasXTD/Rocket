@@ -8,7 +8,7 @@
 static NSRange (*original)(id, SEL, NSString *, NSInteger, NSString *, BOOL, NSInteger, NSInteger *);
 static NSArray *(*originalFull)(id, SEL, NSString *, NSRange, NSTextCheckingTypes, NSDictionary *,
                                 NSInteger, NSOrthography *__autoreleasing *, NSInteger *);
-static BOOL inject, firstFailed, partialFailed, fieldFailed, failConfirmation;
+static BOOL inject, firstFailed, partialFailed, fieldFailed, echoedFailed, failConfirmation, echoConfirmation;
 static NSInteger lastTag;
 static void record(NSDictionary *event) {
     NSData *json = [NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
@@ -25,6 +25,8 @@ static NSRange observed(id self, SEL selector, NSString *text, NSInteger start,
         skip = partialFailed = YES;
     } else if (inject && !start && !fieldFailed && [text isEqualToString:@"Mispellling this field"]) {
         skip = fieldFailed = failConfirmation = YES;
+    } else if (inject && !start && !echoedFailed && [text isEqualToString:@"Frobnciated sentnse wth wierdd wrdds"]) {
+        skip = echoedFailed = echoConfirmation = YES;
     }
     NSRange result;
     if (skip) {
@@ -54,14 +56,16 @@ static NSArray *observedFull(id self, SEL selector, NSString *text, NSRange rang
                              NSDictionary *options, NSInteger tag, NSOrthography *__autoreleasing *orthography, NSInteger *words) {
     BOOL unavailable = inject && failConfirmation && [text isEqualToString:@"Mispellling this field"];
     BOOL zeroed = inject && [text isEqualToString:@"Anotherrr unverified field"];
+    BOOL echoed = inject && echoConfirmation && [text isEqualToString:@"Frobnciated sentnse wth wierdd wrdds"];
     NSArray *results;
-    if (unavailable || zeroed) {
+    if (unavailable || zeroed || echoed) {
         if (unavailable) failConfirmation = NO;
-        results = zeroed ? @[] : nil;
-        if (words) *words = zeroed ? 0 : -1;
-        if (orthography) *orthography = nil;
+        if (echoed) echoConfirmation = NO;
+        results = zeroed || echoed ? @[] : nil;
+        if (words) *words = echoed ? 5 : zeroed ? 0 : -1;
+        if (orthography) *orthography = echoed ? options[NSTextCheckingOrthographyKey] : nil;
     } else {
-        results = unavailable ? nil : originalFull(self, selector, text, range, types, options, tag, orthography, words);
+        results = originalFull(self, selector, text, range, types, options, tag, orthography, words);
         if (inject && [text isEqualToString:@"hello world"] && results) {
             if (words) *words = -1;
             if (orthography) *orthography = options[NSTextCheckingOrthographyKey];
@@ -71,7 +75,7 @@ static NSArray *observedFull(id self, SEL selector, NSString *text, NSRange rang
         @"same_document":@(tag == lastTag), @"spelling_only":@(types == NSTextCheckingTypeSpelling),
         @"language": [options[NSTextCheckingOrthographyKey] dominantLanguage] ?: @"",
         @"answered":@(results != nil), @"matches":@(results.count),
-        @"words": words ? @(*words) : NSNull.null, @"used_language":@(orthography && *orthography)});
+        @"words": words ? @(*words) : NSNull.null, @"used_language":@(orthography && *orthography), @"echoed_timeout":@(echoed)});
     return results;
 }
 __attribute__((constructor)) static void install(void) {
@@ -80,13 +84,15 @@ __attribute__((constructor)) static void install(void) {
         strcmp(getprogname(), "rocket-mcp")) return;
     @autoreleasepool {
         SEL selector = @selector(checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:);
-        Method method = class_getInstanceMethod([NSSpellChecker class], selector);
+        // Do not send +class: early class initialization can mask cold failures.
+        Class checker = objc_lookUpClass("NSSpellChecker");
+        Method method = class_getInstanceMethod(checker, selector);
         if (!method) abort();
         original = (void *)method_setImplementation(method, (IMP)observed);
         const char *mode = getenv("ROCKET_SPELL_TEST_MODE");
         inject = mode && !strcmp(mode, "availability-fixtures");
         if (inject) {
-            Method full = class_getInstanceMethod([NSSpellChecker class],
+            Method full = class_getInstanceMethod(checker,
                 @selector(checkString:range:types:options:inSpellDocumentWithTag:orthography:wordCount:));
             if (!full) abort();
             originalFull = (void *)method_setImplementation(full, (IMP)observedFull);
