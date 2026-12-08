@@ -18,7 +18,7 @@ async function run(){try{
  const pids=cp.execFileSync('/usr/bin/pgrep',['-x','-u',String(process.getuid()),'AppleSpell'],{encoding:'utf8',timeout:5000}).trim().split(/\s+/).map(Number);
  assert(pids.length>0&&pids.length<=4&&pids.every(Number.isSafeInteger));
  for(const pid of pids){const identity=ps(pid);assert.match(identity,new RegExp('^'+process.getuid()+'\\s+/System/Library/Services/AppleSpell\\.service/Contents/MacOS/AppleSpell$'));paused.push({pid,identity});process.kill(pid,'SIGSTOP')}
- child.stdin.write('paused\n');await phase('paused');resume();child.stdin.write('resumed\n');
+ child.stdin.write('paused\n');assert.equal((await phase('paused')).result,-1);resume();child.stdin.write('resumed\n');
  assert((await phase('resumed')).result>0);
  const result=await exited;assert.equal(result.code,0);assert.equal(result.signal,null);
  report.native=stderr.split(/\r?\n/).filter(l=>l.startsWith('ROCKET_SPELL_TRACE ')).map(l=>JSON.parse(l.slice(19)));

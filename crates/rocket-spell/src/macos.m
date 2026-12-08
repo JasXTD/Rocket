@@ -57,7 +57,7 @@ int rocket_spell_check(void *handle, const uint8_t *bytes, size_t length, RSRang
             }
             // AppKit also returns an empty range when the service cannot check.
             // A negative word count can mean failure or an uncounted dictionary.
-            // Ask for the actual spelling results before caching this as clean.
+            // Ask for actual spelling ranges before accepting this fallback.
             if (words > 0) break;
             NSRange remaining = NSMakeRange(start, text.length - start);
             if ([text rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet
@@ -65,14 +65,17 @@ int rocket_spell_check(void *handle, const uint8_t *bytes, size_t length, RSRang
             NSOrthography *language = [NSOrthography defaultOrthographyForLanguage:
                 [context.language stringByReplacingOccurrencesOfString:@"_" withString:@"-"]];
             if (!language) return;
-            NSOrthography *used = nil;
-            NSInteger confirmedWords = -1;
             NSArray<NSTextCheckingResult *> *matches = [context.checker checkString:text range:remaining
                 types:NSTextCheckingTypeSpelling options:@{NSTextCheckingOrthographyKey:language}
-                inSpellDocumentWithTag:context.tag orthography:&used wordCount:&confirmedWords];
-            if (!matches || (!matches.count && confirmedWords <= 0 && !used)) return;
+                inSpellDocumentWithTag:context.tag orthography:NULL wordCount:NULL];
+            // After a service timeout, checkString can still return an empty
+            // array, a positive word count and the supplied orthography. None
+            // proves that spelling ran. An empty fallback stays unavailable,
+            // including dictionaries whose legacy API cannot report counts.
+            // The UI can retry on refocus without changing the user's draft.
+            if (!matches.count) return;
             for (NSTextCheckingResult *match in matches) {
-                if (match.resultType == NSTextCheckingTypeSpelling &&
+                if (match.resultType != NSTextCheckingTypeSpelling ||
                     !appendRange(match.range, text.length, &start, ranges, capacity, &count)) return;
             }
             break;
