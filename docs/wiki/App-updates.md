@@ -15,7 +15,7 @@ app removes that profile, including drafts and recovery files, so export anythin
 you need first. External repositories and existing SSH keys stay in place.
 Sideloaded test MSIX packages require a newer signed package with the same identity.
 
-The [0.92.10 portable packages](https://github.com/JasXTD/Rocket/releases/tag/v0.92.10)
+The [latest portable packages](https://github.com/JasXTD/Rocket/releases/latest)
 are also available for manual download from GitHub Releases.
 The Mac preview ZIP cannot be installed through the updater because Developer ID
 signing and notarization are still pending.

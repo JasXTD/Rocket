@@ -2,7 +2,7 @@
 
 [GitRocket is available from Microsoft Store](https://apps.microsoft.com/store/detail/9N8DMN87HF0S?cid=DevShareMCLPCS).
 Starting with 0.92.9, the Store is the Windows installer channel; the optional
-[portable ZIP](https://github.com/JasXTD/Rocket/releases/tag/v0.92.10) remains
+[portable ZIP](https://github.com/JasXTD/Rocket/releases/latest) remains
 available. Older [Inno installers and their update support](Windows-installer.md)
 are retained. Local MSIX packaging does not submit or publish a Store update.
 
@@ -61,7 +61,7 @@ product display name `GitRocket`. These public identity strings are not signing 
 
 ```powershell
 .\tools\Package-MSIX.ps1 `
-  -Archive '.\work\msix-portable\Rocket-0.92.9-windows-x64.zip' `
+  -Archive '.\work\msix-portable\Rocket-0.92.11-windows-x64.zip' `
   -ArchiveSha256 '<reviewed ZIP SHA-256>' `
   -MakeAppx '<Windows SDK>\x64\makeappx.exe' `
   -CompareLocalSshKeys
@@ -75,8 +75,8 @@ Use a build including the 0.92.9 Store profile changes. To prepare a local candi
 
 The packager derives the Store version from the reviewed portable ZIP. It adds
 one to the Rocket major version, preserves minor and patch, and appends the
-Store-reserved zero. Rocket 0.92.9 produces MSIX 1.92.9.0, which upgrades
-1.92.8.0 under the same identity and publisher. An explicit `-PackageVersion`
+Store-reserved zero. Rocket 0.92.11 produces MSIX 1.92.11.0, which upgrades
+1.92.9.0 under the same identity and publisher. An explicit `-PackageVersion`
 must match. A disposable `-CompatibilityTest` identity can override it to
 exercise Windows package upgrades with the same Rocket build.
 

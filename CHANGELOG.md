@@ -10,7 +10,14 @@ the About dialog, MCP server information and diagnostic session records. Update
 that value and this file together. Record observable changes and migration notes;
 keep detailed test evidence in `VALIDATION.md`.
 
-## Unreleased
+## 0.92.11 — Faster repository loading and safer Git operations
+
+- File search keeps matches visible on lines with tabs and control characters.
+  History search associates filenames that look like commit IDs with the
+  correct commit.
+- Microsoft Store MCP test folders keep separate settings and drafts.
+  Spelling diagnostics count only the active draft. On macOS, failed release
+  checks retain the spelling report, and the workflow verifies the full upload list.
 
 - Hard Reset, Cherry-pick and Stash stop if a local file blocks a folder Git
   needs to create. This also protects files when saving work before a switch.

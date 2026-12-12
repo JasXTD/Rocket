@@ -46,18 +46,17 @@ open **Help → Setup Guide** in the app. **Ctrl+K** opens the command palette a
 guide.
 
 > [!NOTE]
-> [Download Rocket 0.92.10](https://github.com/JasXTD/Rocket/releases/tag/v0.92.10)
+> [Download the latest portable release](https://github.com/JasXTD/Rocket/releases/latest)
 > Windows x64, Linux x64 (glibc 2.43+) and macOS 15+ previews for Apple Silicon and Intel.
 > The Mac preview is not Developer-ID-signed or notarized.
 > Pick your package on the [download page](https://jasxtd.github.io/Rocket/get.html), or
 > [build from source](#build-and-run).
 
-**New in 0.92.10** — The portable packages update JSON and Mac Lua dependencies
-for newly reported security advisories. Mac spelling timeouts no longer appear as
-clean checks. The approved Store edition is currently
-0.92.9 and uses its own settings profile: updates preserve it, while uninstall
-removes its settings, drafts and recovery files. External repositories and existing
-SSH keys stay in place. [Release notes](docs/releases/0.92.10.md)
+**New in 0.92.11** — Rocket starts loading history while Git checks your files
+and restores your saved branch and sort order on the first read. Long menus
+scroll, automatic fetch wakes idle windows, and Git operations stop before
+overwriting a local file that blocks a folder they need to create.
+[Release notes](docs/releases/0.92.11.md)
 
 ## Features
 
@@ -230,9 +229,11 @@ See [Current limits](#current-limits) for what still differs between platforms.
 On Windows, install **GitRocket** from the
 [Microsoft Store](https://apps.microsoft.com/store/detail/9N8DMN87HF0S?cid=DevShareMCLPCS),
 or download the optional portable ZIP from
-[GitHub Releases](https://github.com/JasXTD/Rocket/releases/tag/v0.92.10).
+[GitHub Releases](https://github.com/JasXTD/Rocket/releases/latest).
 Starting with 0.92.9, Microsoft Store is the Windows installer channel.
-The Store edition uses Windows-managed updates and a separate settings profile.
+Store updates preserve your separate Store profile. Uninstalling the Store app
+removes its settings, drafts and recovery files. External repositories and
+existing SSH keys stay in place.
 See [Windows MSIX](docs/Windows-MSIX.md) for storage and uninstall behavior.
 
 ## Command-line interface

@@ -1,7 +1,7 @@
 # Legacy Windows installer
 
 Starting with 0.92.9, install GitRocket from [Microsoft Store](https://apps.microsoft.com/store/detail/9N8DMN87HF0S?cid=DevShareMCLPCS).
-The [portable ZIP](https://github.com/JasXTD/Rocket/releases/tag/v0.92.10) remains
+The [portable ZIP](https://github.com/JasXTD/Rocket/releases/latest) remains
 available. No new Inno Setup installer is published for this release. See
 [Windows MSIX](Windows-MSIX.md) for the Store profile and uninstall behavior.
 
