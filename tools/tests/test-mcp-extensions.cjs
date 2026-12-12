@@ -31,7 +31,7 @@ async function settled(){await until(s=>!s.busy&&!s.input_pending&&!s.integratio
 async function stable(){let last='',count=0;await until(s=>{const now=JSON.stringify(s.controls);count=now===last?count+1:0;last=now;return count>=2;},'stable');}
 async function scroll(region,direction,pixels=300){await client.tool('rocket_scroll',{target:region,direction,pixels,expected_tab:state.active_tab});await until(s=>!s.input_pending);await stable();}
 async function reveal(k){await stable();const visible=()=>control(k)&&control(k).rect[3]-control(k).rect[1]>18;if(visible())return;
- const region=control('prefs-scroll')?'prefs-scroll':control('int-panel-scroll')?'int-panel-scroll':null;
+ const region=control('view-goto-scroll')?'view-goto-scroll':control('prefs-scroll')?'prefs-scroll':control('int-panel-scroll')?'int-panel-scroll':null;
  if(region){for(let i=0;i<3&&!visible();i++)await scroll(region,'up',2000);for(let i=0;i<25&&!visible();i++)await scroll(region,'down',220);}assert(visible(),'unreachable '+k+' controls='+state.controls.map(c=>c.id).join(','));}
 async function click(k){await reveal(k);assert(control(k)?.enabled,'disabled '+k+' '+JSON.stringify(ext()));await client.tool('rocket_click',{target:k,expected_tab:state.active_tab});await settled();await stable();}
 async function type(k,text){await reveal(k);await client.tool('rocket_type',{target:k,text,expected_tab:state.active_tab});await settled();}

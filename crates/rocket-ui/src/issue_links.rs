@@ -48,6 +48,14 @@ impl State {
         // during a read therefore starts a fresh read instead of being lost.
         self.task = None;
         self.pending_source = None;
+        // A complete, guarded config already covers all scopes and includes.
+        // Dropping the last rule must also invalidate links for the displayed commit.
+        if source.as_ref().is_some_and(|s| !s.configuration.has_issue_links()) {
+            self.links = Arc::default();
+            self.cache = None;
+            self.source = source;
+            return;
+        }
         let backend = backend.clone();
         let repository = snapshot.repository.clone();
         if let Ok(task) = crate::read_task::spawn(ctx, move |cancel| backend.issue_link_settings_for(&repository, &cancel)) {

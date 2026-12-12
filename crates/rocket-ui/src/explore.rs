@@ -1225,7 +1225,7 @@ fn host_menu(
     );
     control(widgets, "explore-host", &button, ui.clip_rect());
     let button = button.on_hover_text(tr("Where to search"));
-    Popup::menu(&button).width(380.0).show(|ui| {
+    crate::style::scrolling_menu(&button, 380.0, |ui| {
         let mut row = |ui: &mut Ui, i: usize, h: &Host| {
             let detail = match &h.kind {
                 HostKind::GitHub => tr("Git's github.com sign-in").to_owned(),

@@ -21,9 +21,9 @@ pub struct Row {
     /// Some ancestry was omitted for a bounded, responsive visualization.
     pub limited: bool,
 }
-#[derive(Clone)]
-struct Lane {
-    id: ObjectId,
+#[derive(Clone, Copy)]
+struct Lane<'a> {
+    id: &'a ObjectId,
     color: usize,
 }
 
@@ -135,42 +135,39 @@ pub fn fold(commits: &[Commit], folding: &Folding) -> Folded {
 /// Lanes for the shown commits. A parent in `hidden` (behind a collapsed merge)
 /// gets no lane; parents that are simply not loaded yet keep theirs.
 pub fn layout(commits: &[Commit], hidden: &HashSet<ObjectId>) -> Vec<Row> {
-    let shown = |c: &Commit| -> Vec<ObjectId> {
-        c.parents
-            .iter()
-            .take(MAX_RENDERED_PARENTS)
-            .filter(|p| !hidden.contains(*p))
-            .cloned()
-            .collect()
-    };
-    let parents: HashMap<&ObjectId, Vec<ObjectId>> =
-        commits.iter().map(|c| (&c.id, shown(c))).collect();
-    let mut lanes: Vec<Lane> = Vec::new();
+    let mut lanes = Vec::<Lane<'_>>::new();
+    let mut before = Vec::new();
     let mut next_color = 0;
     // Assign the first-parent spine before walking interleaved side branches.
     // Otherwise an earlier side-branch row can recolor the main line at a join.
-    let by_id: HashMap<_, _> = commits.iter().map(|c| (&c.id, c)).collect();
-    let mut colors = HashMap::new();
+    // Keep the parent and its assigned color together. An unloaded first
+    // parent still gets a color so separate branches join it consistently.
+    let mut spine: HashMap<_, _> = commits.iter()
+        .map(|c| (&c.id, (c.parents.first(), None)))
+        .collect();
     for commit in commits {
-        if colors.contains_key(&commit.id) {
+        if spine[&commit.id].1.is_some() {
             continue;
         }
         let mut cursor = Some(&commit.id);
         while let Some(id) = cursor {
-            if colors.contains_key(id) {
+            let (parent, color) = spine.entry(id).or_default();
+            if color.is_some() {
                 break;
             }
-            colors.insert(id, next_color);
-            cursor = by_id.get(id).and_then(|c| c.parents.first());
+            *color = Some(next_color);
+            cursor = *parent;
         }
         next_color += 1;
     }
     let mut rows = Vec::with_capacity(commits.len());
     for commit in commits {
         let mut limited = commit.parents.len() > MAX_RENDERED_PARENTS;
+        let parents = commit.parents.iter().take(MAX_RENDERED_PARENTS)
+            .filter(|p| !hidden.contains(*p));
         let lane = lanes
             .iter()
-            .position(|lane| lane.id == commit.id)
+            .position(|lane| lane.id == &commit.id)
             .unwrap_or_else(|| {
                 if lanes.len() == MAX_LANES {
                     lanes.pop();
@@ -178,21 +175,21 @@ pub fn layout(commits: &[Commit], hidden: &HashSet<ObjectId>) -> Vec<Row> {
                 }
                 let index = lanes.len();
                 lanes.push(Lane {
-                    id: commit.id.clone(),
-                    color: colors[&commit.id],
+                    id: &commit.id,
+                    color: spine[&commit.id].1.expect("each loaded commit has a color"),
                 });
                 index
             });
-        let before = lanes.clone();
+        before.clone_from(&lanes);
         let color = lanes.remove(lane).color;
-        for (i, parent) in parents[&commit.id].iter().enumerate() {
-            if !lanes.iter().any(|l| &l.id == parent) {
+        for (i, parent) in parents.clone().enumerate() {
+            if !lanes.iter().any(|l| l.id == parent) {
                 if lanes.len() == MAX_LANES {
                     limited = true;
                     continue;
                 }
                 let insert = (lane + i).min(lanes.len());
-                let parent_color = colors.get(parent).copied().unwrap_or_else(|| {
+                let parent_color = spine.get(parent).and_then(|(_, color)| *color).unwrap_or_else(|| {
                     let c = next_color;
                     next_color += 1;
                     c
@@ -200,13 +197,13 @@ pub fn layout(commits: &[Commit], hidden: &HashSet<ObjectId>) -> Vec<Row> {
                 lanes.insert(
                     insert,
                     Lane {
-                        id: parent.clone(),
+                        id: parent,
                         color: parent_color,
                     },
                 );
             }
         }
-        let mut edges = Vec::new();
+        let mut edges = Vec::with_capacity(before.len() + commit.parents.len().min(MAX_RENDERED_PARENTS));
         for (i, previous) in before.iter().enumerate() {
             if i == lane {
                 edges.push(Edge {
@@ -226,8 +223,8 @@ pub fn layout(commits: &[Commit], hidden: &HashSet<ObjectId>) -> Vec<Row> {
                 });
             }
         }
-        for (i, parent) in parents[&commit.id].iter().enumerate() {
-            if let Some(to) = lanes.iter().position(|l| &l.id == parent) {
+        for (i, parent) in parents.enumerate() {
+            if let Some(to) = lanes.iter().position(|l| l.id == parent) {
                 edges.push(Edge {
                     from: lane,
                     to,
@@ -293,6 +290,23 @@ mod tests {
         assert_ne!(rows[0].color, rows[1].color);
         assert_eq!(rows[0].color, rows[2].color);
         assert_eq!(rows[0].color, rows[3].color);
+    }
+    #[test]
+    fn side_lane_joining_an_unloaded_first_parent_keeps_its_color() {
+        let commits = [commit(5, &[4, 3]), commit(3, &[2]), commit(4, &[2]), commit(2, &[])];
+        for count in [3, 4] {
+            let rows = layout(&commits[..count], &HashSet::new());
+            let main = rows[0].color;
+            assert_ne!(rows[1].color, main);
+            assert_eq!(rows[2].color, main);
+            let join = rows[2].edges.iter().find(|edge| edge.from_node).unwrap();
+            let continuation = rows[2].edges.iter().find(|edge| !edge.from_node && !edge.to_node).unwrap();
+            assert_eq!(join.to, continuation.to);
+            assert_eq!(continuation.color, main);
+            if count == 4 {
+                assert_eq!(rows[3].color, main);
+            }
+        }
     }
     #[test]
     fn merge_lanes_join_the_shared_parent_and_root_ends() {

@@ -27,7 +27,7 @@ fn large_lists(ctx: &Context, fixture: &common::Fixture, files: usize, local: us
     }
     app.auto_refresh = false;
     let snapshot = app.tabs[0].snapshot.as_mut().unwrap();
-    snapshot.status.as_mut().unwrap().entries = (0..files)
+    std::sync::Arc::make_mut(snapshot.status.as_mut().unwrap()).entries = (0..files)
         .map(|n| StatusEntry {
             path: RepoPath::new(format!("src/module{:03}/file{n:05}.rs", n % 200).into_bytes()).unwrap(),
             original_path: None,
@@ -153,6 +153,35 @@ fn change_key(entry: &StatusEntry) -> String {
 }
 
 #[test]
+fn partial_changes_appear_twice_and_conflicts_block_stage_all() {
+    common::isolated(
+        "ROCKET_CHANGES_LAYOUT_CASE",
+        "changes_tests::partial_changes_appear_twice_and_conflicts_block_stage_all",
+        || {
+            let fixture = common::Fixture::new();
+            let ctx = Context::default();
+            let mut app = large_lists(&ctx, &fixture, 2, 0, 0);
+            app.tabs[0].view = View::Changes;
+            let status = app.tabs[0].snapshot.as_mut().unwrap().status.as_mut().unwrap();
+            let entries = &mut std::sync::Arc::make_mut(status).entries;
+            entries[0].index = Change::Modified;
+            entries[1].kind = EntryKind::Unmerged;
+            let unstaged = change_key(&entries[0]);
+            let staged = unstaged.replacen("unstaged", "staged", 1);
+            let conflict = change_key(&entries[1]);
+            for _ in 0..3 {
+                window_frame(&ctx, &mut app, WINDOW, Vec::new());
+            }
+            for key in [unstaged, staged, conflict] {
+                assert!(app.frame_widgets.contains_key(&key), "missing {key}");
+            }
+            assert!(!app.frame_widgets["stage-all"].enabled);
+            assert!(app.frame_widgets["unstage-all"].enabled);
+        },
+    );
+}
+
+#[test]
 fn long_change_list_reaches_its_last_file_and_keeps_a_focused_row_working_out_of_view() {
     common::isolated(
         "ROCKET_CHANGES_LAYOUT_CASE",
@@ -192,6 +221,69 @@ fn long_change_list_reaches_its_last_file_and_keeps_a_focused_row_working_out_of
             // The last file is reached by scrolling and takes a click.
             click_at(&ctx, &mut app, rect.center());
             assert_eq!(app.tabs[0].selected_change, Some((entries[4_999].path.clone(), false)));
+        },
+    );
+}
+
+#[test]
+fn window_menu_reaches_the_last_repository() {
+    common::isolated(
+        "ROCKET_CHANGES_LAYOUT_CASE",
+        "changes_tests::window_menu_reaches_the_last_repository",
+        || {
+            let fixture = common::Fixture::new();
+            let ctx = Context::default();
+            let mut app = large_lists(&ctx, &fixture, 0, 0, 0);
+            for i in 1..=40 {
+                app.tabs.push(crate::app::Tab::new(fixture.root.join(format!("repo-{i}")), None));
+            }
+            for _ in 0..3 {
+                window_frame(&ctx, &mut app, WINDOW, vec![]);
+            }
+            let title = app.frame_widgets["menu-window"].rect;
+            click_at(&ctx, &mut app, title.center());
+            for _ in 0..3 {
+                window_frame(&ctx, &mut app, WINDOW, vec![]);
+            }
+            let menu = app.frame_widgets["window-menu-scroll"].rect;
+            assert!(menu.top() >= title.bottom() && menu.bottom() <= WINDOW.y);
+            assert!(!app.frame_widgets.contains_key("window-tab-40"));
+            let last = scroll_to(&ctx, &mut app, menu.center(), "window-tab-40");
+            click_at(&ctx, &mut app, last.center());
+            assert_eq!(app.active, 40);
+        },
+    );
+}
+
+#[test]
+fn messages_menu_scrolls_above_the_bottom_button_and_selects_the_last_draft() {
+    common::isolated(
+        "ROCKET_CHANGES_LAYOUT_CASE",
+        "changes_tests::messages_menu_scrolls_above_the_bottom_button_and_selects_the_last_draft",
+        || {
+            let fixture = common::Fixture::new();
+            let ctx = Context::default();
+            let mut app = large_lists(&ctx, &fixture, 1, 0, 0);
+            app.tabs[0].view = View::Changes;
+            for i in 0..crate::composer::RECENT_MESSAGES {
+                app.tabs[0].composer.remember(&format!("Message {i}\n\nBody {i}"));
+            }
+            for _ in 0..3 {
+                window_frame(&ctx, &mut app, WINDOW, vec![]);
+            }
+            let button = app.frame_widgets["composer-messages"].rect;
+            click_at(&ctx, &mut app, button.center());
+            for _ in 0..3 {
+                window_frame(&ctx, &mut app, WINDOW, vec![]);
+            }
+            let first = app.frame_widgets["composer-recent-0"].rect;
+            assert!(first.top() > 0.0 && first.bottom() < button.top());
+            let key = format!("composer-recent-{}", crate::composer::RECENT_MESSAGES - 1);
+            assert!(!app.frame_widgets.contains_key(&key));
+            let last = scroll_to(&ctx, &mut app, first.center(), &key);
+            assert!(last.bottom() <= button.top());
+            click_at(&ctx, &mut app, last.center());
+            assert_eq!(app.tabs[0].draft, "Message 0\n\nBody 0");
         },
     );
 }
@@ -237,14 +329,8 @@ fn long_branch_lists_reach_and_select_their_last_branch() {
             }
             let key = "sidebar-branch-refs/heads/topic/02999";
             assert!(!app.frame_widgets.contains_key(key));
-            let over = app
-                .frame_widgets
-                .iter()
-                .find(|(name, _)| name.starts_with("sidebar-branch-"))
-                .expect("the sidebar shows its first branches")
-                .1
-                .rect
-                .center();
+            // The sidebar-branch-filter control is outside the scrolling list.
+            let over = app.frame_widgets["sidebar-branch-refs/heads/topic/00000"].rect.center();
             let rect = scroll_to(&ctx, &mut app, over, key);
             click_at(&ctx, &mut app, rect.center());
             assert_eq!(app.tabs[0].view, View::Commits);

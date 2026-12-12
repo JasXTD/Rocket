@@ -9,6 +9,9 @@ use std::{
     sync::{Arc, mpsc::SyncSender},
     time::Duration,
 };
+
+const HISTORY_PAGE_SIZE: usize = 200;
+
 #[derive(Clone)]
 pub struct Backend {
     client: GitClient,
@@ -20,11 +23,13 @@ pub struct Backend {
 pub struct Snapshot {
     pub watcher: Option<Arc<RepositoryWatch>>,
     pub(crate) refresh_guard: Option<refresh::Guard>,
+    pub(crate) restored_history: Option<crate::worktree_view::History>,
     pub info: RepositoryInfo,
     /// Reuse discovery for diff reads; mutable Git data is still read per request.
     pub repository: Repository,
     pub head: Option<Head>,
-    pub status: Option<Status>,
+    /// Shared by the change list, editor and drag handling while the tab is mutable.
+    pub status: Option<Arc<Status>>,
     pub branches: Vec<Branch>,
     pub remotes: Vec<Remote>,
     pub stashes: Vec<StashEntry>,
@@ -2094,10 +2099,31 @@ impl Backend {
     pub fn snapshot_ordered(&self, root: &Path, start: HistoryStart, order: HistoryOrder,
         cancel: &CancellationToken, wake: Option<Arc<dyn Fn() + Send + Sync>>, automatic: bool,
     ) -> Result<Snapshot> {
+        self.read_snapshot(root, (start, order), cancel, wake, automatic, None)
+    }
+
+    fn read_snapshot(
+        &self, root: &Path, (start, order): (HistoryStart, HistoryOrder),
+        cancel: &CancellationToken, wake: Option<Arc<dyn Fn() + Send + Sync>>, automatic: bool,
+        saved: Option<std::collections::BTreeMap<PathBuf, crate::worktree_view::History>>,
+    ) -> Result<Snapshot> {
         self.log
             .request(if automatic { "auto_refresh" } else { "status" }, |log| {
                 let git = self.client.with_log(log.clone());
-                let repo = git.open(root, cancel)?;
+                let (repo, hint) = if matches!(start, HistoryStart::Head) {
+                    git.open_with_head_hint(root, cancel)?
+                } else {
+                    (git.open(root, cancel)?, None)
+                };
+                // A subdirectory or another spelling of the path can hide the
+                // saved view until Git identifies the canonical checkout.
+                let root = repo.info().worktree.as_ref().unwrap_or(&repo.info().git_dir);
+                let restored_history = saved.and_then(|mut views| views.remove(root));
+                let (start, order) = match &restored_history {
+                    Some(view) => (view.start(), view.order),
+                    None => (start, order),
+                };
+                let hint = hint.filter(|_| matches!(start, HistoryStart::Head));
                 let mut warnings = Vec::new();
                 // Arm before reading. Changes during the snapshot cause a follow-up,
                 // including the interval while the old watcher is being replaced.
@@ -2113,7 +2139,7 @@ impl Backend {
                         }
                     }
                 });
-                let refresh_guard = refresh::Guard::capture(&repo, watcher.as_ref(), cancel)?;
+                let generation = watcher.as_deref().and_then(refresh::Guard::generation);
                 fn read<T>(
                     result: Result<T>,
                     phase: &str,
@@ -2127,15 +2153,16 @@ impl Backend {
                         }
                     }
                 }
-                // Three bounded read lanes; no Git data is cached or omitted.
-                // Keep status + history together to reuse the observed HEAD,
-                // while independent refs/config and operation markers run alongside.
+                // Status is always refreshed, so it can overlap the config read.
+                // Record the watcher generation first, and only start reads that
+                // can be reused by future refreshes after capturing the config.
                 let all_branches = matches!(start, HistoryStart::AllBranches);
-                let (status, head, history, branches, remotes, stashes, state, sequence) =
+                let (status, head, history, branches, remotes, stashes, state, sequence, refresh_guard) =
                     std::thread::scope(|scope| -> Result<_> {
-                        let history_lane = std::thread::Builder::new()
-                            .name("rocket-snapshot-history".into())
-                            .spawn_scoped(scope, || {
+                        let repo = &repo;
+                        let status_lane = std::thread::Builder::new()
+                            .name("rocket-snapshot-status".into())
+                            .spawn_scoped(scope, move || {
                                 let mut warnings = Vec::new();
                                 let status = if repo.info().worktree.is_some() {
                                     read(repo.status(cancel), "Changes", &mut warnings)
@@ -2146,64 +2173,55 @@ impl Backend {
                                     .as_ref()
                                     .map(|s| s.head.clone())
                                     .or_else(|| read(repo.head(cancel), "HEAD", &mut warnings));
-                                // In the combined view this one branch read feeds
-                                // both the sidebar and traversal. HEAD was already
-                                // observed by status; do not rediscover it in Git.
-                                let history_branches = all_branches.then(|| {
-                                    read(repo.branches(cancel), "Branches", &mut warnings)
+                                (status, head, warnings)
+                            })
+                            .map_err(|source| Error::Io {
+                                action: "start snapshot status worker",
+                                source,
+                            })?;
+                        let refresh_guard = refresh::Guard::capture(repo, generation, cancel)?;
+                        let history_lane = std::thread::Builder::new()
+                            .name("rocket-snapshot-history".into())
+                            .spawn_scoped(scope, move || -> Result<_> {
+                                // One branch read feeds both the sidebar and traversal.
+                                let branches = all_branches.then(|| repo.branches(cancel));
+                                let early = hint.map(|id| {
+                                    let page = repo.history_ordered(
+                                        HistoryStart::Commit(id.clone()), HISTORY_PAGE_SIZE, order, cancel,
+                                    );
+                                    (id, page)
                                 });
+                                let (status, head, mut warnings) =
+                                    status_lane.join().map_err(|_| Error::WorkerPanicked)?;
+                                cancel.check()?;
+                                let history_branches = branches.and_then(|b| read(b, "Branches", &mut warnings));
                                 let history = match (&start, &head) {
                                     (HistoryStart::AllBranches, Some(head)) => {
                                         history_branches.as_ref().and_then(|branches| {
-                                            branches.as_ref().and_then(|branches| {
-                                                let mut tips: Vec<_> = branches
-                                                    .iter()
-                                                    .map(|b| b.target.clone())
-                                                    .collect();
-                                                if let Head::Branch { target, .. }
-                                                | Head::Detached { target } = head
-                                                {
-                                                    tips.push(target.clone());
-                                                }
-                                                read(
-                                                    repo.history_ordered(
-                                                        HistoryStart::Tips(tips),
-                                                        200,
-                                                        order,
-                                                        cancel,
-                                                    ),
-                                                    "History",
-                                                    &mut warnings,
-                                                )
-                                            })
+                                            let mut tips: Vec<_> = branches.iter().map(|b| b.target.clone()).collect();
+                                            if let Head::Branch { target, .. } | Head::Detached { target } = head {
+                                                tips.push(target.clone());
+                                            }
+                                            read(
+                                                repo.history_ordered(HistoryStart::Tips(tips), HISTORY_PAGE_SIZE, order, cancel),
+                                                "History",
+                                                &mut warnings,
+                                            )
                                         })
                                     }
                                     (HistoryStart::AllBranches, None) => None,
-                                    (HistoryStart::Head, Some(Head::Unborn { .. })) => {
-                                        Some({ let mut page = HistoryPage::default(); page.order = order; page })
-                                    }
-                                    (
-                                        HistoryStart::Head,
-                                        Some(
-                                            Head::Branch { target, .. } | Head::Detached { target },
-                                        ),
-                                    ) => read(
-                                        repo.history_ordered(
-                                            HistoryStart::Commit(target.clone()),
-                                            200,
-                                            order,
-                                            cancel,
-                                        ),
+                                    (HistoryStart::Head, Some(head)) => read(
+                                        refresh::head_history(repo, head, early, order, cancel),
                                         "History",
                                         &mut warnings,
                                     ),
                                     _ => read(
-                                        repo.history_ordered(start.clone(), 200, order, cancel),
+                                        repo.history_ordered(start.clone(), HISTORY_PAGE_SIZE, order, cancel),
                                         "History",
                                         &mut warnings,
                                     ),
                                 };
-                                (status, head, history, history_branches.flatten(), warnings)
+                                Ok((status, head, history, history_branches, warnings))
                             })
                             .map_err(|source| Error::Io {
                                 action: "start snapshot history worker",
@@ -2211,7 +2229,7 @@ impl Backend {
                             })?;
                         let refs_lane = std::thread::Builder::new()
                             .name("rocket-snapshot-refs".into())
-                            .spawn_scoped(scope, || {
+                            .spawn_scoped(scope, move || {
                                 let mut warnings = Vec::new();
                                 let branches = if all_branches {
                                     Vec::new()
@@ -2234,7 +2252,7 @@ impl Backend {
                                 } else {
                                     Vec::new()
                                 };
-                                (branches, remotes, stashes, warnings)
+                                (branches, remotes, stashes, warnings, refresh_guard)
                             })
                             .map_err(|source| Error::Io {
                                 action: "start snapshot reference worker",
@@ -2260,14 +2278,14 @@ impl Backend {
                             None
                         };
                         let (status, head, history, history_branches, history_warnings) =
-                            history_lane.join().map_err(|_| Error::WorkerPanicked)?;
-                        let (branches, remotes, stashes, refs_warnings) =
+                            history_lane.join().map_err(|_| Error::WorkerPanicked)??;
+                        let (branches, remotes, stashes, refs_warnings, refresh_guard) =
                             refs_lane.join().map_err(|_| Error::WorkerPanicked)?;
                         let branches = history_branches.unwrap_or(branches);
                         warnings.extend(history_warnings);
                         warnings.extend(refs_warnings);
                         Ok((
-                            status, head, history, branches, remotes, stashes, state, sequence,
+                            status, head, history, branches, remotes, stashes, state, sequence, refresh_guard,
                         ))
                     })?;
                 cancel.check()?;
@@ -2284,10 +2302,11 @@ impl Backend {
                 Ok(Snapshot {
                     watcher,
                     refresh_guard,
+                    restored_history,
                     info: repo.info().clone(),
                     repository: repo,
                     head,
-                    status,
+                    status: status.map(Arc::new),
                     branches,
                     remotes,
                     stashes,
@@ -2317,7 +2336,7 @@ impl Backend {
         cancel: &CancellationToken,
     ) -> Result<HistoryPage> {
         self.log.request("history", |log| {
-            repository.with_log(log.clone()).history(start, 200, cancel)
+            repository.with_log(log.clone()).history(start, HISTORY_PAGE_SIZE, cancel)
         })
     }
     pub fn diff(

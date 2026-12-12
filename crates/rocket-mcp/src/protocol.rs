@@ -202,7 +202,7 @@ pub fn tools() -> Value {
         ),
         (
             "rocket_scroll",
-            "Send a real mouse-wheel event to a supported visible scroll viewport, including history-scroll for the commit list, Changes, operation previews, tag and worktree lists/details, repository files, file history, stashes and activity diagnostics. Use its control ID from state. Scroll history and read state to reveal offscreen commit rows before clicking them. direction is up or down; pixels is bounded. Uses the active fixture and expected_tab guard.",
+            "Send a real mouse-wheel event to a supported visible scroll viewport, including history-scroll for commits, history-branches-scroll and rail-branches-scroll for branch menus, view-menu-scroll, view-goto-scroll, window-menu-scroll, Changes, operation previews, tag and worktree lists/details, repository files, file history, stashes and activity diagnostics. Use its control ID from state. Scroll and read state to reveal offscreen rows before clicking them. Direction is up or down and pixels is bounded. Uses the active fixture and expected_tab guard.",
             json!({"target":target,"direction":{"type":"string","maxLength":4,"enum":["up","down"]},"pixels":{"type":"integer","minimum":1,"maximum":2000},"expected_tab":tab}),
             vec!["target", "direction", "pixels", "expected_tab"],
             false,

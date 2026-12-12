@@ -82,6 +82,44 @@ fn watched_loading_reuses_config_and_retains_every_snapshot_section() {
 }
 
 #[test]
+fn history_matches_unborn_then_detached_sha256_head() {
+    common::isolated(
+        "ROCKET_LOADING_UI_CASE",
+        "history_matches_unborn_then_detached_sha256_head",
+        || {
+            let f = Fixture::with_format("sha256");
+            let cancel = CancellationToken::new();
+            let backend = Backend::discover(&f.root.join("history-logs")).unwrap();
+            let snapshot = || backend.snapshot_ordered(
+                &f.repository, HistoryStart::Head, HistoryOrder::CommitDate, &cancel, None, false,
+            ).unwrap();
+            let empty = snapshot();
+            assert!(empty.warnings.is_empty(), "{:?}", empty.warnings);
+            assert!(matches!(empty.head, Some(Head::Unborn { .. })));
+            let page = empty.history.unwrap();
+            assert!(page.commits.is_empty());
+            assert_eq!(page.order, HistoryOrder::CommitDate);
+
+            f.write("a", "base");
+            f.commit("base");
+            f.write("a", "later");
+            f.commit("later");
+            f.run(&["switch", "--detach", "HEAD~1"]);
+            let detached = snapshot();
+            assert!(detached.warnings.is_empty(), "{:?}", detached.warnings);
+            let Some(Head::Detached { target }) = detached.head else { panic!("expected detached HEAD") };
+            let page = detached.history.unwrap();
+            assert_eq!(page.order, HistoryOrder::CommitDate);
+            assert_eq!(page.commits.len(), 1);
+            assert_eq!(page.commits[0].id, target);
+            let all = backend.snapshot(&f.repository, HistoryStart::AllBranches, &cancel).unwrap();
+            assert!(all.warnings.is_empty(), "{:?}", all.warnings);
+            assert_eq!(all.history.unwrap().commits.len(), 2);
+        },
+    );
+}
+
+#[test]
 fn welcome_heads_reuse_git_discovery_but_read_current_state() {
     common::isolated(
         "ROCKET_LOADING_UI_CASE",
@@ -126,6 +164,7 @@ fn field<'a>(record: &'a str, name: &str) -> &'a str {
 /// Times whole snapshots of the repository named by `ROCKET_LOAD_PROBE_REPOSITORY`, as
 /// a refresh takes them, and lists each Git command of the last one: its whole time and
 /// the part Git itself ran. Reads only; writes its log under the temporary folder.
+/// Set ROCKET_LOAD_PROBE_WATCH=1 to include the desktop's automatic refresh watcher.
 #[test]
 #[ignore = "manual timing probe; needs ROCKET_LOAD_PROBE_REPOSITORY"]
 fn measure_large_repository_refresh() {
@@ -154,15 +193,18 @@ fn measure_large_repository_refresh() {
             );
         }
     };
+    let watched = std::env::var("ROCKET_LOAD_PROBE_WATCH").as_deref() == Ok("1");
     for (label, start) in [("head", HistoryStart::Head), ("all_branches", HistoryStart::AllBranches)] {
         for pass in 1..=3 {
             let before = written();
             let started = std::time::Instant::now();
             let snapshot = backend
-                .snapshot_ordered(&root, start.clone(), HistoryOrder::Topological, &cancel, None, false)
+                .snapshot_ordered(&root, start.clone(), HistoryOrder::Topological, &cancel,
+                    watched.then(|| Arc::new(|| {}) as _), false)
                 .unwrap();
+            assert_eq!(snapshot.watcher.is_some(), watched, "{:?}", snapshot.warnings);
             println!(
-                "refresh_{label} pass={pass} elapsed_ms={} commits={} branches={} changes={} warnings={}",
+                "refresh_{label} pass={pass} elapsed_ms={} commits={} branches={} changes={} warnings={} watched={watched}",
                 started.elapsed().as_millis(),
                 snapshot.history.as_ref().map_or(0, |h| h.commits.len()),
                 snapshot.branches.len(),

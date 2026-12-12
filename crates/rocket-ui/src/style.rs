@@ -6,6 +6,38 @@ pub use tokens::*;
 /// Shared heights so rows and controls line up across panes.
 pub const CONTROL: f32 = 28.0;
 
+/// Size a dropdown against its anchor, before the popup can move to fit.
+/// Prefer below the button. Controls near the bottom need the space above.
+pub(crate) fn list_popup(button: &Response, width: f32, contents: impl FnOnce(&mut Ui, f32)) {
+    let screen = button.ctx.content_rect();
+    let below = screen.bottom() - button.rect.bottom();
+    let above = button.rect.top() - screen.top();
+    let (align, room) = if below < 5.0 * CONTROL && above > below {
+        (RectAlign::TOP_START, above)
+    } else {
+        (RectAlign::BOTTOM_START, below)
+    };
+    Popup::menu(button)
+        .align(align)
+        .align_alternatives(&[])
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            let margin = Frame::popup(ui.style()).total_margin().sum();
+            ui.set_width((width.min(screen.width()) - margin.x).max(1.0));
+            contents(ui, (room - margin.y - 8.0).max(CONTROL));
+        });
+}
+
+pub(crate) fn scrolling_menu(button: &Response, width: f32, contents: impl FnOnce(&mut Ui)) {
+    list_popup(button, width, |ui, room| {
+        ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .min_scrolled_height(CONTROL)
+            .max_height(room.min(360.0))
+            .show(ui, contents);
+    });
+}
+
 pub fn install(ctx: &Context) {
     // Baseline style for standalone views. Rocket immediately applies its saved
     // palette during construction, before the first frame.

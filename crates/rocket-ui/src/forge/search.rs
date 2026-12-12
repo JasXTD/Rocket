@@ -81,7 +81,7 @@ pub(super) fn controls(
                 .inner
                 .on_hover_text(tr("Recent searches"));
             control(widgets, "hosting-search-recent", &r, ui.clip_rect());
-            egui::Popup::menu(&r).show(|ui| {
+            crate::style::scrolling_menu(&r, 380.0, |ui| {
                 let context = Recent::from_state(s);
                 let choices: Vec<_> = s
                     .searches
@@ -101,7 +101,7 @@ pub(super) fn controls(
                     let label = trf!("{text} · author {author} · assignee {assignee} · {state}",
                         text = if recent.search.text.is_empty() { tr("Any text") } else { &recent.search.text },
                         author = any(&recent.search.author), assignee = any(&recent.search.assignee), state);
-                    let r = ui.button(label);
+                    let r = ui.add(Button::new(&label).truncate()).on_hover_text(label);
                     control(widgets, format!("hosting-search-recent-{index}"), &r, ui.clip_rect());
                     if r.clicked() {
                         s.search = recent.search;

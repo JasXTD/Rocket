@@ -137,8 +137,7 @@ pub(crate) fn message_menu(
         .add(quiet(Button::new(RichText::new(tr("Messages")).size(12.5))))
         .on_hover_text(tr("Start from the commit template or a recent commit message"));
     widgets.insert("composer-messages".into(), (&menu).into());
-    Popup::menu(&menu).show(|ui| {
-        ui.set_min_width(280.0);
+    scrolling_menu(&menu, 360.0, |ui| {
         let mut chosen = None;
         match (&composer.template, &composer.template_error) {
             (Some(template), _) => {
@@ -152,7 +151,7 @@ pub(crate) fn message_menu(
                         path = template.path.display()
                     ))
                     .on_disabled_hover_text(tr("The commit template has only comment lines."));
-                widgets.insert("composer-template".into(), (&r).into());
+                crate::pages::control(widgets, "composer-template", &r, ui.clip_rect());
                 if r.clicked() {
                     chosen = Some(template.message.clone());
                 }
@@ -161,7 +160,7 @@ pub(crate) fn message_menu(
                 let r = ui
                     .add_enabled(false, Button::new(tr("Commit template unavailable")))
                     .on_disabled_hover_text(error.as_str());
-                widgets.insert("composer-template".into(), (&r).into());
+                crate::pages::control(widgets, "composer-template", &r, ui.clip_rect());
             }
             (None, None) => {}
         }
@@ -180,8 +179,8 @@ pub(crate) fn message_menu(
             } else {
                 subject.to_owned()
             };
-            let r = ui.button(label).on_hover_text(message.as_str());
-            widgets.insert(format!("composer-recent-{i}"), (&r).into());
+            let r = ui.add(Button::new(label).truncate()).on_hover_text(message.as_str());
+            crate::pages::control(widgets, format!("composer-recent-{i}"), &r, ui.clip_rect());
             if r.clicked() {
                 chosen = Some(message.clone());
             }
@@ -189,7 +188,7 @@ pub(crate) fn message_menu(
         if !composer.recent.is_empty() {
             ui.separator();
             let clear = ui.button(tr("Clear recent messages"));
-            widgets.insert("composer-recent-clear".into(), (&clear).into());
+            crate::pages::control(widgets, "composer-recent-clear", &clear, ui.clip_rect());
             if clear.clicked() {
                 composer.recent.clear();
                 ui.close();

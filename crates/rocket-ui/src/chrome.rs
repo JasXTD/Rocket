@@ -383,7 +383,7 @@ impl Rocket {
                         ui.add(Label::new(RichText::new(tr("Git operation in progress · recovery controls in Changes")).color(AMBER())).truncate())
                             .on_hover_text(tr("Save and stage the resolution, then return to Changes to continue, skip or abort the current operation."));
                     } else {
-                        operation_banner(ui, state, snapshot.status.as_ref(), snapshot.sequence.as_ref(), enabled, intents, &mut self.frame_widgets);
+                        operation_banner(ui, state, snapshot.status.as_deref(), snapshot.sequence.as_ref(), enabled, intents, &mut self.frame_widgets);
                     }
                 }
             }
@@ -1506,30 +1506,13 @@ impl Rocket {
                             &branches,
                             ui.clip_rect(),
                         );
-                        Popup::menu(&branches).show(|ui| {
+                        list_popup(&branches, 248.0, |ui, room| {
                             ui.label(RichText::new(tr("BRANCHES")).size(11.0).color(FAINT()));
-                            if let Some(snapshot) = &tab.snapshot {
-                                for branch in snapshot
-                                    .branches
-                                    .iter()
-                                    .filter(|b| b.kind == BranchKind::Local)
-                                {
-                                    let label = short_ref(&branch.reference);
-                                    if ui
-                                        .button(if branch.is_head {
-                                            format!("● {label}")
-                                        } else {
-                                            format!("   {label}")
-                                        })
-                                        .clicked()
-                                        && let Ok(reference) =
-                                            String::from_utf8(branch.reference.clone())
-                                    {
-                                        intents.push(Intent::History(Some(reference)));
-                                        intents.push(Intent::View(View::Commits));
-                                        ui.close();
-                                    }
-                                }
+                            // Leave room for the separator and Manage branches.
+                            let list_room = room - CONTROL - 4.0 * ui.spacing().item_spacing.y;
+                            if let Some(reference) = views::history_branches(ui, tab, list_room, &mut self.frame_widgets, true) {
+                                intents.push(Intent::History(Some(reference)));
+                                intents.push(Intent::View(View::Commits));
                             }
                             ui.separator();
                             if ui.button(tr("Manage branches")).clicked() {

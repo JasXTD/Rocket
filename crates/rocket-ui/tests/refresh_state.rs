@@ -278,6 +278,34 @@ fn auto_refresh_command_counts(app: &Rocket) -> Vec<usize> {
 }
 
 #[test]
+fn opening_without_rules_or_template_skips_only_absent_settings() {
+    common::isolated("ROCKET_UI_TEST_CASE", "opening_without_rules_or_template_skips_only_absent_settings", || {
+        let f = Fixture::new();
+        f.write("file", "one");
+        f.commit("one");
+        let ctx = eframe::egui::Context::default();
+        let mut app = Rocket::with_log_directory(&ctx, vec![f.repository.clone()], f.root.join("logs"));
+        let ready = |a: &Rocket| !a.busy() && a.tabs.first().is_some_and(|tab| {
+            tab.snapshot.is_some() && !tab.composer.needs_read && !tab.composer.running() && !tab.issue_links.running()
+        });
+        until(&mut app, &ctx, ready);
+        let log = fs::read_to_string(app.log_path.join("rocket.jsonl")).unwrap();
+        assert!(log.contains("\"operation\":\"status\""));
+        assert!(!log.contains("\"operation\":\"commit-template\""));
+        assert!(!log.contains("\"operation\":\"issue-links-read\""));
+        assert!(app.tabs[0].composer.template.is_none());
+        assert!(app.tabs[0].issue_links.links.is_empty());
+
+        // A post-commit template read must not rely on the old absence.
+        f.write(".message", "new template\n");
+        f.run(&["config", "commit.template", ".message"]);
+        app.tabs[0].composer.committed(None);
+        until(&mut app, &ctx, ready);
+        assert_eq!(app.tabs[0].composer.template.as_ref().unwrap().message, "new template");
+    });
+}
+
+#[test]
 fn network_followup_reuses_rules_and_detects_external_changes() {
     common::isolated("ROCKET_UI_TEST_CASE", "network_followup_reuses_rules_and_detects_external_changes", || {
         use rocket_ui::{app::ActiveWrite, backend::Outcome};
@@ -340,6 +368,10 @@ fn network_followup_reuses_rules_and_detects_external_changes() {
         let reads = requests(&app);
         app.refresh(app.tabs[0].id); settled(&mut app, &ctx);
         assert_eq!(requests(&app), reads + 1, "explicit refresh still forces a fresh rule read");
+        fs::write(&include, "").unwrap();
+        app.refresh(app.tabs[0].id);
+        settled(&mut app, &ctx);
+        assert!(app.tabs[0].issue_links.links.find("T-1").is_empty(), "last included rule removed");
         assert_eq!(app.tabs[0].draft, "KEEP 文 draft");
         assert_eq!(fs::read(f.repository.join(".git/index")).unwrap(), index);
         assert_eq!(f.repo().head(&CancellationToken::new()).unwrap(), head);
@@ -715,6 +747,40 @@ fn native_refresh_preserves_selection_drafts_and_detects_repeated_edits() {
             assert!(log.contains("\"operation\":\"auto_refresh\""));
         },
     );
+}
+
+#[test]
+fn opening_a_subdirectory_restores_branch_and_order_in_one_snapshot() {
+    common::isolated("ROCKET_UI_TEST_CASE", "opening_a_subdirectory_restores_branch_and_order_in_one_snapshot", || {
+        let f = Fixture::new();
+        f.write("sub/file", "base");
+        f.commit("first");
+        f.run(&["branch", "saved"]);
+        f.write("sub/file", "updated");
+        f.commit("second");
+        let directory = f.root.join("saved");
+        let checkout = f.repository.canonicalize().unwrap();
+        {
+            let (store, mut state) = Store::open(&directory).unwrap();
+            state.preferences.auto_refresh = false;
+            let view = state.worktree_views.entry(checkout.clone()).or_default();
+            view.history_ref = Some("refs/heads/saved".into());
+            view.history_order = HistoryOrder::AuthorDate;
+            state.drafts.insert(checkout.clone(), "keep draft".into());
+            store.save(&state).unwrap();
+        }
+        let ctx = eframe::egui::Context::default();
+        let mut app = Rocket::with_storage(&ctx, vec![f.repository.join("sub")], f.root.join("logs"), directory);
+        settled(&mut app, &ctx);
+        let tab = app.tab().unwrap();
+        assert_eq!(tab.path, checkout);
+        assert_eq!(tab.draft, "keep draft");
+        assert_eq!(tab.history_ref.as_deref(), Some("refs/heads/saved"));
+        let page = tab.snapshot.as_ref().unwrap().history.as_ref().unwrap();
+        assert_eq!(page.order, HistoryOrder::AuthorDate);
+        assert_eq!(page.commits.len(), 1, "must not load the second commit from HEAD");
+        assert_eq!(tab.refresh_count, 1, "restoring history should not repeat the snapshot");
+    });
 }
 
 #[test]

@@ -342,7 +342,7 @@ impl Tab {
         let snapshot = self.snapshot.as_ref()?;
         let state = snapshot.state.as_ref()?;
         let recover = crate::chrome::Recover::of(state, snapshot.sequence.as_ref())?;
-        crate::chrome::pause_text(state, snapshot.status.as_ref(), recover).ready.then(|| recover.intent(CommitRecovery::Continue))
+        crate::chrome::pause_text(state, snapshot.status.as_deref(), recover).ready.then(|| recover.intent(CommitRecovery::Continue))
     }
 
     pub fn can_commit(&self) -> bool {
@@ -1319,7 +1319,18 @@ impl Rocket {
         };
         let context = self.context.clone();
         let order = tab.history_order;
-        let mode = if background { RefreshMode::Automatic(tab.snapshot.as_ref().and_then(Snapshot::refresh_base)) } else { RefreshMode::Manual };
+        let mode = if background {
+            RefreshMode::Automatic(tab.snapshot.as_ref().and_then(Snapshot::refresh_base))
+        } else if !tab.draft_loaded && !self.saved.worktree_views.contains_key(&tab.path) {
+            // The exact-path case was already restored in open(). Carry only
+            // non-default selections until discovery resolves an alias.
+            RefreshMode::Opening(self.saved.worktree_views.iter().filter_map(|(path, view)| {
+                let history = view.history();
+                (history != Default::default()).then(|| (path.clone(), history))
+            }).collect())
+        } else {
+            RefreshMode::Manual
+        };
         let wake: Option<Arc<dyn Fn() + Send + Sync>> = self
             .auto_refresh
             .then(|| Arc::new(move || context.request_repaint_of(eframe::egui::ViewportId::ROOT)) as _);
@@ -2653,11 +2664,19 @@ impl Rocket {
                         }
                         canonical_tabs.insert(tab.path.clone(), tab.id);
                         if !tab.draft_loaded {
+                            let restored = snapshot.restored_history.take();
                             if let Some(view) = self.saved.worktree_views.get(&tab.path).cloned() {
-                                if view.history_all != tab.history_all || view.history_ref != tab.history_ref || view.history_order != tab.history_order {
+                                // A view changed while discovery was running must still win.
+                                let loaded = restored.unwrap_or_else(|| crate::worktree_view::History {
+                                    reference: tab.history_ref.clone(), all: tab.history_all, order: tab.history_order,
+                                });
+                                if loaded != view.history() {
                                     restored_history.push(tab.id);
                                 }
                                 view.restore(tab);
+                            } else if restored.is_some() {
+                                // The saved view was evicted before this read completed.
+                                restored_history.push(tab.id);
                             }
                             if tab.draft.is_empty() {
                                 tab.draft = self
@@ -2739,6 +2758,13 @@ impl Rocket {
                             snapshot.history_notice = false;
                         }
                         snapshot.slow_loads = crate::history_index::slow_loads(tab.snapshot.as_ref(), snapshot.history_notice);
+                        // Only the initial read can use this proof of absence. A commit
+                        // may change the template before its follow-up refresh finishes.
+                        if tab.refresh_count == 0
+                            && snapshot.configuration().is_some_and(|c| !c.has_commit_template())
+                        {
+                            tab.composer.needs_read = false;
+                        }
                         tab.snapshot = Some(snapshot);
                         if !history_retained {
                             tab.relayout();

@@ -312,6 +312,18 @@ fn menu_title<R>(
     ui.data_mut(|d| d.insert_temp(open_id, response.inner.is_some()));
     response
 }
+/// Leave the menu bar visible. The minimum overrides egui's initial 400-point
+/// popup size, while auto-shrink still lets short menus fit their rows.
+fn menu_body(ui: &mut Ui, content: impl FnOnce(&mut Ui)) -> UiControl {
+    let height = (ui.ctx().content_rect().height() - 80.0).max(180.0);
+    let body = ScrollArea::vertical()
+        .max_height(height)
+        .min_scrolled_height(height)
+        .show(ui, content);
+    // inner_rect is measured before the area shrinks to its rows.
+    let shown = Rect::from_min_size(body.inner_rect.min, body.inner_rect.size().min(body.content_size));
+    UiControl { rect: shown.intersect(ui.clip_rect()), enabled: true }
+}
 /// A toggle or choice row. It keeps the label on the same inset as every other row
 /// (egui's checkboxes and radios indent theirs) and marks the selection on the right.
 fn check_row(ui: &mut Ui, label: &str, checked: bool, enabled: bool) -> Response {
@@ -352,7 +364,7 @@ fn menu_caption(ui: &mut Ui, text: &str) {
 /// submenu is greyed like its siblings and does not open.
 fn submenu(ui: &mut Ui, label: &str, enabled: bool, content: impl FnOnce(&mut Ui)) {
     let (response, open_id) = submenu_row(ui, label, enabled);
-    let open = enabled && menu::SubMenu::new().show(ui, &response, content).is_some();
+    let open = enabled && menu::SubMenu::new().show(ui, &response, |ui| menu_body(ui, content)).is_some();
     ui.data_mut(|d| d.insert_temp(open_id, open));
 }
 /// A submenu's row. It stays lit while the submenu shows, which egui reports only after
@@ -378,7 +390,12 @@ fn keyed_submenu(
 ) {
     let (row, open_id) = submenu_row(ui, label, enabled);
     pages::control(widgets, key, &row, ui.clip_rect());
-    let open = enabled && menu::SubMenu::new().show(ui, &row, |ui| content(ui, widgets)).is_some();
+    let open = enabled && menu::SubMenu::new().show(ui, &row, |ui| {
+        let area = menu_body(ui, |ui| content(ui, widgets));
+        if matches!(key, "view-goto" | "repository-extensions" | "repository-custom-commands") {
+            widgets.insert(format!("{key}-scroll"), area);
+        }
+    }).is_some();
     ui.data_mut(|d| d.insert_temp(open_id, open));
 }
 /// A menu row published under `key` for automation; true when it was chosen.
@@ -607,10 +624,9 @@ impl Rocket {
             let response = menu_title(ui, tr("Edit"), |ui| self.edit_menu(ui, intents));
             self.frame_widgets
                 .insert("menu-edit".into(), (&response.response).into());
-            let view = menu_title(ui, tr("View"), |ui| {
+            let view = menu_title(ui, tr("View"), |ui| menu_body(ui, |ui| {
                 let palette = item_response(ui, tr("Command Palette…"), "Ctrl+K", true);
-                self.frame_widgets
-                    .insert("menu-palette".into(), (&palette).into());
+                pages::control(&mut self.frame_widgets, "menu-palette", &palette, ui.clip_rect());
                 if palette.clicked() {
                     self.palette.show();
                 }
@@ -620,8 +636,7 @@ impl Rocket {
                     self.show_sidebar = !self.show_sidebar;
                 }
                 let response = check_row(ui, tr("Show Sidebar Labels"), self.sidebar_labels, true);
-                self.frame_widgets
-                    .insert("menu-sidebar-labels".into(), (&response).into());
+                pages::control(&mut self.frame_widgets, "menu-sidebar-labels", &response, ui.clip_rect());
                 if response.clicked() {
                     let labels = !self.sidebar_labels;
                     let ctx = ui.ctx().clone();
@@ -633,8 +648,7 @@ impl Rocket {
                     }
                 }
                 let response = check_row(ui, tr("Repositories in Sidebar"), self.repository_list, true);
-                self.frame_widgets
-                    .insert("menu-repository-list".into(), (&response).into());
+                pages::control(&mut self.frame_widgets, "menu-repository-list", &response, ui.clip_rect());
                 if response.clicked() {
                     self.repository_list = !self.repository_list;
                 }
@@ -651,15 +665,14 @@ impl Rocket {
                     }
                 }
                 let history = item_response(ui, tr("Activity & Diagnostics…"), "", true);
-                self.frame_widgets
-                    .insert("activity-open-menu".into(), (&history).into());
+                pages::control(&mut self.frame_widgets, "activity-open-menu", &history, ui.clip_rect());
                 if history.clicked() {
                     self.activity_history.show();
                     self.external.open = false;
                 }
                 // Like View → Go to: the page opens any time, and its Run waits for other work.
                 let benchmark = item_response(ui, tr("Repository Benchmark"), "", opened);
-                self.frame_widgets.insert("benchmark-open".into(), (&benchmark).into());
+                pages::control(&mut self.frame_widgets, "benchmark-open", &benchmark, ui.clip_rect());
                 if benchmark.clicked() {
                     self.activity_history.close();
                     intents.push(Intent::Dialog(DialogKind::Benchmark));
@@ -670,7 +683,7 @@ impl Rocket {
                     (false, tr("Expand All Merges"), "view-expand-merges"),
                 ] {
                     let response = item_response(ui, label, "", opened);
-                    self.frame_widgets.insert(key.into(), (&response).into());
+                    pages::control(&mut self.frame_widgets, key, &response, ui.clip_rect());
                     if response.clicked() {
                         intents.push(Intent::FoldAllMerges(collapse));
                         ui.close();
@@ -692,11 +705,11 @@ impl Rocket {
                         (tr("Hide Stashes in Sidebar"), "view-hide-stashes", &mut tab.worktree_view.hide_stashes),
                     ] {
                         let r = check_row(ui, label, *hidden, true);
-                        self.frame_widgets.insert(key.into(), (&r).into());
+                        pages::control(&mut self.frame_widgets, key, &r, ui.clip_rect());
                         if r.clicked() { *hidden = !*hidden; }
                     }
                     let r = item_response(ui, tr("Reset This Worktree’s View"), "", true);
-                    self.frame_widgets.insert("view-reset-worktree".into(), (&r).into());
+                pages::control(&mut self.frame_widgets, "view-reset-worktree", &r, ui.clip_rect());
                     if r.clicked() {
                         crate::worktree_view::Settings::default().restore(tab);
                         tab.relayout();
@@ -723,7 +736,10 @@ impl Rocket {
                 let r = item_response(ui, tr("Compare Selected Commits"), "", self.tab().is_some_and(|t|t.selected_commits.len() == 2));
                 pages::control(&mut self.frame_widgets, "menu-compare-selected", &r, ui.clip_rect());
                 if r.clicked() { intents.push(Intent::Compare(crate::compare::CompareIntent::Selected)); }
-            });
+            }));
+            if let Some(area) = view.inner {
+                self.frame_widgets.insert("view-menu-scroll".into(), area);
+            }
             self.frame_widgets
                 .insert("menu-view".into(), (&view.response).into());
             let response = menu_title(ui, tr("Repository"), |ui| self.repository_menu(ui, intents));
@@ -764,16 +780,15 @@ impl Rocket {
             });
             self.frame_widgets
                 .insert("menu-terminal".into(), (&response.response).into());
-            let response = menu_title(ui, tr("Window"), |ui| {
+            let response = menu_title(ui, tr("Window"), |ui| menu_body(ui, |ui| {
                 let next = item_response(ui, tr("Next Repository"), "Ctrl+Tab", self.tabs.len() > 1);
-                self.frame_widgets.insert("window-next".into(), (&next).into());
+                pages::control(&mut self.frame_widgets, "window-next", &next, ui.clip_rect());
                 if next.clicked() {
                     self.active = (self.active + 1) % self.tabs.len();
                 }
                 let previous =
                     item_response(ui, tr("Previous Repository"), "Ctrl+Shift+Tab", self.tabs.len() > 1);
-                self.frame_widgets
-                    .insert("window-previous".into(), (&previous).into());
+                pages::control(&mut self.frame_widgets, "window-previous", &previous, ui.clip_rect());
                 if previous.clicked() {
                     self.active = (self.active + self.tabs.len() - 1) % self.tabs.len();
                 }
@@ -783,11 +798,16 @@ impl Rocket {
                     menu_caption(ui, tr("OPEN REPOSITORIES"));
                 }
                 for (i, tab) in self.tabs.iter().enumerate() {
-                    if check_row(ui, &tab.title, i == self.active, true).clicked() {
+                    let row = check_row(ui, &tab.title, i == self.active, true);
+                    pages::control(&mut self.frame_widgets, format!("window-tab-{i}"), &row, ui.clip_rect());
+                    if row.clicked() {
                         self.active = i;
                     }
                 }
-            });
+            }));
+            if let Some(area) = response.inner {
+                self.frame_widgets.insert("window-menu-scroll".into(), area);
+            }
             self.frame_widgets
                 .insert("menu-window".into(), (&response.response).into());
             let response = menu_title(ui, tr("Help"), |ui| {
@@ -972,17 +992,9 @@ impl Rocket {
         let picks = self.tab().map_or_else(Vec::new, |t| t.commit_targets(Operation::CherryPick));
         let reverts = self.tab().map_or_else(Vec::new, |t| t.commit_targets(Operation::Revert));
         let [fetch, pull, push] = [Shortcut::Fetch, Shortcut::Pull, Shortcut::Push].map(|a| self.keybindings.bindings.label(a));
-        let height = (ui.ctx().content_rect().height() - 80.0).max(180.0);
         let commands = &self.commands;
         let widgets = &mut self.frame_widgets;
-        // egui sizes a new popup within its 400-point default area and keeps that size;
-        // without a minimum the menu stayed ~386 points tall at every window size. It
-        // still shrinks to its rows and scrolls in short windows.
-        let body = ScrollArea::vertical()
-            .id_salt("repository-menu-scroll")
-            .max_height(height)
-            .min_scrolled_height(height)
-            .show(ui, |ui| {
+        let body = menu_body(ui, |ui| {
                 if hinted_item(ui, tr("Fetch…"), &fetch, opened && idle).clicked() {
                     intents.push(Intent::Dialog(DialogKind::Fetch));
                 }
@@ -1158,15 +1170,7 @@ impl Rocket {
                     }
                 });
             });
-        // `inner_rect` is the size before the area shrinks to its rows.
-        let shown = Rect::from_min_size(body.inner_rect.min, body.inner_rect.size().min(body.content_size));
-        widgets.insert(
-            "repository-menu-scroll".into(),
-            UiControl {
-                rect: shown.intersect(ui.clip_rect()),
-                enabled: true,
-            },
-        );
+        widgets.insert("repository-menu-scroll".into(), body);
     }
     pub(crate) fn shortcuts(&mut self, ctx: &Context, intents: &mut Vec<Intent>) {
         self.run_shortcuts(ctx, intents);

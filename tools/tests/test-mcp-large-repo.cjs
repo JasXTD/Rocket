@@ -46,6 +46,11 @@ async function deliver(name, args) {
   return response._meta?.rocket_request;
 }
 async function click(id) { assert(control(id)?.enabled, 'Missing/disabled ' + id); return deliver('rocket_click', { target: id, expected_tab: state.active_tab }); }
+async function openHistoryMenu(item) {
+  await click('history-scope');
+  // The first popup frame can contain disabled items while it measures the menu.
+  await until(s => settled(s) && control(item)?.enabled, 'History menu ready for ' + item, 10000);
+}
 async function type(text) { return deliver('rocket_type', { target: 'commit-filter', text, expected_tab: state.active_tab }); }
 async function measure(name, action, ready = settled) {
   const prior = new Set(records().map(r => JSON.stringify(r)));
@@ -62,6 +67,67 @@ async function measure(name, action, ready = settled) {
 async function capture(name) {
   const result = await client.request('tools/call', { name: 'rocket_capture', arguments: {} }); assert(!result.isError);
   fs.writeFileSync(path.join(runRoot, name + '.png'), Buffer.from(result.content.find(c => c.type === 'image').data, 'base64'));
+}
+async function historyMenu() {
+  const refs = git(['for-each-ref', '--sort=refname', '--format=%(refname)', 'refs/heads/', 'refs/remotes/']).split(/\r?\n/);
+  const last = 'history-branch-' + (refs.length - 1);
+  const list = 'history-branches-scroll';
+  for (const [width, height] of [[1480, 920], [780, 920], [780, 620]]) {
+    await client.tool('rocket_resize', { width, height });
+    await until(s => settled(s) && s.viewport[0] === width && s.viewport[1] === height, 'Resize History window', 10000);
+    await openHistoryMenu('history-head');
+    const anchor = control('history-scope').rect, head = control('history-head').rect;
+    assert(head[1] >= anchor[3] && head[1] <= anchor[3] + 16, 'History menu must open directly below its selector');
+    const bounds = control(list).rect;
+    assert(bounds[1] > control('history-all').rect[3] && bounds[3] <= height && bounds[2] <= width);
+    const scroll = direction => deliver('rocket_scroll', { target: list, direction, pixels: 2000, expected_tab: state.active_tab });
+    await scroll('up');
+    await until(s => settled(s) && control('history-branch-0')?.enabled && !control(last), 'First branch visible', 10000);
+    const size = width + 'x' + height;
+    await capture('history-menu-' + size);
+    await scroll('down');
+    await until(s => settled(s) && control(last)?.enabled && control(last).rect[3] - control(last).rect[1] >= 24, 'Last branch visible', 10000);
+    assert.deepEqual(control('history-head').rect, head, 'Scope choices stay fixed');
+    assert(!control('history-branch-0'));
+    await capture('history-menu-end-' + size);
+    await click(last);
+    await until(s => settled(s) && !control(list) && active().history_scope === refs.at(-1), 'Last branch selected', 10000);
+    await openHistoryMenu('history-head'); await click('history-head'); await settle();
+    passed('History menu opens below the selector and scrolls to the last branch at ' + width + 'x' + height);
+    if (width === 780) {
+      const rail = 'rail-branches-scroll', end = 'rail-branch-' + (refs.length - 1);
+      await click('view-branches');
+      await until(s => settled(s) && control(rail)?.enabled && s.controls.some(c => /^rail-branch-\d+$/.test(c.id) && c.enabled), 'Sidebar branches open', 10000);
+      await deliver('rocket_scroll', { target: rail, direction: 'up', pixels: 2000, expected_tab: state.active_tab });
+      await until(s => settled(s) && control('rail-branch-0')?.enabled && !control(end), 'First sidebar branch visible', 10000);
+      const button = control('view-branches').rect, rows = control(rail).rect;
+      // The short window leaves only 139 points below the rail button.
+      // Allow for the fixed heading above the rows and Manage branches below.
+      if (height === 920) assert(rows[1] >= button[3] && rows[1] <= button[3] + 40 && rows[3] <= height - 35);
+      else assert(rows[1] >= 20 && rows[3] <= button[1] - 35 && rows[3] >= button[1] - 65);
+      await capture('sidebar-branches-' + height);
+      await deliver('rocket_scroll', { target: rail, direction: 'down', pixels: 2000, expected_tab: state.active_tab });
+      await until(s => settled(s) && control(end)?.enabled && control(end).rect[3] - control(end).rect[1] >= 24, 'Last sidebar branch', 10000);
+      assert.deepEqual(control(rail).rect, rows);
+      await capture('sidebar-branches-end-' + height);
+      await click(end);
+      await until(s => settled(s) && !control(rail) && active().view === 'Commits' && active().history_scope === refs.at(-1), 'Sidebar branch history', 10000);
+      passed('Compact sidebar stays anchored and opens the last branch at ' + size);
+      if (height !== 620) continue;
+      await click('menu-view');
+      await until(s => settled(s) && control('view-goto')?.enabled, 'View menu', 10000);
+      const view = control('view-menu-scroll').rect;
+      assert(view[1] >= control('menu-view').rect[3] && view[3] <= height);
+      await click('view-goto');
+      await until(s => settled(s) && control('view-goto-scroll')?.enabled && control('goto-summary')?.enabled, 'Go to menu', 10000);
+      const submenu = control('view-goto-scroll').rect;
+      assert(submenu[1] >= 0 && submenu[3] <= height && !control('goto-integrations'));
+      await deliver('rocket_scroll', { target: 'view-goto-scroll', direction: 'down', pixels: 2000, expected_tab: state.active_tab });
+      await until(s => settled(s) && control('goto-integrations')?.enabled && control('goto-integrations').rect[3] - control('goto-integrations').rect[1] >= 28, 'Last Go to item', 10000);
+      await capture('view-goto-end');
+      passed('The View menu fits and its Go to submenu scrolls to the last command');
+    }
+  }
 }
 async function close() {
   await client.tool('rocket_close');
@@ -131,7 +197,7 @@ async function acceptance() {
   const head = git(['rev-parse', 'HEAD']);
   await until(s => settled(s) && active().head.oid === head);
   assert(active().draft_present);
-  await click('view-commits'); await settle(); await click('history-scope'); await settle(); await click('history-all'); await settle();
+  await click('view-commits'); await settle(); await openHistoryMenu('history-all'); await click('history-all'); await settle();
   await type('PRIVATE_NEW_BRANCH_ONLY'); await until(s => settled(s) && active().search.complete);
   assert.equal(active().commit_count, 0);
   const tree = git(['rev-parse', 'HEAD^{tree}']), side = git(['-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', head, '-m', 'PRIVATE_NEW_BRANCH_ONLY']);
@@ -141,8 +207,10 @@ async function acceptance() {
   git(['update-ref', '-d', 'refs/heads/rocket-ui-test/external-性能', side]);
   await until(s => settled(s) && active().search.complete && active().commit_count === 0, 'Deleted branch refreshes history');
   passed('External commit, packed branch creation and branch deletion refresh HEAD, combined history and the running search');
-  // Errors must remain errors rather than a fabricated empty search.
-  await type('x'.repeat(1025)); await until(s => settled(s) && active().search.error);
+  // The input accepts 1,024 characters. Send 1,025 UTF-8 bytes within that limit.
+  const oversized = 'x'.repeat(1023) + 'é';
+  await type(oversized);
+  await until(s => settled(s) && active().search.query === oversized && active().search.error, 'Overlong search error');
   assert.match(active().search.error, /1\.\.1024/); await capture('search-error');
   await type('PRIVATE_PERF_EXTERNAL_COMMIT'); await until(s => settled(s) && active().search.complete);
   assert.deepEqual(active().history_ids, [head]);
@@ -174,11 +242,29 @@ async function main() {
     const log = fs.openSync(path.join(runRoot, 'service.log'), 'w'); service = cp.spawn(exe, ['--http-profile', profile], { env, detached: true, windowsHide: true, stdio: ['ignore', 'ignore', log] }); fs.closeSync(log); client = new RocketHttpClient(profile);
     const start = performance.now(); for (;;) { try { const init = await client.initialize(); report.version = init.serverInfo.version; break; } catch (e) { if (e.code !== 'ECONNREFUSED') throw e; assert(performance.now() - start < 15000); await delay(60); } }
     await measure('open', () => deliver('rocket_open', { path: fixture.repo }), s => s.tabs.length === 1 && settled(s));
+    if (process.argv[3] === 'loading') {
+      const { history_scope, history_ids, refresh_count, watching } = active();
+      report.open = { history_scope, refresh_count, watching };
+      assert(history_ids.length > 0 && watching);
+      for (let i = 1; i <= 3; i++) {
+        const previous = active().refresh_count;
+        await measure('refresh-' + i, () => click('refresh'), s => settled(s) && active().refresh_count > previous);
+        assert.equal(active().history_scope, history_scope);
+        assert.deepEqual(active().history_ids, history_ids);
+      }
+      assert.deepEqual(protectedFiles.map(file => [file, hash(path.join(fixture.repo, file))]), before);
+      await close(); audit(); report.passed = true; return;
+    }
     await client.tool('rocket_resize', { width: 1480, height: 920 }); await settle();
     if (control('console-close')) { await click('console-close'); await settle(); }
     await click('view-commits'); await settle();
     if (active().search.query) { await type(''); await settle(); }
-    await click('history-scope'); await settle(); await click('history-head'); await settle();
+    await openHistoryMenu('history-head'); await click('history-head'); await settle();
+    if (process.argv[3] === 'history-menu') {
+      await historyMenu();
+      assert.deepEqual(protectedFiles.map(file => [file, hash(path.join(fixture.repo, file))]), before);
+      await close(); audit(); report.passed = true; return;
+    }
     if (process.argv[3] === 'diff-control') {
       await click('view-changes'); await settle();
       for (let i = 1; i <= 8; i++) {
@@ -199,7 +285,9 @@ async function main() {
     const expected = git(['rev-list', '--topo-order', '--max-count=2000', fixture.head]).split(/\r?\n/);
     for (let i = 1; i <= 15; i++) {
       const old = active().commit_count;
-      await measure('history-page-' + i, () => click('history-more'), s => settled(s) && active().commit_count === old + 200);
+      // The count can advance one frame before Load more becomes clickable again.
+      await measure('history-page-' + i, () => click('history-more'),
+        s => settled(s) && active().commit_count === old + 200 && control('history-more')?.enabled);
       assert.deepEqual(active().history_ids, expected.slice(0, Math.min(2000, active().commit_count)));
     }
     passed('History pages match independent Git ordering with no missing or duplicate IDs');
@@ -208,7 +296,7 @@ async function main() {
     await measure('search-no-match', () => type('PRIVATE_ABSENT_NEEDLE'), s => settled(s) && active().search.complete);
     assert.equal(active().commit_count, 0);
     await type(''); await settle();
-    await click('history-scope'); await settle(); await measure('all-branch-history', () => click('history-all'));
+    await openHistoryMenu('history-all'); await measure('all-branch-history', () => click('history-all'));
     const all = git(['rev-list', '--topo-order', '--max-count=200', '--branches', '--remotes', 'HEAD']).split(/\r?\n/);
     assert.deepEqual(active().history_ids.slice(0, 200), all); passed('All-branch history matches independent Git');
     await click('view-changes'); await settle();

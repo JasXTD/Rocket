@@ -1,5 +1,23 @@
 //! Per-checkout presentation settings; no Git configuration or draft ownership changes.
 use crate::app::Tab;
+
+/// Only the history selection is needed on the repository discovery worker.
+/// Do not copy filters, folding exceptions or drafts into the read.
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct History {
+    pub reference: Option<String>,
+    pub all: bool,
+    pub order: rocket_git::HistoryOrder,
+}
+
+impl History {
+    pub fn start(&self) -> rocket_git::HistoryStart {
+        use rocket_git::HistoryStart;
+        if self.all { HistoryStart::AllBranches }
+        else { self.reference.clone().map_or(HistoryStart::Head, HistoryStart::Revision) }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub branch_filter: String,
@@ -29,6 +47,10 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub(crate) fn history(&self) -> History {
+        History { reference: self.history_ref.clone(), all: self.history_all, order: self.history_order }
+    }
+
     pub fn capture(tab: &Tab) -> Self {
         Self {
             branch_filter: tab.branch_filter.clone(),

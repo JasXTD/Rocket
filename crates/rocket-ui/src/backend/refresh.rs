@@ -1,6 +1,30 @@
 //! Worktree-only refreshes retain repository-wide state only behind fresh guards.
 use super::*;
 
+/// Discovery can precede an external checkout. Only the HEAD observed during
+/// the watched snapshot can select a page, including which errors to report.
+pub(super) fn head_history(
+    repo: &Repository,
+    head: &Head,
+    early: Option<(ObjectId, Result<HistoryPage>)>,
+    order: HistoryOrder,
+    cancel: &CancellationToken,
+) -> Result<HistoryPage> {
+    cancel.check()?;
+    let target = match head {
+        Head::Unborn { .. } => {
+            let mut empty = HistoryPage::default();
+            empty.order = order;
+            return Ok(empty);
+        }
+        Head::Branch { target, .. } | Head::Detached { target } => target,
+    };
+    match early {
+        Some((id, page)) if id == *target => page,
+        _ => repo.history_ordered(HistoryStart::Commit(target.clone()), HISTORY_PAGE_SIZE, order, cancel),
+    }
+}
+
 pub enum Refresh {
     Full(Box<Snapshot>),
     Worktree(Box<WorktreeRefresh>),
@@ -8,6 +32,7 @@ pub enum Refresh {
 
 pub(crate) enum RefreshMode {
     Manual,
+    Opening(std::collections::BTreeMap<PathBuf, crate::worktree_view::History>),
     Automatic(Option<RefreshBase>),
 }
 
@@ -76,20 +101,18 @@ impl Guard {
         self.configuration.remotes(cancel)
     }
 
+    pub(super) fn generation(watch: &RepositoryWatch) -> Option<u64> {
+        let generation = watch.metadata_generation()?;
+        watch.is_current().unwrap_or(false).then_some(generation)
+    }
+
     pub(super) fn capture(
         repo: &Repository,
-        watch: Option<&Arc<RepositoryWatch>>,
+        generation: Option<u64>,
         cancel: &CancellationToken,
     ) -> Result<Option<Self>> {
-        if repo.info().worktree.is_none() {
-            return Ok(None);
-        }
-        let Some(generation) = watch.and_then(|watch| watch.metadata_generation()) else {
-            return Ok(None);
-        };
-        if !watch.is_some_and(|watch| watch.is_current().unwrap_or(false)) {
-            return Ok(None);
-        }
+        let Some(generation) = generation else { return Ok(None) };
+        if repo.info().worktree.is_none() { return Ok(None); }
         // This optional guard is not required for a full read. A failure disables
         // reuse; the regular snapshot still reports its own read errors normally.
         match repo.configuration_snapshot(cancel) {
@@ -151,7 +174,7 @@ impl WorktreeRefresh {
     pub(crate) fn apply(self, snapshot: &mut Snapshot) {
         snapshot.repository = self.repository;
         snapshot.head = Some(self.status.head.clone());
-        snapshot.status = Some(self.status);
+        snapshot.status = Some(Arc::new(self.status));
     }
 }
 
@@ -165,9 +188,10 @@ impl Backend {
         wake: Option<Arc<dyn Fn() + Send + Sync>>,
         mode: RefreshMode,
     ) -> Result<Refresh> {
-        let (automatic, base) = match mode {
-            RefreshMode::Manual => (false, None),
-            RefreshMode::Automatic(base) => (true, base),
+        let (automatic, base, saved) = match mode {
+            RefreshMode::Manual => (false, None, None),
+            RefreshMode::Opening(views) => (false, None, Some(views)),
+            RefreshMode::Automatic(base) => (true, base, None),
         };
         if let Some(base) = base
             && base.watcher.metadata_generation() == Some(base.guard.generation)
@@ -207,7 +231,46 @@ impl Backend {
                 Ok(None) | Err(_) => (),
             }
         }
-        self.snapshot_ordered(root, start, order, cancel, wake, automatic)
+        self.read_snapshot(root, (start, order), cancel, wake, automatic, saved)
             .map(|snapshot| Refresh::Full(Box::new(snapshot)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_common as common;
+
+    #[test]
+    fn history_rechecks_discovery_after_head_moves() {
+        common::isolated(
+            "ROCKET_HISTORY_HINT_CASE",
+            "backend::refresh::tests::history_rechecks_discovery_after_head_moves",
+            || {
+                let f = common::Fixture::new();
+                let cancel = CancellationToken::new();
+                let order = HistoryOrder::AuthorDate;
+                f.write("one", "first");
+                f.commit("first");
+                let (repo, hint) = f.git.open_with_head_hint(&f.repository, &cancel).unwrap();
+                let hint = hint.unwrap();
+                let early = repo.history_ordered(HistoryStart::Commit(hint.clone()), HISTORY_PAGE_SIZE, order, &cancel).unwrap();
+                assert_eq!(early.commits.len(), 1);
+                f.write("two", "second");
+                f.commit("second");
+                let head = repo.status(&cancel).unwrap().head;
+                for previous in [Ok(early), Err(Error::WorkerPanicked)] {
+                    let actual = head_history(&repo, &head, Some((hint.clone(), previous)), order, &cancel).unwrap();
+                    assert_eq!(actual.commits.len(), 2);
+                    assert_eq!(actual.order, order);
+                    assert_eq!(actual.commits[1].id, hint);
+                }
+                let Head::Branch { target: current, .. } = &head else { panic!("expected branch") };
+                let failure = Some((current.clone(), Err(Error::WorkerPanicked)));
+                assert!(matches!(head_history(&repo, &head, failure, order, &cancel), Err(Error::WorkerPanicked)));
+                cancel.cancel();
+                assert!(matches!(head_history(&repo, &head, None, order, &cancel), Err(Error::Cancelled)));
+            },
+        );
     }
 }

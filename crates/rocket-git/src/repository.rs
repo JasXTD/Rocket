@@ -250,11 +250,24 @@ impl GitClient {
         cancel: &CancellationToken,
     ) -> Result<Repository> {
         self.runner.step("open", "repository_discovery", || {
-            self.open_inner(directory.as_ref(), cancel)
+            self.open_inner(directory.as_ref(), cancel, false).map(|(repo, _)| repo)
         })
     }
 
-    fn open_inner(&self, directory: &Path, cancel: &CancellationToken) -> Result<Repository> {
+    /// An optional starting point for reading history in parallel with status.
+    /// Never use this hint as the snapshot's HEAD or for a write: HEAD can move
+    /// between discovery and the start of the repository watcher.
+    pub fn open_with_head_hint(
+        &self,
+        directory: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<(Repository, Option<ObjectId>)> {
+        self.runner.step("open", "repository_discovery", || {
+            self.open_inner(directory, cancel, true)
+        })
+    }
+
+    fn open_inner(&self, directory: &Path, cancel: &CancellationToken, hint: bool) -> Result<(Repository, Option<ObjectId>)> {
         let directory = directory
             .canonicalize()
             .map_err(|e| Error::io("resolve repository directory", e))?;
@@ -268,27 +281,30 @@ impl GitClient {
                 .run(&directory, &args(options), Vec::new(), cancel)?
                 .success("discovery")
         };
-        // One Git startup for the common case. Paths can contain newlines, so
-        // only use a six-record result; ambiguous paths use individual queries.
-        // Bare repositories reject --show-toplevel and use that same fallback.
-        let probe = self.runner.run(
-            &directory,
-            &args(&[
-                "rev-parse",
-                "--path-format=absolute",
-                "--is-bare-repository",
-                "--show-object-format=storage",
-                "--is-shallow-repository",
-                "--absolute-git-dir",
-                "--git-common-dir",
-                "--show-toplevel",
-            ]),
-            Vec::new(),
-            cancel,
-        )?;
+        // --verify requires exactly one final revision on success. Never infer
+        // its presence from the field count: paths can contain newlines.
+        let mut discovery = args(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--is-bare-repository",
+            "--show-object-format=storage",
+            "--is-shallow-repository",
+            "--absolute-git-dir",
+            "--git-common-dir",
+            "--show-toplevel",
+        ]);
+        if hint {
+            discovery.extend(args(&["--verify", "--quiet", "HEAD"]));
+        }
+        let probe = self.runner.run(&directory, &discovery, Vec::new(), cancel)?;
+        if hint && !probe.status.success() {
+            // Unborn HEAD is normal. Retry ordinary discovery without a revision.
+            return self.open_inner(&directory, cancel, false);
+        }
         if probe.status.success() {
             let fields: Vec<_> = parse::line(&probe.stdout).split(|b| *b == b'\n').collect();
-            if fields.len() == 6 && fields[0] == b"false" {
+            if fields.len() == 6 + usize::from(hint) && fields[0] == b"false" {
+                let head = if hint { Some(parse::oid(fields[6], "discovery")?) } else { None };
                 let info = RepositoryInfo {
                     worktree: Some(absolute_path(fields[5])?),
                     git_dir: absolute_path(fields[3])?,
@@ -297,12 +313,12 @@ impl GitClient {
                     is_shallow: boolean(fields[2])?,
                 };
                 cancel.check()?;
-                return Ok(Repository {
+                return Ok((Repository {
                     runner: self.runner.clone(),
                     write_gate: crate::write_gate::for_repository(&info.common_dir)?,
                     downloads: self.previews.lookup(&info.common_dir),
                     info,
-                });
+                }, head));
             }
         }
         let git_dir = absolute_path(&read(&["rev-parse", "--absolute-git-dir"])?)?;
@@ -328,7 +344,7 @@ impl GitClient {
         let is_shallow = boolean(&read(&["rev-parse", "--is-shallow-repository"])?)?;
         cancel.check()?;
         let write_gate = crate::write_gate::for_repository(&common_dir)?;
-        Ok(Repository {
+        Ok((Repository {
             runner: self.runner.clone(),
             write_gate,
             downloads: self.previews.lookup(&common_dir),
@@ -339,7 +355,7 @@ impl GitClient {
                 object_format,
                 is_shallow,
             },
-        })
+        }, None))
     }
 }
 
@@ -373,17 +389,46 @@ fn object_format(bytes: &[u8]) -> Result<ObjectFormat> {
 /// Opaque effective Git configuration for detecting changes across a read-only
 /// review. Values can contain secrets: never format, log or persist this snapshot.
 #[derive(Clone, PartialEq, Eq)]
-pub struct ConfigurationSnapshot(Vec<u8>);
+pub struct ConfigurationSnapshot {
+    bytes: Vec<u8>,
+    commit_template: bool,
+    issue_links: bool,
+}
 
 impl ConfigurationSnapshot {
+    // Inspect only keys, on the worker. Values and origins can themselves
+    // contain newlines or strings that look like other settings.
+    fn new(bytes: Vec<u8>) -> Self {
+        let mut commit_template = false;
+        let mut issue_links = false;
+        // --show-scope --show-origin --null emits scope, origin, key/value.
+        for record in bytes.split(|&b| b == 0).skip(2).step_by(3) {
+            let key = record.split(|&b| b == b'\n').next().unwrap_or_default();
+            commit_template |= key.eq_ignore_ascii_case(b"commit.template");
+            issue_links |= key.starts_with(b"rocket.issuelink.");
+            if commit_template && issue_links {
+                break;
+            }
+        }
+        Self { bytes, commit_template, issue_links }
+    }
+
+    pub fn has_commit_template(&self) -> bool {
+        self.commit_template
+    }
+
+    pub fn has_issue_links(&self) -> bool {
+        self.issue_links
+    }
+
     /// Remotes from this exact effective-configuration read, including repeated
     /// values and includes. The rest of the configuration remains opaque.
     pub fn remotes(&self, cancel: &CancellationToken) -> Result<Vec<Remote>> {
         cancel.check()?;
-        if self.0.is_empty() {
+        if self.bytes.is_empty() {
             return Ok(Vec::new());
         }
-        let records = self.0.strip_suffix(b"\0")
+        let records = self.bytes.strip_suffix(b"\0")
             .ok_or_else(|| Error::parse("configuration snapshot", "unterminated record"))?;
         let mut fields = records.split(|&byte| byte == 0);
         let mut remotes = Vec::new();
@@ -447,7 +492,7 @@ impl Repository {
             ]),
             cancel,
         )
-        .map(ConfigurationSnapshot)
+        .map(ConfigurationSnapshot::new)
     }
 
     pub fn info(&self) -> &RepositoryInfo {
@@ -953,7 +998,7 @@ mod loading_tests {
 
     #[test]
     fn configuration_remotes_preserve_order_bytes_and_empty_values() {
-        let snapshot = ConfigurationSnapshot(
+        let snapshot = ConfigurationSnapshot::new(
             b"global\0file:global\0remote.Work.foo.url\nfirst\nline\0\
               local\0file:local\0remote.Work.foo.url\nsecond\0\
               worktree\0file:worktree\0remote.Work.foo.pushurl\npush\0\
@@ -974,6 +1019,19 @@ mod loading_tests {
     }
 
     #[test]
+    fn display_options_use_only_effective_config_keys() {
+        let plain = ConfigurationSnapshot::new(
+            b"local\0file:commit.template\0user.name\nline\nrocket.issuelink.test.url\0".to_vec(),
+        );
+        assert!(!plain.has_commit_template() && !plain.has_issue_links());
+        let configured = ConfigurationSnapshot::new(
+            b"global\0file:included\0rocket.issuelink.Team.pattern\nBUG-.*\0\
+              worktree\0file:worktree\0commit.template\n.message\0".to_vec(),
+        );
+        assert!(configured.has_commit_template() && configured.has_issue_links());
+    }
+
+    #[test]
     fn configuration_remotes_reject_broken_framing_and_honor_cancellation() {
         for bytes in [
             b"local\0file:x\0remote.x.url\nx".as_slice(),
@@ -983,9 +1041,9 @@ mod loading_tests {
             b"local\0\0remote.x.url\nx\0",
             b"local\0file:x\0remote..url\nx\0",
         ] {
-            assert!(ConfigurationSnapshot(bytes.to_vec()).remotes(&CancellationToken::new()).is_err());
+            assert!(ConfigurationSnapshot::new(bytes.to_vec()).remotes(&CancellationToken::new()).is_err());
         }
-        let empty = ConfigurationSnapshot(Vec::new());
+        let empty = ConfigurationSnapshot::new(Vec::new());
         assert!(empty.remotes(&CancellationToken::new()).unwrap().is_empty());
         let cancel = CancellationToken::new();
         cancel.cancel();

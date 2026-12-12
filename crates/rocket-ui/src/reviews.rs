@@ -120,6 +120,7 @@ impl Review {
                     self.tab.snapshot = Some(Snapshot {
                         watcher: None,
                         refresh_guard: None,
+                        restored_history: None,
                         info: self.repository.info().clone(),
                         repository: self.repository.clone(),
                         head: None,

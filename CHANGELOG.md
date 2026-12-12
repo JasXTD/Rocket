@@ -22,6 +22,20 @@ keep detailed test evidence in `VALIDATION.md`.
   an older timestamp.
 - Remote cleanup checks for missing upstreams on the server and keeps local
   branch names intact when a tag has the same name.
+- Rocket starts reading history while Git checks the working tree. If HEAD
+  changes during loading, Rocket uses the commit reported by the fresh check.
+- When the repository's effective Git configuration already shows there is no
+  commit template or issue-link rule, Rocket skips the extra lookups on open.
+- Reopening a checkout through another path or a subfolder now restores its
+  saved branch and history order during the first repository read.
+- The Changes view shares the file list across controls. The history graph
+  uses less temporary memory, and the diff viewer draws only the visible
+  columns of long, printable ASCII lines.
+- The History menu stays below its selector. Long branch lists scroll while
+  Current branch and All branches remain visible. The compact sidebar keeps
+  Manage branches visible while its local branches scroll.
+- Long lists in Messages, saved tasks, recent searches, host selection and
+  the View and Window menus scroll within the available window space.
 
 ## 0.92.10 — Dependency security updates
 

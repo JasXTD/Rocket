@@ -590,8 +590,22 @@ pwsh -NoProfile -File .\tools\tests\test-cli-reviews.ps1 -StrictClose
 node tools/tests/test-mcp-shutdown.cjs
 ```
 
-Large-repository checks first need `node tools/tests/prepare-large-repo.cjs`;
-it creates fresh synthetic data and the fixture-path record in `work/`.
+Run `node tools/tests/prepare-large-repo.cjs` to create fresh synthetic data
+and the fixture-path record in `work/`. Use the same Windows account for
+preparation and the native tests so Git recognizes the fixture owner.
+Run `node tools/tests/test-mcp-large-repo.cjs menu-check history-menu`
+to check the History dropdown at 1480 × 920, 780 × 920 and 780 × 620.
+The runner checks the position and selects the last branch after scrolling.
+It also checks the compact sidebar at both narrow sizes and View → Go to in
+the shortest window. Use a fresh name in place of `menu-check` for each run.
+
+Run `node tools/tests/test-mcp-large-repo.cjs open-check loading` to measure
+opening a repository and three manual refreshes. Each run records times,
+the restored scope, refresh count, Git commands and requests in its own
+`result.json`. It verifies the same commits remain visible across refreshes
+and checks selected repository files for changes. Set
+`ROCKET_PERFORMANCE_EXE` to compare another local `rocket-mcp.exe` on the
+same data.
 
 Check each runner's header and arguments before running it. Tests containing
 `github`, `private`, or `live` can contact real services and require explicit

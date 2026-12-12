@@ -2189,6 +2189,8 @@ impl Ui {
                     target,
                     "changes-scroll"
                         | "history-scroll"
+                        | "history-branches-scroll"
+                        | "rail-branches-scroll"
                         | "setup-scroll"
                         | "summary-scroll"
                         | "dialog-undo-scroll"
@@ -2235,6 +2237,8 @@ impl Ui {
                         | "ssh-scroll"
                         | "ssh-keys-scroll"
                         | "repository-menu-scroll"
+                        | "view-menu-scroll" | "view-goto-scroll" | "window-menu-scroll"
+                        | "repository-extensions-scroll" | "repository-custom-commands-scroll"
                         | "dialog-submodule-list-scroll"
                         | "dialog-worktree-list-scroll"
                         | "dialog-tag-list-scroll"

@@ -709,17 +709,41 @@ fn draw(
     }
     let index = file.lines.partition_point(|l| l.raw_index < line.raw_index);
     let job = tools.cached_layout(file, index, color);
-    let galley = ui.fonts_mut(|f| f.layout_job((*job).clone()));
-    let text_width = galley.size().x;
-    painter.galley(
-        pos2(
-            rect.left() + if hunk { 28.0 } else { gutter },
-            rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        color,
-    );
-    text_width + if hunk { 28.0 } else { gutter } + 8.0
+    let inset = if hunk { 28.0 } else { gutter };
+    let left = rect.left() + inset;
+    let (galley, offset, width) = ui.fonts_mut(|fonts| {
+        if job.text.len() > 256 && job.text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+            let advance = fonts.glyph_width(&job.sections[0].format.font_id, 'M');
+            if advance > 0.0 {
+                let (visible, offset) = visible_columns(&job, left, painter.clip_rect(), advance);
+                return (fonts.layout_job(visible), offset, job.text.len() as f32 * advance);
+            }
+        }
+        let galley = fonts.layout_job((*job).clone());
+        let width = galley.size().x;
+        (galley, 0.0, width)
+    });
+    painter.galley(pos2(left + offset, rect.center().y - galley.size().y / 2.0), galley, color);
+    width + inset + 8.0
+}
+
+/// Printable ASCII in Rocket's monospace font occupies one cell per byte.
+/// Keep an extra cell at both edges for rounding and glyph overhang. Tabs,
+/// fallback fonts and bidirectional text need the original whole-line shaping.
+fn visible_columns(job: &text::LayoutJob, left: f32, clip: Rect, advance: f32) -> (text::LayoutJob, f32) {
+    let start = (((clip.left() - left) / advance).floor() as usize).saturating_sub(1).min(job.text.len());
+    let end = (((clip.right() - left) / advance).ceil() as usize).saturating_add(1).min(job.text.len());
+    let mut visible = text::LayoutJob::default();
+    let first = job.sections.partition_point(|s| s.byte_range.end.0 <= start);
+    for section in &job.sections[first..] {
+        let from = section.byte_range.start.0.max(start);
+        if from >= end {
+            break;
+        }
+        let to = section.byte_range.end.0.min(end);
+        visible.append(&job.text[from..to], 0.0, section.format.clone());
+    }
+    (visible, start as f32 * advance)
 }
 
 /// The sample Preferences → General draws, in Rust so that it shows syntax colours.
@@ -1026,6 +1050,41 @@ mod performance_tests {
         }, |ui| { patch_view(ui, tab, true, false, &mut widgets); });
         output.textures_delta.clear();
         widgets
+    }
+
+    #[test]
+    fn wide_rows_draw_visible_columns_and_preserve_highlights_and_scroll_width() {
+        let ctx = Context::default();
+        crate::style::install(&ctx);
+        let text = format!("+BEGIN{}MATCH{}END", "a".repeat(4000), "b".repeat(3900));
+        let patch = crate::diff::Patch::parse(format!("@@ -0,0 +1 @@\n{text}\n").as_bytes());
+        let file = &patch.files[0];
+        let line = &file.lines[1];
+        let mut tools = crate::diff_tools::State::default();
+        let at = text.find("MATCH").unwrap();
+        tools.hits.push(crate::diff_tools::Hit { line: 1, start: at, end: at + 5 });
+        for (column, expected) in [(0, "+BEGIN"), (at - 2, "MATCH"), (text.len() - 14, "END")] {
+            let output = ctx.run_ui(RawInput::default(), |ui| {
+                let job = tools.cached_layout(file, 1, GREEN());
+                let full = ui.fonts_mut(|f| f.layout_job((*job).clone()));
+                let left = 20.0 - full.rows[0].glyphs[column].pos.x;
+                ui.set_clip_rect(Rect::from_min_size(pos2(20.0, 0.0), vec2(300.0, 50.0)));
+                let rect = Rect::from_min_size(pos2(left - 125.0, 10.0), vec2(full.size().x + 140.0, 22.0));
+                let width = draw(ui, rect, line, None, file, &mut BTreeSet::new(), false,
+                    &mut HashMap::new(), &mut tools);
+                assert!((width - 133.0 - full.size().x).abs() < 8.0, "scroll width {width} vs {:?}", full.size());
+            });
+            let shown = output.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text().contains(expected) => Some(&t.galley.job),
+                _ => None,
+            }).expect("requested part of the diff line is drawn");
+            assert!(shown.text.len() < 64, "offscreen characters must not be shaped");
+            if expected == "MATCH" {
+                assert!(shown.sections.iter().any(|s| s.format.background == MATCH()
+                    && &shown.text[s.byte_range.start.0..s.byte_range.end.0] == "MATCH"));
+            }
+        }
+        assert_eq!(line.text, text);
     }
 
     #[test]

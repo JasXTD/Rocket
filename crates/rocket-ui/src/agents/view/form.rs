@@ -457,7 +457,7 @@ fn task_menu(ui: &mut Ui, w: &mut Widgets, f: &mut Form, saved: &[brief::Saved],
             Icon::Chevron,
             MUTED(),
         );
-        Popup::menu(&button).width(360.0).show(|ui| {
+        crate::style::scrolling_menu(&button, 360.0, |ui| {
             ui.label(
                 RichText::new(match kind {
                     Kind::Issue => tr("For an issue"),
@@ -478,6 +478,7 @@ fn task_menu(ui: &mut Ui, w: &mut Widgets, f: &mut Form, saved: &[brief::Saved],
                 pages::control(w, format!("agents-task-{}", t.key()), &r, ui.clip_rect());
                 if r.clicked() {
                     chosen = Some(Choice::Task(*t));
+                    ui.close();
                 }
             }
             for (i, s) in saved.iter().enumerate().filter(|(_, s)| s.kind == kind) {
@@ -486,6 +487,7 @@ fn task_menu(ui: &mut Ui, w: &mut Widgets, f: &mut Form, saved: &[brief::Saved],
                 pages::control(w, format!("agents-task-saved-{i}"), &r, ui.clip_rect());
                 if r.clicked() {
                     chosen = Some(Choice::Saved(s.name.clone()));
+                    ui.close();
                 }
             }
             ui.separator();
@@ -493,11 +495,13 @@ fn task_menu(ui: &mut Ui, w: &mut Widgets, f: &mut Form, saved: &[brief::Saved],
             pages::control(w, "agents-task-save", &r, ui.clip_rect());
             if r.clicked() {
                 *action = Some(Action::SaveTask(trf!("{task} ({n})", task = &current, n = saved.len() + 1)));
+                ui.close();
             }
             let r = ui.add(Button::new(tr("Manage tasks")).frame(false).min_size(vec2(ui.available_width(), 28.0)));
             pages::control(w, "agents-task-manage", &r, ui.clip_rect());
             if r.clicked() {
                 *action = Some(Action::ManageTasks);
+                ui.close();
             }
         });
     });

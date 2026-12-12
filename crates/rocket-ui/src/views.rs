@@ -831,7 +831,7 @@ pub(crate) fn commits(
                 selector.widget_info(|| {
                     WidgetInfo::labeled(Role::Button, true, trf!("History: {label}", label))
                 });
-                Popup::menu(&selector).show(|ui| {
+                list_popup(&selector, rect.width().max(230.0), |ui, room| {
                     let head = ui.button(tr("Current branch (HEAD)"));
                     widgets.insert("history-head".into(), (&head).into());
                     if head.clicked() {
@@ -844,22 +844,8 @@ pub(crate) fn commits(
                         intents.push(Intent::AllBranches);
                         ui.close();
                     }
-                    if let Some(snapshot) = &tab.snapshot {
-                        ui.separator();
-                        ui.label(RichText::new(tr("ONE BRANCH")).size(11.0).color(FAINT()));
-                        for (i, branch) in snapshot.branches.iter().enumerate() {
-                            if branch.symbolic_target.is_some() {
-                                continue;
-                            }
-                            if let Ok(reference) = std::str::from_utf8(&branch.reference) {
-                                let select = ui.button(short_ref(&branch.reference));
-                                widgets.insert(format!("history-branch-{i}"), (&select).into());
-                                if select.clicked() {
-                                    intents.push(Intent::History(Some(reference.into())));
-                                    ui.close();
-                                }
-                            }
-                        }
+                    if let Some(reference) = history_branches(ui, tab, room, widgets, false) {
+                        intents.push(Intent::History(Some(reference)));
                     }
                 });
                 let order = ui.button(order_label(tab.history_order))
@@ -1191,6 +1177,59 @@ fn empty_search(tab: &Tab) -> (String, Option<&'static str>) {
             Some(tr("Exact text finds a change in how often it appears. Turn on .* to include edited lines.")),
         )
     }
+}
+
+/// Only the branch rows scroll. The sidebar lists local branches, while
+/// History also offers remote-tracking branches. Keep the original ref IDs.
+pub(crate) fn history_branches(
+    ui: &mut Ui,
+    tab: &Tab,
+    room: f32,
+    widgets: &mut std::collections::HashMap<String, UiControl>,
+    sidebar: bool,
+) -> Option<String> {
+    let snapshot = tab.snapshot.as_ref()?;
+    let choices: Vec<_> = snapshot.branches.iter().enumerate()
+        .filter(|(_, b)| if sidebar { b.kind == BranchKind::Local } else { b.symbolic_target.is_none() })
+        .filter_map(|(i, b)| std::str::from_utf8(&b.reference).ok().map(|name| (i, name)))
+        .collect();
+    if choices.is_empty() {
+        return None;
+    }
+    if !sidebar {
+        ui.separator();
+        ui.label(RichText::new(tr("ONE BRANCH")).size(11.0).color(FAINT()));
+    }
+    let prefix = if sidebar { "rail-branch" } else { "history-branch" };
+    let mut chosen = None;
+    let header = ui.next_widget_position().y - ui.min_rect().top();
+    let row = ui.spacing().interact_size.y;
+    let list = ScrollArea::vertical()
+        .id_salt((prefix, tab.id))
+        .auto_shrink([false, true])
+        .min_scrolled_height(row)
+        .max_height((room - header).clamp(row, 320.0))
+        .show_rows(ui, row, choices.len(), |ui, range| {
+            for &(i, reference) in &choices[range] {
+                let mut label = short_ref(reference.as_bytes());
+                if sidebar {
+                    label.insert_str(0, if snapshot.branches[i].is_head { "● " } else { "   " });
+                }
+                let select = ui.add(Button::new(&label).truncate().min_size(vec2(ui.available_width(), row)))
+                    .on_hover_text(label);
+                if select.gained_focus() {
+                    select.scroll_to_me(None);
+                }
+                pages::control(widgets, format!("{prefix}-{i}"), &select, ui.clip_rect());
+                if select.clicked() {
+                    chosen = Some(reference.into());
+                    ui.close();
+                }
+            }
+        });
+    let id = if sidebar { "rail-branches-scroll" } else { "history-branches-scroll" };
+    change_viewport(ui, widgets, id, list.inner_rect);
+    chosen
 }
 
 /// The commit search's status at the right of its bar: Browse files, then Stop while
@@ -2108,11 +2147,9 @@ pub(crate) fn changes(
     widgets: &mut std::collections::HashMap<String, UiControl>,
     commands: &[rocket_git::CustomCommand],
 ) {
-    let status = tab
-        .snapshot
-        .as_ref()
-        .and_then(|s| s.status.as_ref())
-        .cloned();
+    // Share this snapshot while the controls mutate the tab. Cloning Status
+    // itself would allocate every changed path again on every frame.
+    let status = tab.snapshot.as_ref().and_then(|s| s.status.clone());
     let Some(status) = status else {
         Frame::new().inner_margin(14).show(ui, |ui| {
             ui.label(tr("Changes require an available working tree."));
@@ -2456,27 +2493,20 @@ fn change_groups(
     if tab.change_selection.paths.len() > 1 {
         ui.label(RichText::new(trf!("{n} selected · drag to the other group", n = tab.change_selection.paths.len())).size(12.0).color(BLUE()));
     }
-    let conflicts: Vec<_> = status
-        .entries
-        .iter()
-        .filter(|e| e.kind == EntryKind::Unmerged)
-        .collect();
-    let staged: Vec<_> = status
-        .entries
-        .iter()
-        .filter(|e| {
-            e.index != Change::Unchanged
-                && !matches!(e.kind, EntryKind::Untracked | EntryKind::Unmerged)
-        })
-        .collect();
-    let unstaged: Vec<_> = status
-        .entries
-        .iter()
-        .filter(|e| {
-            e.kind != EntryKind::Unmerged
-                && (e.worktree != Change::Unchanged || e.kind == EntryKind::Untracked)
-        })
-        .collect();
+    let (mut conflicts, mut staged, mut unstaged) = (Vec::new(), Vec::new(), Vec::new());
+    for entry in &status.entries {
+        if entry.kind == EntryKind::Unmerged {
+            conflicts.push(entry);
+            continue;
+        }
+        // A partially staged file belongs in both groups.
+        if entry.index != Change::Unchanged && entry.kind != EntryKind::Untracked {
+            staged.push(entry);
+        }
+        if entry.worktree != Change::Unchanged || entry.kind == EntryKind::Untracked {
+            unstaged.push(entry);
+        }
+    }
     // A group can hold every file of a large working tree, so each one builds only the
     // rows in or next to the visible area.
     if !conflicts.is_empty() {
@@ -2515,9 +2545,7 @@ fn change_groups(
         intents.push(intent);
     }
     ui.add_space(6.0);
-    let stage_enabled = writable
-        && !unstaged.is_empty()
-        && !status.entries.iter().any(|e| e.kind == EntryKind::Unmerged);
+    let stage_enabled = writable && !unstaged.is_empty() && conflicts.is_empty();
     let unstaged_group = ui.scope(|ui| {
         let (expanded, action) = group_header(
             ui,
