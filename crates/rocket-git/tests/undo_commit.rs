@@ -18,6 +18,31 @@ fn recorded(f: &Fixture, root: bool) -> UndoCommit {
     report.undo.expect("ordinary commit Undo")
 }
 #[test]
+fn pinned_undo_uses_the_recorded_parent_even_if_a_replacement_hides_it() {
+    common::isolated(
+        "ROCKET_UNDO_TEST",
+        "pinned_undo_uses_the_recorded_parent_even_if_a_replacement_hides_it",
+        || {
+            let f = Fixture::new();
+            let original = recorded(&f, false);
+            let digest = original.index_digest().unwrap();
+            f.run(&["replace", "--graft", original.commit().as_str()]);
+            assert!(f.run(&["log", "-1", "--format=%P"]).iter().all(u8::is_ascii_whitespace));
+            let repo = f.repo();
+            let c = CancellationToken::new();
+            let pinned = repo.pinned_undo_commit(original.branch(), original.commit(), &digest, &c).unwrap();
+            assert_eq!(pinned.previous(), original.previous());
+            let preview = repo.preview_undo_commit(&pinned, &c).unwrap();
+            let report = repo.apply_undo_commit(&preview, &c).unwrap();
+            report.result.unwrap();
+            report.verified.unwrap();
+            assert_eq!(repo.resolve_commit("HEAD", &c).unwrap(), *original.previous().unwrap());
+            assert_eq!(repo.resolve_commit(preview.recovery_reference(), &c).unwrap(), *original.commit());
+        },
+    );
+}
+
+#[test]
 fn undo_normal_and_first_commit_preserves_index_working_and_untracked_bytes() {
     common::isolated(
         "ROCKET_UNDO_TEST",

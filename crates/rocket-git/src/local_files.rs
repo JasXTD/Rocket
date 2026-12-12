@@ -1,5 +1,5 @@
 //! Filesystem primitives for repository creation and transactional config writes.
-use crate::{Error, Result};
+use crate::{Error, RepoPath, Result};
 #[cfg(windows)]
 use std::fs::OpenOptions;
 use std::{
@@ -109,6 +109,34 @@ pub(crate) fn directory(path: &Path) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Check the path from the worktree root down. On Windows, a file in place of a
+/// parent directory makes a lookup of the leaf alone report "not found".
+/// Never follow a symlink or junction to decide whether it is safe to write.
+pub(crate) fn worktree_collision(
+    root: &Path,
+    path: &RepoPath,
+    allow_tracked_file: bool,
+) -> Result<bool> {
+    let relative = path.argument()?;
+    let mut parts = Path::new(&relative).components().peekable();
+    let mut current = root.to_owned();
+    while let Some(part) = parts.next() {
+        current.push(part);
+        let meta = match fs::symlink_metadata(&current) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(Error::io("check local file collision", e)),
+        };
+        if parts.peek().is_none() {
+            return Ok(!allow_tracked_file || meta.is_dir());
+        }
+        if !meta.is_dir() || redirected(&meta) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn read_config(path: &Path) -> Result<Vec<u8>> {

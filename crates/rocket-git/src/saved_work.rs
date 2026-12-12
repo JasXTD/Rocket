@@ -103,6 +103,7 @@ impl Repository {
                 "saved_work_conflicts: resolve conflicts and handle dirty submodules first.",
             ));
         }
+        self.check_stash_replacements(&status, c)?;
         let index = self.saved_read(&["ls-files", "--stage", "-v", "-z"], c)?;
         if hidden_index_entries(&index) {
             return Err(invalid(

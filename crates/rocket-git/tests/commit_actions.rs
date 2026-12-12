@@ -315,6 +315,50 @@ fn empty_cherry_pick_stops_for_explicit_skip() {
 }
 
 #[test]
+fn reset_and_cherry_pick_protect_files_blocking_a_nested_directory() {
+    isolated(
+        "ROCKET_COMMIT_ACTION_CASE",
+        "reset_and_cherry_pick_protect_files_blocking_a_nested_directory",
+        || {
+            let c = CancellationToken::new();
+            for ignored in [false, true] {
+                let f = Fixture::new();
+                f.write("base", "base");
+                f.commit("base");
+                f.run(&["switch", "-c", "source"]);
+                f.write("cache/data/note", "incoming");
+                f.commit("source");
+                let target = oid(&f, "HEAD");
+                f.run(&["switch", "main"]);
+                if ignored {
+                    f.write(".git/info/exclude", b"cache/\n");
+                }
+                let repo = f.repo();
+                let before = repo.head(&c).unwrap();
+                let reset = || repo.preview_recovery(&target, RecoveryAction::Reset(ResetMode::Hard), &c);
+                let pick = || repo.preview_commit_action(
+                    request(CommitOperation::CherryPick, Some(target.clone())), &c,
+                );
+                // A sibling under the same collapsed directory is harmless.
+                f.write("cache/other", "unrelated");
+                let preview = reset().unwrap();
+                pick().unwrap();
+                f.write("cache/data", "keep");
+                assert!(matches!(reset(), Err(Error::Recovery(RecoveryFailure::LocalFileCollision))));
+                refused(pick(), CommitFailure::LocalFileCollision);
+                assert!(matches!(
+                    repo.apply_recovery(&preview, &c),
+                    Err(Error::Recovery(RecoveryFailure::LocalFileCollision))
+                ));
+                assert_eq!(repo.head(&c).unwrap(), before);
+                assert_eq!(fs::read(f.repository.join("cache/data")).unwrap(), b"keep");
+                assert_eq!(fs::read(f.repository.join("cache/other")).unwrap(), b"unrelated");
+            }
+        },
+    );
+}
+
+#[test]
 fn dirty_tracked_and_untracked_or_ignored_collisions_are_rejected() {
     isolated(
         "ROCKET_COMMIT_ACTION_CASE",

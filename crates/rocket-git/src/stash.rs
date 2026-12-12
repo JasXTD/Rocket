@@ -279,29 +279,39 @@ impl Repository {
         Ok(StashWriteReport { write, stashes })
     }
 
-    fn check_stash_replacements(&self, status: &Status, cancel: &CancellationToken) -> Result<()> {
+    pub(crate) fn check_stash_replacements(
+        &self,
+        status: &Status,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
         // Stash push internally resets to HEAD. Git can overwrite an untracked
         // replacement of a staged deletion, rename source, or file->directory
         // change without including that replacement in the saved tracked tree.
+        let staged_files: std::collections::HashSet<_> = status.entries.iter()
+            .filter(|e| matches!(e.index, Change::Added | Change::Renamed | Change::Copied))
+            .map(|e| e.path.as_bytes())
+            .collect();
         for entry in &status.entries {
             cancel.check()?;
             if matches!(entry.kind, EntryKind::Untracked | EntryKind::Ignored) {
                 continue;
             }
-            let mut paths = vec![(&entry.path, entry.index == Change::Deleted)];
-            if (entry.index == Change::Renamed || entry.worktree == Change::Renamed)
-                && let Some(original) = &entry.original_path
-            {
-                paths.push((original, true));
-            }
-            for (path, replacement) in paths {
-                match std::fs::symlink_metadata(self.cwd().join(path.argument()?)) {
-                    Ok(metadata) if replacement || metadata.is_dir() => return Err(Error::InvalidInput(
+            let original = entry.original_path.as_ref()
+                .filter(|_| entry.index == Change::Renamed || entry.worktree == Change::Renamed);
+            let current = (&entry.path, entry.index == Change::Deleted);
+            for (path, replacement) in std::iter::once(current).chain(original.map(|p| (p, true))) {
+                // A staged file replacing a folder is saved with the index and
+                // checked in its own right. Its old children need no directory.
+                let bytes = path.as_bytes();
+                if replacement && bytes.iter().enumerate().any(|(i, &b)| {
+                    b == b'/' && staged_files.contains(&bytes[..i])
+                }) {
+                    continue;
+                }
+                if local_files::worktree_collision(self.cwd(), path, !replacement)? {
+                    return Err(Error::InvalidInput(
                         "move aside untracked/ignored replacements of tracked paths before stashing".into(),
-                    )),
-                    Ok(_) => {},
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
-                    Err(error) => return Err(Error::io("check stash replacement", error)),
+                    ));
                 }
             }
         }

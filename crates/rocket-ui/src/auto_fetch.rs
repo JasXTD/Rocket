@@ -13,6 +13,7 @@ use std::{
 #[derive(Default)]
 pub struct TabFetch {
     next: Option<Instant>,
+    interval: Duration,
     task: Option<ReadTask<QuietFetchReport>>,
     /// When the last fetch finished, and each remote that failed with the reason.
     pub last: Option<(Instant, Vec<String>)>,
@@ -123,6 +124,10 @@ impl Rocket {
         let mut changed = Vec::new();
         for (id, path, loading) in open {
             let state = self.auto_fetch.tabs.entry(id).or_default();
+            if state.interval != interval {
+                state.interval = interval;
+                state.next = None;
+            }
             if let Some(result) = state.task.as_mut().and_then(ReadTask::try_finish) {
                 state.task = None;
                 state.next = Some(now + interval);
@@ -144,7 +149,6 @@ impl Rocket {
                     Err(e) => vec![user_error(&e)],
                 };
                 state.last = Some((now, failures));
-                continue;
             }
             let next = *state.next.get_or_insert(now + interval);
             if state.task.is_none() && now >= next && idle && !loading {
@@ -152,13 +156,22 @@ impl Rocket {
                     continue;
                 };
                 let tags = self.general.fetch_tags;
-                match ReadTask::spawn(move |cancel| backend.fetch_all_quietly(&path, tags, &cancel)) {
+                match crate::read_task::spawn(&self.context, move |cancel| {
+                    backend.fetch_all_quietly(&path, tags, &cancel)
+                }) {
                     Ok(task) => state.task = Some(task),
                     Err(e) => {
                         state.next = Some(now + interval);
                         state.last = Some((now, vec![user_error(&e)]));
                     }
                 }
+            }
+            // Idle windows have no frame loop. Completion wakes us immediately;
+            // also check for a disconnected worker while a fetch is running.
+            if state.running() {
+                self.context.request_repaint_after(Duration::from_secs(1));
+            } else if let Some(due) = state.next.filter(|due| *due > now) {
+                self.context.request_repaint_after(due - now);
             }
         }
         for id in changed {
@@ -237,7 +250,7 @@ mod tests {
             TabFetch {
                 next: Some(Instant::now()),
                 task: Some(task),
-                last: None,
+                ..Default::default()
             },
         );
         assert!(fetch.tabs[&1].running());
@@ -252,11 +265,57 @@ mod tests {
 #[cfg(test)]
 mod flow_tests {
     use crate::{batch::flow_tests::open, test_common as common};
-    use eframe::egui::Context;
+    use eframe::egui::{Context, RawInput, ViewportId};
     use std::{
         thread,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn idle_window_requests_a_wake_for_the_next_auto_fetch() {
+        common::isolated(
+            "ROCKET_AUTO_FETCH_UI_CASE",
+            "auto_fetch::flow_tests::idle_window_requests_a_wake_for_the_next_auto_fetch",
+            || {
+                let f = common::Fixture::new();
+                let ctx = Context::default();
+                let mut app = open(&ctx, &f);
+                app.auto_fetch.minutes = 5;
+                // Drain startup repaints. No mouse events or other UI timers drive these frames.
+                let frame = |app: &mut crate::app::Rocket| {
+                    let output = ctx.run_ui(RawInput::default(), |_| app.poll_auto_fetch());
+                    output.viewport_output[&ViewportId::ROOT].repaint_delay
+                };
+                frame(&mut app);
+                frame(&mut app);
+                let delay = frame(&mut app);
+                assert!((Duration::from_secs(295)..=Duration::from_secs(300)).contains(&delay), "{delay:?}");
+                app.auto_fetch.minutes = 0;
+                assert_eq!(frame(&mut app), Duration::MAX);
+            },
+        );
+    }
+
+    #[test]
+    fn changing_the_interval_reschedules_open_tabs_in_both_directions() {
+        common::isolated(
+            "ROCKET_AUTO_FETCH_UI_CASE",
+            "auto_fetch::flow_tests::changing_the_interval_reschedules_open_tabs_in_both_directions",
+            || {
+                let f = common::Fixture::new();
+                let ctx = Context::default();
+                let mut app = open(&ctx, &f);
+                let id = app.tabs[0].id;
+                for minutes in [60, 5, 60] {
+                    app.auto_fetch.minutes = minutes;
+                    app.poll_auto_fetch();
+                    let due = app.auto_fetch.tabs[&id].due_in().unwrap();
+                    let interval = Duration::from_secs(u64::from(minutes) * 60);
+                    assert!((interval - Duration::from_secs(1)..=interval).contains(&due), "{due:?}");
+                }
+            },
+        );
+    }
 
     #[test]
     fn automatic_fetch_runs_on_its_interval_and_refreshes_branches() {

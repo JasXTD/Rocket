@@ -166,7 +166,9 @@ impl Repository {
             .collect();
             arguments.push(format!("--max-count={}", TREEMAP_COMMITS + 1).into());
             if let Some(since) = since {
-                arguments.push(format!("--since={since}").into());
+                // A backdated commit can have newer ancestors. Filter the
+                // visited commits without cutting the walk at that boundary.
+                arguments.push(format!("--since-as-filter={since}").into());
             }
             arguments.extend([commit.as_str(), "--"].map(OsString::from));
             self.runner

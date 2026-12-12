@@ -192,12 +192,66 @@ fn stash_round_trip_preserves_staging_binary_untracked_and_ignored_files_in_both
 }
 
 #[test]
+fn stash_and_saved_switch_preserve_a_file_replacing_a_tracked_directory() {
+    common::isolated(
+        "ROCKET_STASH_REPLACEMENT_CASE",
+        "stash_and_saved_switch_preserve_a_file_replacing_a_tracked_directory",
+        || {
+            let c = token();
+            for (staged, ignored) in [(false, false), (true, false), (true, true)] {
+                let f = base();
+                f.write("archive/docs/note", "tracked");
+                f.commit("nested file");
+                f.run(&["branch", "topic"]);
+                f.run(&["rm", "--", "archive/docs/note"]);
+                if !staged {
+                    f.run(&["restore", "--staged", "--", "archive/docs/note"]);
+                }
+                if ignored {
+                    f.write(".git/info/exclude", b"/archive/docs\n");
+                }
+                f.write("archive/docs", "private replacement");
+                let repo = f.repo();
+                let before = repo.head(&c).unwrap();
+                let index = f.run(&["ls-files", "--stage", "-z"]);
+                assert!(matches!(repo.push_stash(None, false, &c), Err(Error::InvalidInput(_))));
+                assert!(matches!(
+                    repo.preview_saved_work(SavedWorkAction::Switch("topic".into()), &c),
+                    Err(Error::InvalidInput(_))
+                ));
+                assert_eq!(repo.head(&c).unwrap(), before);
+                assert!(repo.stashes(&c).unwrap().is_empty());
+                assert_eq!(f.run(&["ls-files", "--stage", "-z"]), index);
+                assert_eq!(fs::read(f.repository.join("archive/docs")).unwrap(), b"private replacement");
+            }
+        },
+    );
+}
+
+#[test]
+fn a_staged_file_replacing_a_directory_is_saved_in_the_stash() {
+    let f = base();
+    f.write("archive/docs/note", "tracked");
+    f.commit("nested file");
+    f.run(&["rm", "--", "archive/docs/note"]);
+    f.write("archive/docs", "staged");
+    f.run(&["add", "--", "archive/docs"]);
+    f.write("archive/docs", "working");
+    let repo = f.repo();
+    let saved = stash_ok(repo.push_stash(None, false, &token()).unwrap());
+    assert_eq!(saved.len(), 1);
+    assert_eq!(f.run(&["show", "stash@{0}^2:archive/docs"]), b"staged");
+    assert_eq!(f.run(&["show", "stash@{0}:archive/docs"]), b"working");
+    assert_eq!(fs::read(f.repository.join("archive/docs/note")).unwrap(), b"tracked");
+}
+
+#[test]
 fn stash_refuses_untracked_or_ignored_replacements_of_tracked_paths() {
     for replacement in ["file", "ignored-file", "directory"] {
         let fixture = base();
         fixture.run(&["rm", "--cached", "file"]);
         if replacement == "ignored-file" {
-            fs::write(fixture.repository.join(".git/info/exclude"), "file\n").unwrap();
+            fixture.write(".git/info/exclude", "file\n");
         }
         let keep = if replacement == "directory" {
             fs::remove_file(fixture.repository.join("file")).unwrap();
@@ -226,7 +280,7 @@ fn stash_apply_protects_ignored_files_in_the_way_of_saved_additions() {
     fixture.write("new", "saved addition\n");
     fixture.run(&["add", "new"]);
     let entry = stash_ok(repo.push_stash(None, false, &token()).unwrap()).remove(0);
-    fs::write(fixture.repository.join(".git/info/exclude"), "new\n").unwrap();
+    fixture.write(".git/info/exclude", "new\n");
     fixture.write("new", "ignored content must survive\n");
     let result = repo.apply_stash(&entry.id, false, &token());
     assert_eq!(
@@ -244,7 +298,7 @@ fn stash_apply_rejects_directory_replacement_without_removing_ignored_children()
     fixture.write("new", "saved file\n");
     fixture.run(&["add", "new"]);
     let entry = stash_ok(repo.push_stash(None, false, &token()).unwrap()).remove(0);
-    fs::write(fixture.repository.join(".git/info/exclude"), "*.ignored\n").unwrap();
+    fixture.write(".git/info/exclude", "*.ignored\n");
     fixture.write("new/notes.ignored", "keep ignored child\n");
     assert!(
         matches!(repo.apply_stash(&entry.id, false, &token()), Err(Error::InvalidInput(message)) if message.contains("directories"))

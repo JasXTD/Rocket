@@ -216,13 +216,16 @@ impl Repository {
                 let tracking = self.cleanup_tracking(remote, c)?;
                 let advertised = self.cleanup_advertisement(&destination, c, false)?;
                 let prefix = [b"refs/remotes/".as_slice(), remote, b"/"].concat();
+                // The standard mapping was verified above. A missing local
+                // tracking ref alone can mean this branch has yet to be fetched.
+                let missing_on_server = |reference: &[u8]| {
+                    reference.strip_prefix(prefix.as_slice()).is_some_and(|branch| {
+                        !advertised.refs.contains_key(&[b"refs/heads/".as_slice(), branch].concat())
+                    })
+                };
                 let obsolete = tracking
                     .iter()
-                    .filter(|r| {
-                        !advertised.refs.contains_key(
-                            &[b"refs/heads/".as_slice(), &r.reference[prefix.len()..]].concat(),
-                        )
-                    })
+                    .filter(|r| missing_on_server(&r.reference))
                     .cloned()
                     .collect::<Vec<_>>();
                 let local = self
@@ -231,7 +234,7 @@ impl Repository {
                         self.cwd(),
                         &args(&[
                             "for-each-ref",
-                            "--format=%(refname:short)%00%(upstream)",
+                            "--format=%(refname:lstrip=2)%00%(upstream)",
                             "refs/heads/",
                         ]),
                         vec![],
@@ -242,10 +245,7 @@ impl Repository {
                     .split(|b| *b == b'\n')
                     .filter_map(|row| {
                         let (name, upstream) = split(row, 0)?;
-                        (upstream.starts_with(&prefix)
-                            && (!tracking.iter().any(|r| r.reference == upstream)
-                                || obsolete.iter().any(|r| r.reference == upstream)))
-                        .then(|| name.to_vec())
+                        missing_on_server(upstream).then(|| name.to_vec())
                     })
                     .collect();
                 if config != self.cleanup_config(c)?

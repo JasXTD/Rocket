@@ -10,6 +10,19 @@ the About dialog, MCP server information and diagnostic session records. Update
 that value and this file together. Record observable changes and migration notes;
 keep detailed test evidence in `VALIDATION.md`.
 
+## Unreleased
+
+- Hard Reset, Cherry-pick and Stash stop if a local file blocks a folder Git
+  needs to create. This also protects files when saving work before a switch.
+- Undo follows the original commit's parents even when Git replacement refs
+  change the history on display.
+- Automatic fetch wakes idle windows when a fetch is due. Changing the
+  interval reschedules open repositories.
+- Insights counts recent file changes even when an intervening commit has
+  an older timestamp.
+- Remote cleanup checks for missing upstreams on the server and keeps local
+  branch names intact when a tag has the same name.
+
 ## 0.92.10 — Dependency security updates
 
 - Fix false clean results when the macOS spelling service times out. Inconclusive

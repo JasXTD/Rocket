@@ -1115,22 +1115,12 @@ impl Repository {
                 let file = file.strip_suffix(b"/").unwrap_or(file);
                 for path in affected.iter().filter(|path| paths_overlap(path, file)) {
                     // --directory avoids walking large ignored build trees. A
-                    // directory sharing a prefix is safe if the actual affected
-                    // path is absent; unrelated files in it need not be moved.
-                    if directory {
-                        let target = self
-                            .info()
-                            .worktree
-                            .as_ref()
-                            .unwrap()
-                            .join(RepoPath::new(path.clone())?.argument()?);
-                        match fs::symlink_metadata(target) {
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                            Err(error) => {
-                                return Err(Error::io("check local file collision", error));
-                            }
-                            Ok(_) => {}
-                        }
+                    // directory may contain unrelated siblings. Check only the
+                    // incoming path and the directories it needs.
+                    if directory
+                        && !local_files::worktree_collision(self.cwd(), &RepoPath::new(path.clone())?, false)?
+                    {
+                        continue;
                     }
                     return Err(Error::CommitAction(CommitFailure::LocalFileCollision));
                 }

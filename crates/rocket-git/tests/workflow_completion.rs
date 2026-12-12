@@ -183,6 +183,43 @@ fn stash_rename_keeps_ids_order_worktree_and_recovery_copy() {
     );
 }
 #[test]
+fn prune_distinguishes_an_unfetched_upstream_from_a_deleted_one() {
+    case(
+        "prune_distinguishes_an_unfetched_upstream_from_a_deleted_one",
+        || {
+            let f = base();
+            let server = remote(&f);
+            f.run(&["update-ref", "-d", "refs/remotes/origin/main"]);
+            let repo = f.repo();
+            let preview = repo.preview_remote_cleanup(b"origin", &c()).unwrap();
+            assert!(preview.obsolete().is_empty());
+            assert!(preview.stale_local_branches().is_empty());
+            f.run_at(&server, &["update-ref", "-d", "refs/heads/main"]);
+            let preview = repo.preview_remote_cleanup(b"origin", &c()).unwrap();
+            assert!(preview.obsolete().is_empty());
+            assert_eq!(preview.stale_local_branches(), [b"main".to_vec()]);
+        },
+    );
+}
+
+#[test]
+fn prune_preserves_the_local_branch_name_when_a_tag_has_the_same_name() {
+    case(
+        "prune_preserves_the_local_branch_name_when_a_tag_has_the_same_name",
+        || {
+            let f = base();
+            let server = remote(&f);
+            f.run(&["branch", "study/topic", "origin/main"]);
+            f.run(&["tag", "study/topic"]);
+            f.run_at(&server, &["update-ref", "-d", "refs/heads/main"]);
+            let preview = f.repo().preview_remote_cleanup(b"origin", &c()).unwrap();
+            assert_eq!(preview.stale_local_branches(), [b"main".to_vec(), b"study/topic".to_vec()]);
+            assert_eq!(preview.obsolete().len(), 1);
+        },
+    );
+}
+
+#[test]
 fn prune_only_reviewed_tracking_refs_and_retain_recovery_tips() {
     case(
         "prune_only_reviewed_tracking_refs_and_retain_recovery_tips",

@@ -124,9 +124,8 @@ impl Repository {
                 };
                 let Head::Branch { name, target } = &status.head else { return Err(invalid("undo_unavailable", "Commit checkout could not be confirmed.")); };
                 if name != branch || self.head(cancel)? != status.head { return Err(invalid("undo_changed", "Checkout changed while recording Undo.")); }
-                let commit = self.history(HistoryStart::Commit(target.clone()), 1, cancel)?.commits.into_iter().next()
-                    .ok_or_else(|| invalid("undo_unavailable", "Commit details are unavailable."))?;
-                if commit.id != *target || commit.parents != previous.iter().cloned().collect::<Vec<_>>() {
+                let commit = self.undo_commit_object(target, cancel)?;
+                if commit.parents != previous.as_slice() {
                     return Err(invalid("undo_not_ordinary", "Undo supports an ordinary commit with its original parent, including a first commit."));
                 }
                 Ok(UndoCommit { repository: self.info().git_dir.clone(), branch: branch.clone(), before: previous,
@@ -155,9 +154,10 @@ impl Repository {
         if self.head(cancel)? != expected {
             return Err(invalid("undo_head_changed", "The branch or commit changed. No Undo was applied; use Reflog & Recovery."));
         }
-        let details = self.history(HistoryStart::Commit(commit.clone()), 1, cancel)?.commits.into_iter().next()
-            .filter(|c| c.id == *commit && c.parents.len() <= 1)
-            .ok_or_else(|| invalid("undo_not_ordinary", "Undo supports an ordinary commit with its original parent, including a first commit."))?;
+        let details = self.undo_commit_object(commit, cancel)?;
+        if details.parents.len() > 1 {
+            return Err(invalid("undo_not_ordinary", "Undo supports an ordinary commit with its original parent, including a first commit."));
+        }
         let index = self.undo_read(&["ls-files", "--stage", "-v", "-z"], cancel)?;
         if crate::sha256_bytes(&index)? != index_digest.to_ascii_lowercase() {
             return Err(invalid("undo_index_changed", "Staging changed since this commit. Keep those changes and use Reflog & Recovery."));
@@ -170,6 +170,20 @@ impl Repository {
             index,
             subject: details.message.split(|b| *b == b'\n').next().unwrap_or_default().to_vec(),
         })
+    }
+    // Only a true root commit can undo to an unborn branch. A replacement ref
+    // may hide or change the parents shown by a normal history walk.
+    fn undo_commit_object(&self, id: &ObjectId, cancel: &CancellationToken) -> Result<Commit> {
+        let raw = self
+            .runner
+            .run(
+                self.cwd(),
+                &args(&["--no-replace-objects", "cat-file", "--batch"]),
+                format!("{id}\n").into_bytes(),
+                cancel,
+            )?
+            .success("undo-read")?;
+        Ok(parse::commits(&raw, std::slice::from_ref(id))?.remove(0))
     }
     fn undo_read(&self, arguments: &[&str], cancel: &CancellationToken) -> Result<Vec<u8>> {
         self.runner
@@ -212,6 +226,7 @@ impl Repository {
         if !self
             .undo_read(
                 &[
+                    "--no-replace-objects",
                     "for-each-ref",
                     "--format=%(refname)",
                     &format!("--contains={}", record.after),

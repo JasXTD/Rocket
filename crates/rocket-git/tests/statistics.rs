@@ -163,6 +163,29 @@ fn commit_activity_counts_authors_times_and_branches() {
 }
 
 #[test]
+fn treemap_keeps_recent_ancestors_behind_an_old_committer_date() {
+    isolated(
+        "ROCKET_STATISTICS_CASE",
+        "treemap_keeps_recent_ancestors_behind_an_old_committer_date",
+        || {
+            let f = Fixture::new();
+            f.write("src/early", "in range");
+            commit_as(&f, ALICE, "2024-06-01T00:00:00+00:00", "at cutoff");
+            f.write("old", "outside range");
+            commit_as(&f, ALICE, "2024-01-01T12:00:00+00:00", "skewed clock");
+            f.write("src/late", "in range");
+            commit_as(&f, ALICE, "2024-06-03T12:00:00+00:00", "new tip");
+            let map = f.repo().activity_treemap(Some(seconds("2024-06-01")), &token()).unwrap();
+            assert_eq!((map.commits, map.root.changes, map.limited), (2, 2, false));
+            let src = map.root.children.iter().find(|n| n.name == b"src").unwrap();
+            assert_eq!(src.changes, 2);
+            assert!(src.children.iter().all(|n| n.changes == 1));
+            assert_eq!(map.root.children.iter().find(|n| n.name == b"old").unwrap().changes, 0);
+        },
+    );
+}
+
+#[test]
 fn the_treemap_sizes_files_and_counts_changes_in_the_period() {
     isolated(
         "ROCKET_STATISTICS_CASE",
