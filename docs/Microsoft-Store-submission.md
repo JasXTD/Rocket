@@ -6,26 +6,30 @@ The publisher reports that Microsoft accepted
 The local test results below are separate from Microsoft's certification decision.
 The Inno Setup installer and portable ZIP remain supported separately.
 
-The replacement Windows Store candidate is Rocket **0.92.9**, MSIX **1.92.9.0**
-for x64. The package is built and audited; WACK passed all 13 required checks
-and nine of 11 optional checks. All ten installed lifecycle cases passed,
-including upgrade to the final payload and uninstall. Microsoft rejected
-the 1.92.8.0 submission's `unvirtualizedResources` capability on 7 December 2026.
-The replacement uses a separate Windows-managed profile and normal write
-redirection. The candidate SHA-256 is
-`bc1be7844536a111f9f230513902c152187fe090f98d6b4e48c10708783bd05d`.
-The validation record is in
-`tools/maintenance/store-virtualization-20261207/VALIDATION.md`.
-The local package checks are complete. Keep the
-[public privacy page](https://jasxtd.github.io/Rocket/privacy.html) in sync with
-the Store profile's removal at uninstall, and verify that URL after deployment.
-Partner Center uploads and submissions are performed by the publisher.
+## Rocket 0.92.11 for Windows x64
 
-The two optional WACK findings are debug metadata in the bundled
+Use `Rocket-0.92.11-windows-x64-1.92.11.0.msix` for Partner Center.
+Keep the checksum file for local verification. The GitHub ZIP is for
+portable installations.
+
+MakeAppx packed and unpacked the candidate. Local checks verified the
+manifest, package contents and seven executable hashes. Run the Windows
+App Certification Kit (WACK) on this exact MSIX before submission.
+The publisher handles Partner Center uploads and submission.
+
+## Previous package checks
+
+MSIX **1.92.9.0** passed all 13 required WACK checks, nine of 11 optional
+checks and ten installed lifecycle tests, including upgrade and uninstall.
+Those results apply only to that package. Its SHA-256 was
+`bc1be7844536a111f9f230513902c152187fe090f98d6b4e48c10708783bd05d`.
+Microsoft rejected the earlier 1.92.8.0 submission's
+`unvirtualizedResources` capability on 7 December 2026.
+
+The two optional WACK findings concerned debug metadata in the bundled
 `Microsoft.Identity.Client.NativeInterop.dll` and process-launch API references
-in Git and Rocket executables. They remain recorded in the report; vendor
-binaries were not modified to suppress the findings. Local WACK success is not
-Microsoft Store approval of the package or its `runFullTrust` request.
+in Git and Rocket executables. The report records both findings. The vendor
+binaries were left intact.
 
 ## Product identity
 
@@ -93,7 +97,7 @@ describes this distinction.
 
 ## Standard Store storage
 
-Version 1.92.9.0 removes `unvirtualizedResources` and both declarations that
+Version 1.92.9.0 removed `unvirtualizedResources` and both declarations that
 disabled Windows write redirection. The only requested restricted capability is
 `runFullTrust`. Store settings and drafts use the package's own profile and
 survive updates. Windows removes that profile at uninstall. External repositories
@@ -106,8 +110,8 @@ describes this storage and uninstall behavior.
 
 Suggested reviewer notes:
 
-> This submission updates GitRocket to 0.92.9 (MSIX 1.92.9.0) and removes the
-> denied unvirtualizedResources capability. The package uses standard Windows
+> This update to GitRocket 0.92.11 (MSIX 1.92.11.0) improves repository loading,
+> file search and local file protection. The package uses standard Windows
 > file and registry write redirection and requests only runFullTrust.
 > GitRocket is a desktop Git client. Local repository browsing, history and change
 > inspection can be tested without a hosting account. Use a disposable local Git
@@ -136,17 +140,18 @@ Suggested reviewer notes:
 - Review bundled dependency security updates separately: WACK does not establish
   that vendor components are free of known vulnerabilities. A changed runtime or
   rebuilt payload needs a new package verification and certification run.
-- Before resubmitting, save the generative AI declaration and the updated Store
+- Before submitting, save the generative AI declaration and the updated Store
   description. Check the Support URL, privacy information and runFullTrust
-  explanation. Replace the package that requested unvirtualizedResources.
-- For the 0.92.9 resubmission, upload `Rocket-0.92.9-windows-x64-1.92.9.0.msix`
+  explanation.
+- For 0.92.11, upload `Rocket-0.92.11-windows-x64-1.92.11.0.msix`
   under **Packages**. Wait for the upload to finish processing and check that
-  Partner Center lists `TwinCatz.GitRocket` version `1.92.9.0` for x64. Save
+  Partner Center lists `TwinCatz.GitRocket` version `1.92.11.0` for x64. Save
   the new package, the AI declaration and the listing before submitting to the
   Store. [Microsoft’s certification process](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-certification-process)
 - Local tests do not grant Store certification or restricted-capability approval.
   Upload and publication remain separate user actions.
 
-The package verification and local certification report are saved under
-`tools/maintenance/store-virtualization-20261207`. Never upload private profiles, raw user-state
+The historical 1.92.9.0 validation record is in
+`tools/maintenance/store-virtualization-20261207/VALIDATION.md`.
+Never upload private profiles, raw user-state
 inventories, test keys or local diagnostic logs as listing assets.
