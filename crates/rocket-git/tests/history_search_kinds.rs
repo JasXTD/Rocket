@@ -30,6 +30,24 @@ fn all_matches(repo: &Repository, query: &str, kind: HistorySearchKind) -> Vec<S
 }
 
 #[test]
+fn path_search_keeps_a_parent_id_filename_and_later_paths_in_the_child() {
+    let f = Fixture::new();
+    f.write("base", "original\n");
+    f.commit("parent");
+    let parent = String::from_utf8(f.run(&["rev-parse", "HEAD"])).unwrap();
+    let name = parent.trim_end();
+    f.write(name, "archive\n");
+    f.write("zipper.md", "after the hash\n");
+    f.commit("child");
+
+    let repo = f.repo();
+    for query in [name, "zipper.md"] {
+        assert_eq!(all_matches(&repo, query, HistorySearchKind::Path), ["child"]);
+    }
+    assert_eq!(all_matches(&repo, "base", HistorySearchKind::Path), ["parent"]);
+}
+
+#[test]
 fn path_search_matches_changed_paths_and_renames_but_not_merges() {
     let f = Fixture::new();
     f.write("src/Main.rs", "fn main() {}\n");

@@ -194,6 +194,7 @@ jobs:
           path: |
             ${{ runner.temp }}/prototype-bootstrap.log
             ${{ runner.temp }}/prototype-results/*.log
+            ${{ runner.temp }}/prototype-results/spelling-contract.json
             ${{ runner.temp }}/prototype-results/evidence/*.json
             ${{ runner.temp }}/prototype-results/evidence/*.png
             ${{ runner.temp }}/prototype-results/evidence/*.log

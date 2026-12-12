@@ -24,8 +24,9 @@ pub const FILE_WINDOW_LINES: u64 = 200;
 /// Bytes of one line kept in such a window.
 pub const FILE_WINDOW_LINE_BYTES: usize = 8 * 1024;
 
-/// Bytes of a line kept before its first match, and in all.
+/// Bytes buffered before the first match, and context characters on a clipped line.
 const BEFORE: usize = 160;
+/// Total bytes buffered around the first match.
 const WINDOW: usize = 1_600;
 /// Match positions kept per line.
 const MARKS: usize = 64;
@@ -940,6 +941,31 @@ struct LineScan {
     escape: Vec<u8>,
 }
 
+fn preview_width(c: char) -> usize {
+    match c {
+        '\t' => 4,
+        c if c.is_control() => c.escape_default().count(),
+        _ => 1,
+    }
+}
+
+/// Keep the nearest whole characters when expanded indentation would crowd out
+/// the match. Only measure the full window when the prefix exceeds its budget.
+fn preview_prefix<'a>(prefix: &'a str, window: &[u8]) -> &'a str {
+    let mut width = 0;
+    for (i, c) in prefix.char_indices().rev() {
+        width += preview_width(c);
+        if width > BEFORE {
+            let total: usize = String::from_utf8_lossy(window).chars().map(preview_width).sum();
+            if total > FILE_SEARCH_LINE_CHARS {
+                return &prefix[i + c.len_utf8()..];
+            }
+            break;
+        }
+    }
+    prefix
+}
+
 impl LineScan {
     fn push(&mut self, b: u8) {
         if self.escape.is_empty() && b != 0x1b {
@@ -1040,7 +1066,8 @@ impl LineScan {
         let mut text = String::new();
         let mut marks = Vec::new();
         let mut chars = 0usize;
-        let mut cut_end = shown.end < length;
+        let mut cut_start = shown.start > 0;
+        let mut clipped = false;
         let mut not_utf8 = false;
         let mut at = shown.start;
         // In valid UTF-8 a mark edge inside a character (a regex "." matches one byte
@@ -1068,34 +1095,39 @@ impl LineScan {
         let mut mark_from = None;
         for (edge, opens) in edges {
             if edge > at {
-                let piece = &bytes[at - start..edge - start];
-                not_utf8 |= std::str::from_utf8(piece).is_err();
-                for c in String::from_utf8_lossy(piece).chars() {
-                    if chars >= FILE_SEARCH_LINE_CHARS {
-                        cut_end = true;
+                let decoded = String::from_utf8_lossy(&bytes[at - start..edge - start]);
+                not_utf8 |= matches!(decoded, std::borrow::Cow::Owned(_));
+                let mut piece = decoded.as_ref();
+                if opens && at == shown.start {
+                    piece = preview_prefix(piece, &bytes[lead..tail]);
+                    cut_start |= piece.len() < decoded.len();
+                }
+                for c in piece.chars() {
+                    let width = preview_width(c);
+                    if chars + width > FILE_SEARCH_LINE_CHARS {
+                        clipped = true;
                         break;
                     }
                     if c == '\t' {
                         text.push_str("    ");
-                        chars += 4;
                     } else if c.is_control() {
-                        let escaped: String = c.escape_default().collect();
-                        chars += escaped.chars().count();
-                        text.push_str(&escaped);
+                        text.extend(c.escape_default());
                     } else {
                         text.push(c);
-                        chars += 1;
                     }
+                    chars += width;
                 }
                 at = edge;
             }
-            if opens {
+            if opens && !clipped {
                 mark_from = Some(chars);
-            } else if let Some(from) = mark_from.take() {
-                let to = chars.min(FILE_SEARCH_LINE_CHARS);
-                if from < to {
-                    marks.push(from..to);
-                }
+            } else if let Some(from) = mark_from.take()
+                && from < chars
+            {
+                marks.push(from..chars);
+            }
+            if clipped {
+                break;
             }
         }
         (
@@ -1104,8 +1136,8 @@ impl LineScan {
                 text,
                 marks,
                 columns: self.marks,
-                cut_start: shown.start > 0,
-                cut_end,
+                cut_start,
+                cut_end: clipped || shown.end < length,
                 not_utf8,
             },
             pointer,
@@ -1209,6 +1241,39 @@ mod tests {
         assert_eq!(&line.text[BEFORE..BEFORE + 6], "needle");
         assert_eq!(line.marks, [BEFORE..BEFORE + 6]);
         assert_eq!(line.columns, [5_000..5_006]);
+    }
+
+    #[test]
+    fn expanded_indentation_keeps_the_first_match_and_original_byte_columns() {
+        for prefix in ["\t".repeat(120), "\x1b".repeat(100)] {
+            let text = marked(&format!("{prefix}[文needle] and [two]"));
+            let (files, _) = parse_all(&record("data.tsv", 1, &text), 3, SearchLimits::default(), None);
+            let line = &files[0].lines[0];
+            assert!(line.cut_start && !line.cut_end);
+            assert!(line.text.ends_with("文needle and two"));
+            let n = prefix.len();
+            assert_eq!(line.columns, [n..n + 9, n + 14..n + 17]);
+            let shown: Vec<_> = line.text.chars().collect();
+            assert!(shown.len() <= FILE_SEARCH_LINE_CHARS);
+            let hits: Vec<_> = line.marks.iter()
+                .map(|r| shown[r.clone()].iter().collect::<String>())
+                .collect();
+            assert_eq!(hits, ["文needle", "two"]);
+        }
+    }
+
+    #[test]
+    fn preview_stops_before_a_tab_or_escape_that_would_cross_the_limit() {
+        for control in ['\t', '\x1b'] {
+            let prefix = "x".repeat(FILE_SEARCH_LINE_CHARS - 7);
+            let text = marked(&format!("[needle]{prefix}{control}[z]"));
+            let (files, _) = parse_all(&record("data.tsv", 1, &text), 5, SearchLimits::default(), None);
+            let line = &files[0].lines[0];
+            assert_eq!(line.text, format!("needle{prefix}"));
+            assert!(line.cut_end && !line.cut_start);
+            assert_eq!(line.marks, [0..6]);
+            assert_eq!(line.columns.len(), 2);
+        }
     }
 
     #[test]

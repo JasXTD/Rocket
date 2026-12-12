@@ -109,6 +109,49 @@ pub struct Ui {
     /// startup regression checks even when opening waits for Git to settle.
     first_presentation: Option<Value>,
 }
+
+fn fixture_state_directory(
+    package: Option<PathBuf>,
+    policy: &Policy,
+    repository: &Path,
+) -> std::io::Result<PathBuf> {
+    let parent = repository.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "Missing fixture parent")
+    })?;
+    let Some(package) = package else {
+        return Ok(parent.join("rocket-ui-state"));
+    };
+
+    // Keep the portable folder boundary as well as the root that grants private
+    // state access. Old shared Store data cannot be attributed to either one.
+    let mut scope = policy.root.as_os_str().as_encoded_bytes().to_vec();
+    scope.push(0);
+    scope.extend_from_slice(parent.canonicalize()?.as_os_str().as_encoded_bytes());
+    let key = rocket_git::sha256_bytes(&scope).map_err(std::io::Error::other)?;
+    Ok(package.join(format!("mcp-fixture-{key}")))
+}
+
+#[test]
+fn store_state_is_scoped_to_the_test_folder_and_stable_across_reopens() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let a = Policy::new(root).unwrap();
+    let b = Policy::new(&root.join("src")).unwrap();
+    let package = root.join("LocalCache").join("Rocket");
+    let state = |policy: &Policy, parent: &Path| {
+        fixture_state_directory(Some(package.clone()), policy, &parent.join("repo")).unwrap()
+    };
+    let first = state(&a, &b.root);
+    assert!(first.starts_with(&package));
+    assert_ne!(first, package.join("mcp-fixture-state"));
+    assert_ne!(first, state(&b, &b.root));
+    assert_ne!(first, state(&a, &a.root));
+    assert_eq!(first, state(&Policy::new(&root.join(".")).unwrap(), &root.join("src")));
+    assert_eq!(
+        fixture_state_directory(None, &a, &a.root.join("repo")).unwrap(),
+        a.root.join("rocket-ui-state")
+    );
+}
+
 impl Ui {
     fn pump_requests(&mut self, ctx:&Context) {
         // Native eframe keeps logic ticking when the root is occluded, but
@@ -175,13 +218,13 @@ impl Ui {
         scope: rocket_git::TransportScope,
     ) -> std::io::Result<Self> {
         let path = PathBuf::from(open.args["path"].as_str().unwrap());
+        let storage = fixture_state_directory(
+            rocket_git::windows_package::data_directory()?,
+            &policy,
+            &path,
+        )?;
         *shared.context.lock().unwrap() = Some(ctx.clone());
         shared.window.store(2, Ordering::Release);
-        let storage = rocket_git::windows_package::data_directory()?
-            .map(|root| root.join("mcp-fixture-state"))
-            .unwrap_or_else(|| {
-                path.parent().expect("fixture parent").join("rocket-ui-state")
-            });
         let mut app = Rocket::with_storage_scoped(ctx, vec![path.clone()], logs, storage.clone(), Some(scope));
         *shared.diagnostics.lock().unwrap() = app.backend.as_ref().map(|b| b.log.clone());
         open.ticket.timing.mark(Phase::Ui);

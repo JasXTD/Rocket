@@ -17,11 +17,12 @@ const id=first.identity.split('.').at(-1),pwsh='C:/Program Files/PowerShell/7/pw
 const runId=id+'-'+require('node:crypto').randomBytes(4).toString('hex');
 const root=path.resolve(fixtureDirectory,runId);
 assert(!fs.existsSync(root),'Refusing to reuse test data');
-const repo=path.join(root,'資料 repository'),profile=path.join(root,'profile'),ssh=path.join(root,'ssh-home');
+const nestedRoot=path.join(root,'fixtures');
+const repo=path.join(nestedRoot,'資料 repository'),profile=path.join(root,'profile'),ssh=path.join(root,'ssh-home');
 const evidence=path.resolve('tools/maintenance/store-virtualization-20261207',runId);fs.mkdirSync(evidence,{recursive:true});
 for(const dir of [repo,profile,ssh,path.join(root,'template')])fs.mkdirSync(dir,{recursive:true});
 for(const n of ['global','system'])fs.writeFileSync(path.join(root,n),'');
-fs.writeFileSync(path.join(root,'rocket-private-state'),'synthetic-content-only-v1\n');
+for(const folder of [root,nestedRoot])fs.writeFileSync(path.join(folder,'rocket-private-state'),'synthetic-content-only-v1\n');
 const env={...process.env};for(const k of Object.keys(env))if(/^(GIT_|SSH_|GH_TOKEN$|GITHUB_TOKEN$)|_PROXY$/i.test(k))delete env[k];
 Object.assign(env,{GIT_CONFIG_GLOBAL:path.join(root,'global'),GIT_CONFIG_SYSTEM:path.join(root,'system'),GIT_CONFIG_NOSYSTEM:'1',GIT_ALLOW_PROTOCOL:'file',GIT_TEMPLATE_DIR:path.join(root,'template'),GIT_TERMINAL_PROMPT:'0'});
 const run=(exe,args,options={})=>cp.execFileSync(exe,args,{env,windowsHide:true,encoding:'utf8',timeout:180000,maxBuffer:4*1024*1024,...options});
@@ -54,7 +55,7 @@ function personal(){const result={};for(const dir of [path.join(process.env.USER
   const visit=p=>{const st=fs.lstatSync(p);if(st.isSymbolicLink())return;if(st.isDirectory()){for(const n of fs.readdirSync(p))visit(path.join(p,n))}else if(st.isFile())result[p]=f.sha(fs.readFileSync(p))};visit(dir);
 }return result}
 const personalBefore=personal(),protectedBefore={keys:f.inventory(ssh)};
-let client,state,servicePid,api,storage,packageData,requests=0,owned=false;
+let client,state,servicePid,api,packageData,requests=0,owned=false;
 const report={schema:1,passed:false,root,identity:first.identity,cases:[]};
 const pass=s=>{report.cases.push(s);console.log('PASS '+s)},delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function wait(fn,label,ms=60000){const end=performance.now()+ms;while(!await fn()){assert(performance.now()<end,label+' timeout');await delay(80)}}
@@ -84,9 +85,8 @@ async function start(packageVersion=first.packageVersion){
   assert.equal(typeof state.storage_directory,'string','Missing installed Store profile');
   const actualStorage=path.resolve(state.storage_directory);
   assert(actualStorage.toLowerCase().startsWith(packageData.toLowerCase()+path.sep),'Settings escaped the Windows package profile');
-  if(storage)assert.equal(actualStorage,storage,'Package upgrade changed the profile location');
-  storage=actualStorage;
-  assert(!storage.toLowerCase().startsWith(path.join(process.env.LOCALAPPDATA,'Rocket').toLowerCase()+path.sep));
+  assert(!actualStorage.toLowerCase().startsWith(path.join(process.env.LOCALAPPDATA,'Rocket').toLowerCase()+path.sep));
+  return actualStorage;
 }
 async function close(){
   if(client){
@@ -111,8 +111,10 @@ async function close(){
   protectedBefore.repo=f.inventory(repo);
   run(setup.mcp,['--init-http',profile,root]);
   const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
-  fs.writeFileSync(path.join(profile,'settings'),`ROCKET-MCP-1\n${port}\n${root}\n`);
-  await start();pass('Signed package activates with Windows identity, bundled Git and a separate physical Store profile');
+  const selectRoot=folder=>fs.writeFileSync(path.join(profile,'settings'),`ROCKET-MCP-1\n${port}\n${folder}\n`);
+  selectRoot(root);
+  const storage=await start(),defaultHeight=state.preferences.row_height;
+  pass('Signed package activates with Windows identity, bundled Git and a separate physical Store profile');
   const statusBefore=run(setup.git,['-C',repo,'status','--porcelain=v1','-z']);
   await click('view-changes');await click('stage-all');
   assert(run(setup.git,['-C',repo,'diff','--cached','--name-only']).includes('untracked.md'));
@@ -155,6 +157,15 @@ async function close(){
   assert(readDraftPayload(storage).includes(Buffer.from('MSIX saved draft 日本語')));
   pass('Terminal helper works and drafts/preferences persist inside the physical Windows Store profile');
   const saved=f.inventory(storage);
+  // Keep the HTTP profile and repository fixed. Only the configured test root changes.
+  selectRoot(nestedRoot);
+  assert.notEqual(await start(),storage,'Another test root reused the first root’s profile');
+  assert.equal(state.preferences.row_height,defaultHeight);
+  assert.equal(state.tabs[0].draft_present,false);
+  await close();unchanged();
+  assert.deepEqual(f.inventory(storage),saved);
+  selectRoot(root);
+  pass('Switching test roots isolates settings and drafts for the same repository');
   const signed=path.join(path.dirname(secondRecord),'compatibility-signed.msix'),bad=path.join(evidence,'corrupted.msix');
   // Target the signature rather than an arbitrary payload block, which Windows
   // may reconstruct/reuse from the already installed version during an update.
@@ -167,7 +178,8 @@ async function close(){
   fs.writeFileSync(path.join(evidence,'corrupted-rejection.log'),operation('ExpectRejection',secondRecord,['-Candidate',bad]));assert.equal([inspect()].flat()[0].Version,first.packageVersion);unchanged();
   pass('Corrupted upgrade is refused and the installed version and local data remain intact');
   operation('Install',secondRecord);assert.equal([inspect()].flat()[0].Version,second.packageVersion);assert.deepEqual(f.inventory(storage),saved);
-  await start(second.packageVersion);assert.equal(state.preferences.row_height,29);assert(state.tabs[0].draft_present);
+  assert.equal(await start(second.packageVersion),storage,'Package upgrade changed the profile location');
+  assert.equal(state.preferences.row_height,29);assert(state.tabs[0].draft_present);
   await click('menu-view');await click('view-goto');await click('goto-integrations');
   if(!state.integrations.playground.open){if(!control('int-open-playground'))await click('int-developer');await click('int-open-playground')}
   await stateUntil(s=>s.integrations.playground.loaded&&!s.integrations.playground.busy);

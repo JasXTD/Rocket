@@ -155,7 +155,7 @@ impl Repository {
                     "--stdin",
                     "-r",
                     "-z",
-                    "--name-only",
+                    "--name-status",
                     "--no-renames",
                     "--no-color",
                     "--root",
@@ -232,8 +232,8 @@ fn commit_lines(commits: &[Commit]) -> Vec<u8> {
     input
 }
 
-/// Parse `diff-tree --stdin -z --name-only --always`: each commit ID in input
-/// order, then the NUL-terminated paths it changed.
+/// With `--name-status -z --no-renames`, each status consumes exactly one
+/// path. Only a record boundary can start a commit, even for hash-shaped names.
 fn changed_path_matches(
     output: &[u8],
     ids: &[&ObjectId],
@@ -242,9 +242,12 @@ fn changed_path_matches(
     let mut matches = HashSet::new();
     let mut next = 0;
     let mut current: Option<&ObjectId> = None;
-    let tokens = output.strip_suffix(b"\0").unwrap_or(output);
-    if !tokens.is_empty() {
-        for token in tokens.split(|b| *b == 0) {
+    if !output.is_empty() {
+        let data = output
+            .strip_suffix(b"\0")
+            .ok_or_else(|| Error::parse("history-search", "unterminated record"))?;
+        let mut tokens = data.split(|b| *b == 0);
+        while let Some(token) = tokens.next() {
             if let Some(id) = ids.get(next)
                 && token == id.as_str().as_bytes()
             {
@@ -255,7 +258,14 @@ fn changed_path_matches(
             let Some(id) = current else {
                 return Err(Error::parse("history-search", "path before a commit ID"));
             };
-            if String::from_utf8_lossy(token)
+            if !matches!(token, b"A" | b"D" | b"M" | b"T") {
+                return Err(Error::parse("history-search", "unexpected change status"));
+            }
+            let path = tokens
+                .next()
+                .filter(|path| !path.is_empty())
+                .ok_or_else(|| Error::parse("history-search", "missing changed path"))?;
+            if String::from_utf8_lossy(path)
                 .to_lowercase()
                 .contains(needle)
             {
@@ -281,7 +291,7 @@ mod tests {
         let [a, b, c] = ["a", "b", "c"].map(|x| ObjectId::parse(&x.repeat(40)).unwrap());
         let ids = [&a, &b, &c];
         let output = format!(
-            "{a}\0src/Main.rs\0docs/文.md\0{b}\0{c}\0README\0",
+            "{a}\0M\0src/Main.rs\0A\0docs/文.md\0{b}\0{c}\0T\0README\0",
             a = a.as_str(),
             b = b.as_str(),
             c = c.as_str()
@@ -296,8 +306,12 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        let missing = format!("{}\0x\0{}\0", a.as_str(), b.as_str());
+        let missing = format!("{}\0D\0x\0{}\0", a.as_str(), b.as_str());
         assert!(changed_path_matches(missing.as_bytes(), &ids, "x").is_err());
+        for bad in ["A\0", "D\0\0", "M\0partial", "R100\0old\0new\0"] {
+            let input = format!("{}\0{bad}", a.as_str());
+            assert!(changed_path_matches(input.as_bytes(), &[&a], "x").is_err());
+        }
         assert!(changed_path_matches(b"stray\0", &[], "x").is_err());
         assert!(changed_path_matches(b"", &[], "x").unwrap().is_empty());
     }

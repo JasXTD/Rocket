@@ -44,6 +44,11 @@ uninstalling. Repositories and existing SSH keys remain in their external user
 locations. Portable and Inno installations use their existing profile. The Store
 app starts with its own settings and does not migrate the portable profile.
 
+Store MCP test windows keep separate settings, drafts, terminal history and
+playground files for each configured test folder. Reopening the same folder
+reuses its state. Older shared MCP test data stays in the package profile.
+Rocket leaves it unused because it cannot tell which folder owns it.
+
 ## Build an unsigned package
 
 Use the already-installed Microsoft Windows SDK's signed `MakeAppx.exe`. The

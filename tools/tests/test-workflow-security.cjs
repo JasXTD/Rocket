@@ -101,11 +101,38 @@ test('Release packages require a public repository and a successful Defender sca
   assert.match(failures, /^timeout-minutes: 2$/m);
   assert.match(failures, /^  name: lua-mac-failure-/m);
   assert.doesNotMatch(failures, /release-artifact|\.zip|\.wasm|\.key|\.keychain|cargo-home|root-target/);
-  assert.match(failures, /prototype-results\/evidence\/\*\.log/);
   for (const upload of [guestUpload, releaseUpload, diagnostics, failures]) {
     assert.match(upload, /^uses: actions\/upload-artifact@[a-f0-9]{40}\b/m);
     assert.match(upload, /^  retention-days: 1$/m);
   }
+});
+
+function failedReleasePaths() {
+  const source = fs.readFileSync(path.join(root, '.github/workflows/macos-wasm-prototype.yml'), 'utf8');
+  const mac = workflowBlock(source, '  mac:');
+  const step = workflowBlock(mac, '  - name: Retain failed release diagnostics');
+  const inputs = workflowBlock(step, 'with:');
+  assert.equal(inputs.match(/^path:/gm)?.length, 1);
+  return workflowBlock(inputs, 'path: |').split('\n').filter(Boolean);
+}
+
+test('Failed Mac releases retain the native spelling report even before evidence collection starts', () => {
+  const script = fs.readFileSync(path.join(root, 'tools/macos/test-lua-integration.sh'), 'utf8');
+  const report = script.match(/^\s*"\$out\/spelling-contract" > "\$out\/([^"]+\.json)"$/m);
+  assert.ok(report, 'Expected the native spelling check to write its JSON report');
+  assert.ok(failedReleasePaths().includes('${{ runner.temp }}/prototype-results/' + report[1]));
+});
+
+test('Failed Mac releases upload exactly the approved logs and evidence', () => {
+  const expected = [
+    'prototype-bootstrap.log',
+    'prototype-results/*.log',
+    'prototype-results/spelling-contract.json',
+    'prototype-results/evidence/*.json',
+    'prototype-results/evidence/*.png',
+    'prototype-results/evidence/*.log',
+  ].map(file => '${{ runner.temp }}/' + file);
+  assert.deepEqual(failedReleasePaths().sort(), expected.sort());
 });
 
 for (const [name, modes] of workflows) {

@@ -57,6 +57,24 @@ fn checkout_search_works_with_recursive_submodules_enabled() {
 }
 
 #[test]
+fn tabbed_previews_keep_whole_lines_that_fit_and_show_late_matches() {
+    let f = Fixture::new();
+    f.write("data.tsv", format!("{}needle\n{}needle\n", "\t".repeat(50), "\t".repeat(120)));
+    f.commit("tabbed data");
+    let repo = f.repo();
+    for source in [FileSearchSource::Checkout, head(&f)] {
+        let (files, _) = search(&repo, &query("needle", source)).unwrap();
+        let lines = &files[0].lines;
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, format!("{}needle", " ".repeat(200)));
+        assert!(!lines[0].cut_start && !lines[0].cut_end);
+        assert!(lines[1].cut_start && !lines[1].cut_end);
+        assert_eq!(lines[1].columns, [120..126]);
+        assert_eq!(&lines[1].text[lines[1].marks[0].clone()], "needle");
+    }
+}
+
+#[test]
 fn checkout_and_commit_searches_group_matches_and_skip_binary_and_ignored_files() {
     let f = fixture();
     let repo = f.repo();

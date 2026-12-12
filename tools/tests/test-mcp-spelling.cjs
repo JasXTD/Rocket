@@ -50,8 +50,7 @@ async function check(text,expected,iteration){
  },'spell result',12000);
  assert(!state.spelling.failed);
  const calls=nativeCalls().slice(offset).filter(c=>c.text_units===text.length);
- // The aggregate UI count alone can belong to an older text. Require a native
- // check of this input as well, without storing its contents or hashes.
+ // Verify this input reached the native checker without recording its contents or hashes.
  assert(calls.some(c=>c.start===0),'No native check of the actual input');
  assert.equal(calls.some(c=>!c.not_found&&c.length>0),expected,'Native result differs from input expectation');
  report.checks.push({iteration,units:text.length,expected,observed:state.spelling.misspellings,native_calls:calls.length});event('checked',{iteration});
@@ -89,11 +88,13 @@ async function availability(){
  assert(legacy('a simple message').some(c=>c.words>0&&c.length===0));
  await capture('confirmed-clean');
  report.aggregate_after_clean=state.spelling.misspellings;
+ assert.equal(report.aggregate_after_clean,0,'A corrected draft must not count earlier cached typos');
  report.cases.push('A successful native word count confirmed clean text independently of stale cached results');
  const body='資料 🚀 cafe\u0301 mispellling';
  await type(body,'commit-description');
  await until(s=>!s.spelling.waiting&&s.spelling.fields.description.state==='checked'&&s.spelling.fields.description.bytes===Buffer.byteLength(body)&&s.spelling.fields.description.misspellings>0,'independent Unicode description');
  assert.equal(field().misspellings,0);
+ assert.equal(state.spelling.misspellings,state.spelling.fields.description.misspellings);
  await type('','commit-description');
  report.cases.push('Summary and description reported independent results across UTF-8 and UTF-16 text');
  await enter(partial);

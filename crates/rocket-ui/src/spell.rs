@@ -29,14 +29,10 @@ impl crate::app::Rocket {
 
     /// Diagnostic counters only: never expose commit text, words or dictionary contents.
     pub fn spelling_status(&self) -> serde_json::Value {
-        let s = &self.spelling;
-        let fields = self.tab().map(|tab| {
-            let (summary, description) = crate::views::split_draft(&tab.draft);
-            serde_json::json!({"summary":s.field_status(summary),"description":s.field_status(description)})
-        });
-        serde_json::json!({"enabled":s.enabled,"ready":s.checker.is_some(),"waiting":s.waiting(),
-            "failed":self.spelling_problem().is_some(),"checked_texts":s.checks.len(),"fields":fields,
-            "misspellings":s.checks.iter().map(|c|c.misspellings().len()).sum::<usize>()})
+        self.spelling.status(
+            self.tab().map(|tab| tab.draft.as_str()),
+            self.spelling_problem().is_some(),
+        )
     }
 }
 
@@ -78,7 +74,27 @@ pub struct Spelling {
 }
 
 impl Spelling {
-    fn field_status(&self, text: &str) -> serde_json::Value {
+    fn status(&self, draft: Option<&str>, failed: bool) -> serde_json::Value {
+        // The cache can contain older drafts, or serve both fields from one check.
+        let (fields, misspellings) = if let Some(draft) = draft {
+            let (summary, description) = crate::views::split_draft(draft);
+            let (summary, summary_count) = self.field_status(summary);
+            let (description, description_count) = self.field_status(description);
+            (
+                serde_json::json!({"summary": summary, "description": description}),
+                summary_count + description_count,
+            )
+        } else {
+            (serde_json::Value::Null, 0)
+        };
+        serde_json::json!({
+            "enabled": self.enabled, "ready": self.checker.is_some(), "waiting": self.waiting(),
+            "failed": failed, "checked_texts": self.checks.len(), "fields": fields,
+            "misspellings": misspellings,
+        })
+    }
+
+    fn field_status(&self, text: &str) -> (serde_json::Value, usize) {
         let (state, count) = match self.checks.iter().find(|c| c.text == text) {
             None => ("unchecked", None),
             Some(c) if c.pending.is_some() => ("pending", None),
@@ -87,7 +103,10 @@ impl Spelling {
                 Err(_) => ("unavailable", None),
             },
         };
-        serde_json::json!({"bytes":text.len(),"state":state,"misspellings":count})
+        (
+            serde_json::json!({"bytes": text.len(), "state": state, "misspellings": count}),
+            count.unwrap_or(0),
+        )
     }
 
     /// Whether this platform has a spell checker Rocket can use.
@@ -407,6 +426,32 @@ pub fn layout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spelling_total_counts_current_fields_even_when_they_share_a_check() {
+        let typo = Misspelling { range: 0..5, action: rocket_spell::Action::Suggest };
+        let mut spelling = Spelling {
+            enabled: true,
+            checks: vec![
+                Check { text: "smple".into(), pending: None, found: Ok(vec![typo]) },
+                Check { text: "simple".into(), pending: None, found: Ok(vec![]) },
+                Check { text: String::new(), pending: None, found: Ok(vec![]) },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(spelling.status(Some("smple"), false)["misspellings"], 1);
+        let clean = spelling.status(Some("simple"), false);
+        assert_eq!(clean["fields"]["summary"]["misspellings"], 0);
+        assert_eq!(clean["fields"]["description"]["misspellings"], 0);
+        assert_eq!(clean["misspellings"], 0);
+        assert_eq!(spelling.status(Some("smple\n\nsmple"), false)["misspellings"], 2);
+        assert_eq!(spelling.status(None, false)["misspellings"], 0);
+
+        spelling.checks[1].found = Err("unavailable".into());
+        let partial = spelling.status(Some("simple\n\nsmple"), true);
+        assert!(partial["fields"]["summary"]["misspellings"].is_null());
+        assert_eq!(partial["misspellings"], 1);
+    }
 
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
