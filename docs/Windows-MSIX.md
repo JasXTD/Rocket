@@ -32,11 +32,10 @@ opening the Store does not turn it into a Store installation. Portable and
 existing Inno installations retain their current GitHub update behavior.
 
 Starting with 0.92.9, the manifest uses normal Windows AppData and registry write
-redirection and requests `runFullTrust` for desktop execution. Microsoft denied
-the previous `unvirtualizedResources` request. Rocket obtains the physical Store
-AppData path from Windows and keeps preferences, drafts, diagnostics, extension
-state and recovery data in that package's own profile. Helpers receive physical
-paths to files they need to access.
+redirection and requests `runFullTrust` for desktop execution. Rocket obtains
+the physical Store AppData path from Windows and keeps preferences, drafts,
+diagnostics, extension state and recovery data in the package's own profile.
+Helpers receive physical paths to the files they need to access.
 
 Store updates retain that profile. Uninstalling the Store app removes its profile,
 including unsaved drafts and recovery files. Export any data you need before
@@ -135,9 +134,6 @@ and reports any registration or process that could not be cleaned up.
 
 Store certification, Partner Center identity/capability approval, production
 signing, and a fresh Windows 11 installation are separate acceptance steps.
-Maintainers can find the capability explanation and reviewer notes in
-`docs/Microsoft-Store-submission.md` in
-the source checkout.
 
 Microsoft references: [package identity](https://learn.microsoft.com/en-us/windows/msix/detect-package-identity),
 [Win32 process models](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-behind-the-scenes),
