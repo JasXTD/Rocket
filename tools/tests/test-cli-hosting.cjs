@@ -2,7 +2,7 @@
 // synthetic credentials and isolated Git config only. No account settings touched.
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto'),assert=require('node:assert/strict');
 const {create}=require('./fixtures/hosting-inline.cjs');
-const root=path.resolve('work/cli-hosting-'+crypto.randomUUID()),repo=path.join(root,'repo 資料'),exe=path.resolve('target/release/rocket-cli.exe');
+const root=path.resolve('work/cli-hosting-'+crypto.randomUUID()),repo=path.join(root,'repo 資料'),exe=path.resolve(process.env.ROCKET_CLI_EXE || 'target/release/rocket-cli.exe');
 fs.mkdirSync(repo,{recursive:true});fs.mkdirSync(path.join(root,'template'));fs.writeFileSync(path.join(root,'empty.config'),'');
 const env={...process.env};for(const k of Object.keys(env))if(/^(GIT_|GCM_|SSH_|CODEX_|OPENAI_|ANTHROPIC_)|_TOKEN$|_PROXY$/i.test(k))delete env[k];
 Object.assign(env,{GIT_CONFIG_GLOBAL:path.join(root,'empty.config'),GIT_CONFIG_SYSTEM:path.join(root,'empty.config'),GIT_CONFIG_NOSYSTEM:'1',GIT_TERMINAL_PROMPT:'0',GIT_ALLOW_PROTOCOL:'file',GIT_TEMPLATE_DIR:path.join(root,'template'),http_proxy:'http://127.0.0.1:1',all_proxy:'http://127.0.0.1:1',NO_PROXY:'',ROCKET_TEST_TOKEN:'rocket-disposable-fixture'});

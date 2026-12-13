@@ -4,6 +4,11 @@ use crate::{
     runner::Output,
 };
 use std::ffi::OsString;
+pub(super) enum Content<'a> {
+    Json,
+    Diff,
+    GitHub { status: u16, upload: Option<&'a crate::hosting::NeutralDirectory> },
+}
 static SESSION: AtomicU64 = AtomicU64::new(1);
 thread_local! {
     /// The permission GitHub named for the last refused request on this thread
@@ -241,15 +246,15 @@ impl ForgeSession {
         mutation: bool,
         cancel: &CancellationToken,
     ) -> Result<(Json, Vec<(String, String)>)> {
-        self.request_content(operation, step, method, path, body, mutation, false, cancel)
+        self.request_content(operation, step, method, path, body, mutation, Content::Json, cancel)
     }
     pub(super) fn request_diff(&self, path: &str, cancel: &CancellationToken) -> Result<String> {
-        let (value, _) = self.request_content("hosting-pull-details", "read_pull_diff", "GET", path, None, false, true, cancel)?;
+        let (value, _) = self.request_content("hosting-pull-details", "read_pull_diff", "GET", path, None, false, Content::Diff, cancel)?;
         match value { Json::String(s) => Ok(s), _ => fail(ForgeFailure::InvalidResponse) }
     }
     #[allow(clippy::too_many_arguments)]
-    fn request_content(&self, operation: &'static str, step: &'static str, method: &str,
-        path: &str, body: Option<&str>, mutation: bool, text: bool, cancel: &CancellationToken,
+    pub(super) fn request_content(&self, operation: &'static str, step: &'static str, method: &str,
+        path: &str, body: Option<&str>, mutation: bool, content: Content<'_>, cancel: &CancellationToken,
     ) -> Result<(Json, Vec<(String, String)>)> {
         let run = || self.runner.step(operation,step,||{
             // A refusal names only its own request's permission, and its own wait.
@@ -267,7 +272,20 @@ impl ForgeSession {
                 return Err(invalid("hosting_public_session: a session without an account can only read."));
             }
             if !path.starts_with('/')||!path.is_ascii()||path.bytes().any(|b|b<=32||matches!(b,b'"'|b'\\'|b'#')){return Err(invalid("Invalid hosting request path."));}
-            let url = if path == "/graphql" && self.config.provider().is_github() {
+            let (version, expected, upload) = match content {
+                Content::GitHub { status, upload } => {
+                    if self.config.provider() != ForgeProvider::GitHub || (upload.is_some() && (method != "POST" || !mutation || body.is_some())) {
+                        return fail(ForgeFailure::Unsupported);
+                    }
+                    ("2026-03-10", Some(status), upload)
+                }
+                _ => ("2022-11-28", None, None),
+            };
+            let text = matches!(content, Content::Diff);
+            let url = if upload.is_some() && self.config.fixture_port().is_none() {
+                // Never send the credential to a host supplied by a release response.
+                format!("https://uploads.github.com{path}")
+            } else if path == "/graphql" && self.config.provider().is_github() {
                 // GHES GraphQL is outside /api/v3. This fixed route cannot send
                 // credentials to a response-provided URL or another origin.
                 if self.config.provider() == ForgeProvider::GitHubEnterprise {
@@ -278,15 +296,25 @@ impl ForgeSession {
             // travel on stdin. No response body/stderr is ever included in an error.
             // A session without a token sends no Authorization header at all.
             let authorization = if self.authorization.is_empty() { String::new() } else { format!("header = {}\n", quote(&format!("Authorization: {}",self.authorization))) };
-            let mut config=format!("url = {}\nrequest = {}\n{authorization}header = \"Accept: application/json\"\nheader = \"Content-Type: application/json; charset=utf-8\"\nheader = \"X-GitHub-Api-Version: 2022-11-28\"\nuser-agent = \"Rocket/{}\"\n",
+            let mime = if upload.is_some() { "application/octet-stream" } else { "application/json; charset=utf-8" };
+            let mut config=format!("url = {}\nrequest = {}\n{authorization}header = \"Accept: application/json\"\nheader = \"Content-Type: {mime}\"\nheader = \"X-GitHub-Api-Version: {version}\"\nuser-agent = \"Rocket/{}\"\n",
                 quote(&url),quote(method),env!("CARGO_PKG_VERSION"));
             if text { config = config.replace("Accept: application/json", "Accept: text/plain"); }
             // The MCP fixture must stay on loopback even when the host has a proxy configured.
             if self.config.fixture_port().is_some() { config.push_str("noproxy = \"*\"\n"); }
             if let Some(body)=body{config.push_str(&format!("data-binary = {}\n",quote(body)));}
             let protocol=if self.config.fixture_port().is_some(){"=http"}else{"=https"};
-            let args:Vec<OsString>=["-q","--silent","--show-error","--include","--suppress-connect-headers","--globoff","--proto",protocol,"--max-redirs","0","--connect-timeout","15","--max-time","50","--config","-"].into_iter().map(Into::into).collect();
-            let output=self.runner.tool(&self.curl,"curl",&self.cwd,&args,config.into_bytes(),cancel);
+            let timeout = if upload.is_some() { "900" } else { "50" };
+            let args:Vec<OsString>=["-q","--silent","--show-error","--include","--suppress-connect-headers","--globoff","--proto",protocol,"--max-redirs","0","--connect-timeout","15","--max-time",timeout,"--config","-"].into_iter().map(Into::into).collect();
+            let output = if let Some(directory) = upload {
+                // Stream the reviewed snapshot. No user-supplied path enters curl's config.
+                config.push_str("upload-file = \"asset\"\nheader = \"Expect:\"\n");
+                let mut runner = self.runner.clone();
+                runner.limits.timeout = Duration::from_secs(910);
+                runner.tool(&self.curl,"curl",directory,&args,config.into_bytes(),cancel)
+            } else {
+                self.runner.tool(&self.curl,"curl",&self.cwd,&args,config.into_bytes(),cancel)
+            };
             let Output{status,stdout,..}=match output{
                 Ok(out)=>out,
                 Err(_) if mutation=>return fail(ForgeFailure::OutcomeUnknown),
@@ -297,6 +325,8 @@ impl ForgeSession {
             if !status.success(){return fail(if mutation{ForgeFailure::OutcomeUnknown}else if matches!(self.config.provider(),ForgeProvider::GitHubEnterprise | ForgeProvider::AzureServer) && matches!(status.code(),Some(51|60)){ForgeFailure::TlsVerification}else{ForgeFailure::Network});}
             let Some(response)=split_response(&stdout)else{return fail(if mutation{ForgeFailure::OutcomeUnknown}else{ForgeFailure::InvalidResponse});};
             let failure=match response.status{
+                200..=299 if expected.is_some_and(|status| status != response.status) =>
+                    Some(if mutation { ForgeFailure::OutcomeUnknown } else { ForgeFailure::InvalidResponse }),
                 200..=299=>None,401=>Some(ForgeFailure::Unauthorized),
                 403|429 if response.status==429||header(&response.headers,"x-ratelimit-remaining")==Some("0")||header(&response.headers,"retry-after").is_some()=>Some(ForgeFailure::RateLimited),
                 403=>Some(ForgeFailure::Forbidden),404=>Some(ForgeFailure::NotFound),

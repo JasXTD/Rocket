@@ -145,6 +145,16 @@ Hosting (uses HTTPS APIs; no saved-account or Git-credential changes):
   Bitbucket Server/Azure iterations require the exact diff_revision returned by pull.
   Explicit test-only --fixture-api-port N needs a marked repo and synthetic token.
 
+GitHub.com Actions and releases (one reviewed write per command):
+  actions run WORKFLOW --ref BRANCH_OR_TAG [--input NAME=VALUE ...]
+  release create TAG --target BRANCH_OR_SHA [--title TITLE]
+    [--notes TEXT | --notes-file FILE] [--prerelease] (always a draft)
+  release upload RELEASE_ID FILE (draft only, SHA-256 checked, no overwrite)
+  release publish RELEASE_ID [--latest]
+  Required: --repository OWNER/REPO --token-env NAME_TOKEN
+    and exactly one of --preview or --expect-review SHA256 from its preview.
+  Use a workflow filename or ID. Inputs and release text must contain no secrets.
+
 Use -- before literal paths/names beginning with '-'. All path arguments to
 stage/unstage/diff are relative to the repository root and never wildcards.
 No unconditional force pushes, automatic stashing, shell commands or automatic retries.
@@ -481,6 +491,7 @@ fn value_option(s: &str) -> bool {
             | "--search" | "--author" | "--assignee" | "--work-item-state" | "--state"
             | "--title" | "--body" | "--source-repository" | "--action" | "--comments"
             | "--method" | "--fixture-api-port"
+            | "--ref" | "--input" | "--notes" | "--notes-file"
     )
 }
 
@@ -636,6 +647,12 @@ struct Tail {
 }
 impl Tail {
     fn parse(args: Vec<OsString>, flags: &[&str], values: &[&str]) -> Parsed<Self> {
+        Self::parse_repeated(args, flags, values, None).map(|(t, _)| t)
+    }
+    fn parse_repeated(
+        args: Vec<OsString>, flags: &[&str], values: &[&str], repeat: Option<&str>,
+    ) -> Parsed<(Self, Vec<OsString>)> {
+        let mut repeated = Vec::new();
         let mut tail = Self {
             positional: vec![],
             separator: None,
@@ -661,6 +678,8 @@ impl Tail {
                 if !tail.flags.insert(key.to_owned()) {
                     return Err("duplicate command option");
                 }
+            } else if repeat == Some(key) {
+                repeated.push(iter.next().ok_or("option requires a value")?);
             } else if values.contains(&key) {
                 if tail
                     .values
@@ -680,7 +699,7 @@ impl Tail {
                 tail.positional.push(arg);
             }
         }
-        Ok(tail)
+        Ok((tail, repeated))
     }
     fn count(&self, n: usize) -> Parsed<()> {
         if self.positional.len() == n {
@@ -703,6 +722,9 @@ impl Tail {
 fn command(mut args: Vec<OsString>) -> Parsed<Command> {
     let verb = text(&args.remove(0))?;
     if verb == "hosting" { return hosting::parse(args).map(Command::Hosting); }
+    if matches!(verb.as_str(), "actions" | "release") {
+        return hosting::github(&verb, args).map(Command::Hosting);
+    }
     let sub = if matches!(
         verb.as_str(),
         "branch" | "stash" | "merge" | "remote" | "rebase" | "review" | "tag" | "worktree"

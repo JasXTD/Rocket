@@ -1,6 +1,7 @@
 //! CLI hosting uses the same bounded adapters and single-use previews as the UI.
 //! Credentials are explicit process inputs, never Git credentials/settings or argv.
 use crate::output::{Outcome, Problem};
+mod github;
 use rocket_git::*;
 use serde_json::{Value, json};
 use std::{
@@ -24,6 +25,11 @@ pub enum WriteMode {
 #[derive(Debug)]
 pub enum Action {
     Account,
+    GitHub {
+        request: Box<GitHubRequest>,
+        notes_file: Option<PathBuf>,
+        mode: WriteMode,
+    },
     List {
         filter: ForgeFilter,
         pages: u32,
@@ -54,6 +60,7 @@ impl Action {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Account => "hosting-account",
+            Self::GitHub { request, mode, .. } => github::label(request, mode),
             Self::List { .. } => "hosting-list",
             Self::Pull(_) => "hosting-pull-details",
             Self::Create {
@@ -138,6 +145,18 @@ pub fn execute(
     )?;
     let mut out = match &h.action {
         Action::Account => unreachable!(),
+        Action::GitHub { request, mode, notes_file } => {
+            let mut request = *request.clone();
+            if let (GitHubRequest::Create { notes, .. }, Some(path)) = (&mut request, notes_file) {
+                *notes = github::read_notes(path)?;
+            }
+            let p = s.preview_github(&repository, &request, c)?;
+            let pin = p.review_digest().to_owned();
+            let data = github::preview(repository.path(), &request, &p);
+            write(mode, &pin, data, log, || {
+                s.submit_github(p, c).map(|result| github::result(repository.path(), result))
+            })
+        }
         Action::List { filter, pages } => {
             let (mut items, mut cursor, mut total, mut limited, mut count) =
                 (Vec::new(), ForgeCursor::default(), None, false, 0);

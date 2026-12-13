@@ -16,6 +16,8 @@ mod checks;
 pub use checks::*;
 mod explore_search;
 pub use explore_search::*;
+mod github;
+pub use github::*;
 mod insights;
 pub use insights::*;
 mod issue_text;
@@ -244,7 +246,7 @@ impl ForgeFailure {
                 "This review expired, was already submitted, belongs to another account, or a remote branch changed. Review again before creating."
             }
             Self::OutcomeUnknown => {
-                "The create request was interrupted or its result could not be verified. It may have succeeded. Check the provider's pull request list before trying again; Rocket will not automatically retry."
+                "The write was interrupted or its result could not be verified. It may have succeeded. Check the remote state before trying again. Rocket will not automatically retry."
             }
         }
     }

@@ -1,6 +1,6 @@
 # Rocket CLI
 
-This guide covers the commands shipped in [Rocket 0.92.2](docs/releases/0.92.2.md).
+This guide covers the current source tree. Sections marked unreleased require a new build.
 The portable packages include `rocket-cli` (`rocket-cli.exe` on Windows).
 Platform requirements and provider-specific limits still apply.
 
@@ -90,6 +90,59 @@ Every Windows Git operation requires Git for Windows 2.56.1.windows.1 or newer,
 including local operations. Linux and macOS accept Git 2.56.1 or newer and patched
 releases in the 2.50–2.55 series. The desktop app and MCP use the same
 [Git version requirements](SECURITY.md#git-version-requirements).
+
+## GitHub Actions and releases (unreleased)
+
+These four CLI commands work with GitHub.com. Each requires an explicit
+`--repository OWNER/REPO` and `--token-env NAME_TOKEN`. Use a token scoped to the
+intended repository. Follow the [hosting credential rules](#hosting-commands) above.
+Use **Actions write** and **Contents read** for [workflow dispatch](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#create-a-workflow-dispatch-event)
+and ref checks. [Release changes](https://docs.github.com/en/rest/releases/releases?apiVersion=2026-03-10)
+and [asset uploads](https://docs.github.com/en/rest/releases/assets?apiVersion=2026-03-10#upload-a-release-asset)
+need **Contents write**. GitHub may also require **Workflows write** for a
+release target that changes workflow files relative to the default branch.
+
+These PowerShell examples only preview changes. Replace the repository, tag,
+file paths and example draft ID with your own. Set the token variables in your
+shell through a secret manager.
+
+```powershell
+$repo = 'OWNER/REPO'
+rocket-cli --json actions run macos-arm64.yml --ref main --input architecture=arm64 --input checks=followups --repository $repo --token-env ACTIONS_TOKEN --preview
+rocket-cli --json release create v1.2.3 --target main --title "Rocket 1.2.3" --notes-file notes.md --repository $repo --token-env RELEASE_TOKEN --preview
+rocket-cli --json release upload 42 .\Rocket-win.zip --repository $repo --token-env RELEASE_TOKEN --preview
+rocket-cli --json release publish 42 --latest --repository $repo --token-env RELEASE_TOKEN --preview
+```
+
+Check `data.account` and `data.preview`, including the repository, visibility,
+commit and proposed change. To confirm **one** operation, repeat its command
+with `--expect-review <data.preview.review_sha256>` in place of `--preview`.
+Use the 64 hex digits from that preview. A changed request or remote state
+requires a fresh review. The review hash is distinct from a file's SHA-256.
+
+- **Actions** accepts a workflow filename or numeric ID, a branch or tag and
+  up to 25 unique `--input NAME=VALUE` pairs. Inspect `workflow_url` at the
+  reviewed commit before starting a run. Inputs are visible in arguments,
+  previews and GitHub. Keep secrets out of them. Confirmation returns the run
+  ID and URL after checking the run's commit. The job can still be running.
+- **Create** always creates a draft. Use a branch or full commit SHA for
+  `--target`, optional `--prerelease` and either `--notes TEXT` or a UTF-8
+  `--notes-file FILE`. The title defaults to the tag. Use the returned
+  `data.result.release_id` for uploads and publication. Rocket refuses duplicate
+  releases or an existing tag pointing to a different commit.
+- **Upload** accepts one regular file per review, nonempty and under 2 GiB.
+  Use letters, digits, dots, hyphens and underscores in the filename. Check
+  `upload.sha256` against your build. Rocket snapshots the reviewed bytes,
+  rejects duplicate names and checks GitHub's returned size and digest.
+  It checks small UTF-8 text assets up to 1 MiB for likely secrets. Inspect
+  binaries and archive contents yourself before sharing them.
+- **Publish** reviews the draft, tag and full asset list, including labels
+  and digests. Add `--latest` to mark a stable release as latest. Publication
+  can create the tag and trigger other GitHub workflows.
+
+GitHub can change between the final check and the write. If
+`data.remote_outcome` is `unknown`, inspect Actions or Releases on GitHub
+before trying again. Rocket never retries these writes automatically.
 
 ## Build and run
 

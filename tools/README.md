@@ -40,6 +40,12 @@ tokens, isolated Git configuration and no real hosting account or external API.
 `fixtures/hosting-inline.cjs` is their shared bounded mock API. Results, snapshots
 and rendered captures stay under ignored `work/`; no fixtures belong in a package.
 
+`node tools/tests/test-cli-github-release.cjs` tests workflow dispatch and
+draft creation, binary upload and publication against a local GitHub fixture.
+It checks review pins, changed files, digests, redaction and uncertain responses.
+Both CLI runners use `target/release/rocket-cli.exe` by default. Set
+`ROCKET_CLI_EXE` to test another build with a supported Git on PATH.
+
 ## Apple Silicon macOS preparation
 
 The `agent-security` check option runs only reviewed-executable Agents regressions,

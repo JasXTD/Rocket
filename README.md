@@ -248,6 +248,9 @@ hosting PRs and reviews, and selected recovery workflows. The CLI covers a subse
 the desktop; see the [command reference and examples](CLI.md) for supported operations,
 preview requirements, exit codes and cancellation.
 
+The next CLI release adds [GitHub Actions and release commands](CLI.md#github-actions-and-releases-unreleased).
+Preview a workflow run, create a draft, upload a file or publish the reviewed draft.
+
 ## Build and run
 
 The build scripts bind Rocket to its Lua worker by hash, so extensions work. Plain
