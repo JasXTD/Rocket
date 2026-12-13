@@ -1,5 +1,6 @@
 //! Optional account persistence, independent of Git/GCM and SSH. One encrypted
 //! file in Rocket's already locked profile. No plaintext credential fallback.
+use crate::i18n::tr;
 use rocket_git::{Error, ForgeConfig, ForgeProvider, Result};
 use serde_json::{Value, json};
 use std::{
@@ -24,11 +25,11 @@ pub struct Loaded {
 }
 fn refused() -> Error {
     Error::InvalidInput(if cfg!(windows) {
-        "Saved hosting accounts are invalid, changed externally, or cannot be decrypted for this Windows user. The existing file was preserved."
+        tr("Saved hosting accounts are invalid, changed externally, or cannot be decrypted for this Windows user. The existing file was preserved.")
     } else if cfg!(target_os = "macos") {
-        "Saved hosting accounts changed externally, are invalid, or could not be decrypted. Unlock the default macOS Keychain and review Rocket's access, then retry. The existing file was preserved."
+        tr("Saved hosting accounts changed externally, are invalid, or could not be decrypted. Unlock the default macOS Keychain and review Rocket's access, then retry. The existing file was preserved.")
     } else {
-        "Saved hosting accounts are invalid, changed externally, or cannot be decrypted with the key in your desktop keyring. The existing file was preserved."
+        tr("Saved hosting accounts are invalid, changed externally, or cannot be decrypted with the key in your desktop keyring. The existing file was preserved.")
     }.into())
 }
 fn read(directory: &Path) -> Result<Option<Vec<u8>>> {
@@ -120,7 +121,7 @@ pub fn load(directory: &Path) -> Result<Loaded> {
 pub fn save(directory: &Path, accounts: Vec<Account>, expected: Option<Vec<u8>>) -> Result<Loaded> {
     if accounts.len() > 32 {
         return Err(Error::InvalidInput(
-            "Up to 32 hosting accounts can be remembered.".into(),
+            tr("Up to 32 hosting accounts can be remembered.").into(),
         ));
     }
     if read(directory)? != expected {

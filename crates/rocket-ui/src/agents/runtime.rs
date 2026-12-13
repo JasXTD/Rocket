@@ -1,7 +1,7 @@
 //! Review and revalidation stay off the UI thread. Worktree writes reuse Git's
 //! existing write permits, stale checks and recovery reports.
 use super::model::{Command, Record, invalid};
-use crate::backend::{Backend, user_error};
+use crate::{backend::{Backend, user_error}, i18n::{tr, trf}};
 use rocket_git::*;
 use std::sync::Arc;
 mod program;
@@ -40,12 +40,12 @@ pub(super) fn entry(
         .into_iter()
         .find(|e| e.path.canonicalize().ok().as_ref() == Some(&destination))
         .ok_or_else(|| {
-            invalid("The saved worktree is no longer registered with this repository.")
+            invalid(tr("The saved worktree is no longer registered with this repository."))
         })?;
     if entry.main || entry.branch.as_deref() != Some(expected.as_bytes()) || entry.locked.is_some()
     {
         return Err(invalid(
-            "The worktree branch or lock changed. Review it in Worktrees before continuing.",
+            tr("The worktree branch or lock changed. Review it in Worktrees before continuing."),
         ));
     }
     // Prove the directory still belongs to this repository, not a replacement.
@@ -84,7 +84,7 @@ pub fn preview(
         } else {
             entry(&repo, &record, cancel)?
                 .head
-                .ok_or_else(|| invalid("The agent worktree has no commit."))?
+                .ok_or_else(|| invalid(tr("The agent worktree has no commit.")))?
         };
         let (program, setup) = if mode == Mode::Remove {
             (None, None)
@@ -102,11 +102,11 @@ pub fn preview(
         };
         if mode == Mode::Resume {
             if !record.tracking || !super::events::can_resume(&record) || record.conversation.is_none() {
-                return Err(invalid("This session needs a reviewed restart. One-click resume requires an exact saved conversation and recognized interactive arguments, without an initial prompt or exec/print command."));
+                return Err(invalid(tr("This session needs a reviewed restart. One-click resume requires an exact saved conversation and recognized interactive arguments, without an initial prompt or exec/print command.")));
             }
             let expected = approval(&record, &program.as_ref().unwrap().digest, cancel)?;
             if record.approval.as_deref()!=Some(&expected) {
-                return Err(invalid("The executable or launch settings changed. Close this check and review a restart before running it."));
+                return Err(invalid(tr("The executable or launch settings changed. Close this check and review a restart before running it.")));
             }
         }
         if record.tracking && record.provider != super::model::Provider::Custom {
@@ -114,7 +114,7 @@ pub fn preview(
                 let flag=a.split('=').next().unwrap_or("");
                 matches!(flag,"resume"|"--resume"|"-r"|"--continue"|"--session-id") || flag=="-c"&&record.provider!=super::model::Provider::Codex
             });
-            if bad {return Err(invalid("Let Rocket manage resume arguments when conversation tracking is enabled."));}
+            if bad {return Err(invalid(tr("Let Rocket manage resume arguments when conversation tracking is enabled.")));}
         }
         Ok(Plan {
             record,
@@ -168,7 +168,7 @@ fn start_observed(
         if !after_setup && let Some(p) = &plan.worktree {
             let report = repo.apply_worktree(p, cancel)?;
             if let Err(error) = report.command {
-                return Err(invalid(&format!("{} Worktree files are retained if creation began. Inspect Worktrees before retrying.", user_error(&error))));
+                return Err(invalid(&trf!("{error} Worktree files are retained if creation began. Inspect Worktrees before retrying.", error = user_error(&error))));
             }
             report.verification?;
             report.observed?;
@@ -178,7 +178,7 @@ fn start_observed(
         }
         let e = entry(&repo, &plan.record, cancel)?;
         if !after_setup && e.head.as_ref() != Some(&plan.target) {
-            return Err(invalid("The worktree commit changed after review. Review again."));
+            return Err(invalid(tr("The worktree commit changed after review. Review again.")));
         }
         let setup = plan.mode != Mode::Resume && !after_setup && plan.setup.is_some();
         let (program, command) = if setup {

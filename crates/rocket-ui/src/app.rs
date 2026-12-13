@@ -2,6 +2,7 @@ use crate::{
     backend::{Action, Backend, NetworkRead, NetworkRefresh, Outcome, Refresh, RefreshMode, Snapshot, user_error},
     diff::Patch,
     graph,
+    i18n::{tr, trf},
     persistence::{Preferences, SavedState, Store},
     style,
 };
@@ -319,7 +320,7 @@ impl Tab {
             .and_then(|s| s.step.as_ref())
             .and_then(|s| s.branch.as_deref());
         match rebasing {
-            Some(branch) => format!("{} · rebasing", style::display(branch)),
+            Some(branch) => trf!("{branch} · rebasing", branch = style::display(branch)),
             None => style::head_name(snapshot.and_then(|s| s.head.as_ref())),
         }
     }
@@ -630,11 +631,22 @@ pub struct ActiveWrite {
     pub clone_progress: Receiver<CloneProgress>,
     pub force_push_progress: Receiver<ForcePushProgress>,
     pub force_push_phase: Option<ForcePushProgress>,
+    /// Current step in Keep repository, independent of translated progress text.
+    pub(crate) keep_stage: usize,
     pub progress: String,
     pub fraction: Option<f32>,
     pub cancelling: bool,
     pub started: Instant,
     pub submitted_draft: Option<String>,
+}
+
+fn keep_stage(progress: &CloneProgress) -> usize {
+    match progress {
+        CloneProgress::Phase(ClonePhase::Preparing | ClonePhase::DownloadingFiles) | CloneProgress::Files { .. } => 0,
+        CloneProgress::Phase(ClonePhase::Cloning) | CloneProgress::Transfer(_) => 1,
+        CloneProgress::Phase(ClonePhase::Verifying | ClonePhase::Publishing | ClonePhase::Opening)
+        | CloneProgress::Checkout { .. } => 2,
+    }
 }
 
 impl ActiveWrite {
@@ -650,11 +662,11 @@ impl ActiveWrite {
     /// The Stop button's label; button labels carry no trailing ellipsis.
     pub fn cancel_label(&self) -> &'static str {
         if self.checking_remote() {
-            "Checking result"
+            tr("Checking result")
         } else if self.cancelling {
-            "Stopping"
+            tr("Stopping")
         } else {
-            "Stop"
+            tr("Stop")
         }
     }
     pub fn force_push_phase_code(&self) -> Option<&'static str> {
@@ -1051,9 +1063,7 @@ impl Rocket {
                 ctx.set_zoom_factor(preferences.zoom);
                 app.saved.preferences = preferences;
             }
-            Err(error) => app.state_error = Some(format!(
-                "Startup settings could not be read: {error}. Existing state is preserved."
-            )),
+            Err(error) => app.state_error = Some(trf!("Startup settings could not be read: {error}. Existing state is preserved.", error)),
         }
         crate::i18n::set(crate::i18n::resolve(app.language));
         // Font discovery uses the saved language before the first frame as well.
@@ -1489,7 +1499,7 @@ impl Rocket {
             return;
         };
         if tab.loading() {
-            self.notice = Some("Wait for repository refresh before starting a write.".into());
+            self.notice = Some(tr("Wait for repository refresh before starting a write.").into());
             return;
         }
         tab.cancel_reads();
@@ -1532,9 +1542,9 @@ impl Rocket {
         }) {
             Ok(task) => {
                 let initial_progress = if label.starts_with("submodule-") {
-                    "Checking, preparing and verifying the selected checkout…"
+                    tr("Checking, preparing and verifying the selected checkout…")
                 } else {
-                    "Starting…"
+                    tr("Starting…")
                 };
                 self.write = Some(ActiveWrite {
                     owner: Some(owner),
@@ -1545,6 +1555,7 @@ impl Rocket {
                     clone_progress: clone_rx,
                     force_push_progress: force_push_rx,
                     force_push_phase: None,
+                    keep_stage: 0,
                     progress: initial_progress.into(),
                     fraction: None,
                     cancelling: false,
@@ -1579,7 +1590,8 @@ impl Rocket {
                     clone_progress: rx,
                     force_push_progress: force_push_rx,
                     force_push_phase: None,
-                    progress: "Preparing…".into(),
+                    keep_stage: 0,
+                    progress: tr("Preparing…").into(),
                     fraction: None,
                     cancelling: false,
                     started: Instant::now(),
@@ -1613,7 +1625,8 @@ impl Rocket {
                     clone_progress: clone_rx,
                     force_push_progress: force_push_rx,
                     force_push_phase: None,
-                    progress: "Preparing repository…".into(),
+                    keep_stage: 0,
+                    progress: tr("Preparing repository…").into(),
                     fraction: None,
                     cancelling: false,
                     started: Instant::now(),
@@ -1632,9 +1645,9 @@ impl Rocket {
             write.cancelling = true;
             write.task.cancel();
             write.progress = if matches!(write.label.as_str(), "force-push" | "atomic-push") {
-                "Stopping…"
+                tr("Stopping…")
             } else {
-                "Stopping; waiting for Git and repository checks…"
+                tr("Stopping; waiting for Git and repository checks…")
             }
             .into();
             write.fraction = None;
@@ -1709,7 +1722,7 @@ impl Rocket {
                     }
                 }
                 _ => {
-                    identity_error = Some("Open a repository first".into());
+                    identity_error = Some(tr("Open a repository first").into());
                     None
                 }
             }
@@ -1800,13 +1813,13 @@ impl Rocket {
             return;
         }
         if self.tab().is_some_and(Tab::is_preview) && crate::preview_tab::refused(&intent) {
-            self.notice = Some("This is a read-only preview. Keep it to change it.".into());
+            self.notice = Some(tr("This is a read-only preview. Keep it to change it.").into());
             return;
         }
         // Searching changed code reads every version of every file, which a preview
         // doesn't have; Git would otherwise fail on the first missing one.
         if matches!(intent, Intent::FindInCommits(_)) && self.tab().is_some_and(Tab::is_preview) {
-            self.notice = Some("Changed code search needs every file version. Keep this preview to search it.".into());
+            self.notice = Some(tr("Changed code search needs every file version. Keep this preview to search it.").into());
             return;
         }
         match intent {
@@ -2138,7 +2151,7 @@ impl Rocket {
             Intent::CloseTab(id) => {
                 if self.write.as_ref().is_some_and(|w| w.owner == Some(id)) {
                     self.notice = Some(
-                        "Wait for this repository's operation to finish before closing it.".into(),
+                        tr("Wait for this repository's operation to finish before closing it.").into(),
                     );
                     return;
                 }
@@ -2208,7 +2221,7 @@ impl Rocket {
                 return;
             }
         }
-        self.notice = Some("No closed repository to reopen.".into());
+        self.notice = Some(tr("No closed repository to reopen.").into());
     }
     /// Window-level drops and pastes. A dropped folder opens as a repository; a
     /// dropped file, or patch text pasted from the clipboard, opens the reviewed
@@ -2245,7 +2258,7 @@ impl Rocket {
         if self.paste_patch.is_some() && !requested {
             // An empty clipboard sends no paste event.
             self.paste_patch = None;
-            self.notice = Some("The clipboard holds no text to apply as a patch.".into());
+            self.notice = Some(tr("The clipboard holds no text to apply as a patch.").into());
         } else if requested {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
@@ -2272,7 +2285,7 @@ impl Rocket {
             Some(text)
         } else {
             self.notice = Some(
-                "The clipboard text is not a patch. Copy a Git diff, then paste it again.".into(),
+                tr("The clipboard text is not a patch. Copy a Git diff, then paste it again.").into(),
             );
             None
         }
@@ -2311,7 +2324,7 @@ impl Rocket {
     }
     pub(crate) fn open_reviewed_url(&mut self, url: &str, operation: &'static str) {
         if !rocket_git::https_url(url) {
-            self.notice = Some("Rocket opens only plain HTTPS links.".into());
+            self.notice = Some(tr("Rocket opens only plain HTTPS links.").into());
             return;
         }
         if self.opened_urls.is_none() {
@@ -2332,10 +2345,7 @@ impl Rocket {
             None => open(),
         };
         if let Err(error) = result {
-            self.notice = Some(format!(
-                "Could not open the browser link: {}",
-                user_error(&error)
-            ));
+            self.notice = Some(trf!("Could not open the browser link: {error}", error = user_error(&error)));
         }
     }
     /// Show a folder in the system file manager. MCP records the handoff instead.
@@ -2461,7 +2471,7 @@ impl Rocket {
         self.integrations.publish_commands(ctx, self.backend.is_some() && !self.interaction_busy());
         if self.quitting && let Some(error) = self.integrations.draft_save_error() {
             self.quitting = false;
-            self.notice = Some(format!("Rocket stayed open because an extension draft could not be saved: {error}"));
+            self.notice = Some(trf!("Rocket stayed open because an extension draft could not be saved: {error}", error));
             // begin_quit closes content pages. Return to the retained draft so
             // the user can copy it or retry the failed save without hunting for it.
             self.dispatch(Intent::Dialog(DialogKind::Integrations));
@@ -2598,10 +2608,7 @@ impl Rocket {
                             self.state_error = None;
                         }
                         Err(error) => {
-                            self.state_error = Some(format!(
-                                "Drafts/settings could not be loaded or saved: {}. Existing state is preserved.",
-                                user_error(&error)
-                            ))
+                            self.state_error = Some(trf!("Drafts/settings could not be loaded or saved: {error}. Existing state is preserved.", error = user_error(&error)))
                         }
                     }
                     startup.backend.set_secret_protection(self.secret_protection);
@@ -2870,51 +2877,52 @@ impl Rocket {
                 write.force_push_phase = Some(phase);
                 if !write.cancelling || write.checking_remote() {
                     write.progress = match phase {
-                        ForcePushProgress::CheckingLease => "Checking the reviewed lease…",
-                        ForcePushProgress::Pushing if write.label == "atomic-push" => "Publishing the selected branches atomically…",
-                        ForcePushProgress::Pushing => "Pushing the reviewed commit…",
+                        ForcePushProgress::CheckingLease => tr("Checking the reviewed lease…"),
+                        ForcePushProgress::Pushing if write.label == "atomic-push" => tr("Publishing the selected branches atomically…"),
+                        ForcePushProgress::Pushing => tr("Pushing the reviewed commit…"),
                         ForcePushProgress::CheckingRemote {
                             push_cancelled: true,
-                        } => "Push stopped—checking the remote result…",
+                        } => tr("Push stopped—checking the remote result…"),
                         ForcePushProgress::CheckingRemote {
                             push_cancelled: false,
-                        } => "Checking the remote result…",
+                        } => tr("Checking the remote result…"),
                     }
                     .into();
                     write.fraction = None;
                 }
             }
             let transfer = |write: &mut ActiveWrite, progress: FetchProgress| {
-                if progress.phase == rocket_git::FetchPhase::CheckingRepository {
-                    write.progress = "Checking repository state…".into();
-                    write.fraction = None;
-                    return;
-                }
-                if progress.phase == rocket_git::FetchPhase::IndexingHistory {
-                    // Commits read into the index, of the number counted beforehand.
-                    let done = crate::pages::number_text(progress.current as usize);
-                    write.progress = match progress.total {
-                        Some(total) => crate::i18n::trf!(
-                            "{done} of {total} commits",
-                            done,
-                            total = crate::pages::number_text(total as usize)
-                        ),
-                        None => crate::i18n::trn!(progress.current, "{found} commit", "{found} commits", found = done),
-                    };
-                    write.fraction = progress
-                        .total
-                        .filter(|total| *total > 0)
-                        .map(|total| (progress.current as f32 / total as f32).clamp(0.0, 1.0));
-                    return;
-                }
-                write.progress = format!(
-                    "{}: {}{} objects",
-                    progress.phase.label(),
-                    progress.current,
-                    progress
-                        .total
-                        .map_or_else(String::new, |t| format!(" / {t}"))
-                );
+                let phase = match progress.phase {
+                    FetchPhase::CheckingRepository => {
+                        write.progress = tr("Checking repository state…").into();
+                        write.fraction = None;
+                        return;
+                    }
+                    FetchPhase::IndexingHistory => {
+                        // Commits read into the index, of the number counted beforehand.
+                        let done = crate::pages::number_text(progress.current as usize);
+                        write.progress = match progress.total {
+                            Some(total) => crate::i18n::trf!(
+                                "{done} of {total} commits",
+                                done,
+                                total = crate::pages::number_text(total as usize)
+                            ),
+                            None => crate::i18n::trn!(progress.current, "{found} commit", "{found} commits", found = done),
+                        };
+                        write.fraction = progress.total.filter(|&total| total > 0)
+                            .map(|total| (progress.current as f32 / total as f32).clamp(0.0, 1.0));
+                        return;
+                    }
+                    FetchPhase::Enumerating => tr("Enumerating"),
+                    FetchPhase::Counting => tr("Counting"),
+                    FetchPhase::Compressing => tr("Compressing"),
+                    FetchPhase::Receiving => tr("Receiving"),
+                    FetchPhase::Resolving => tr("Resolving"),
+                    FetchPhase::CheckingLfsObjects => tr("Checking LFS objects"),
+                    FetchPhase::UploadingLfsObjects => tr("Uploading LFS objects"),
+                };
+                let count = progress.total.map_or_else(|| progress.current.to_string(), |t| format!("{} / {t}", progress.current));
+                write.progress = trf!("{phase}: {count} objects", phase, count);
                 write.fraction = progress
                     .total
                     .filter(|t| *t > 0)
@@ -2929,29 +2937,33 @@ impl Rocket {
                 if write.cancelling {
                     continue;
                 }
+                write.keep_stage = keep_stage(&progress);
                 match progress {
                     CloneProgress::Phase(phase) => {
                         write.progress = match phase {
-                            ClonePhase::Preparing => "Preparing…",
-                            ClonePhase::Cloning => "Cloning…",
-                            ClonePhase::Verifying => "Verifying…",
-                            ClonePhase::Publishing => "Publishing…",
-                            ClonePhase::Opening => "Opening…",
-                            ClonePhase::DownloadingFiles => "Downloading files…",
+                            ClonePhase::Preparing => tr("Preparing…"),
+                            ClonePhase::Cloning => tr("Cloning…"),
+                            ClonePhase::Verifying => tr("Verifying…"),
+                            ClonePhase::Publishing => tr("Publishing…"),
+                            ClonePhase::Opening => tr("Opening…"),
+                            ClonePhase::DownloadingFiles => tr("Downloading files…"),
                         }
                         .into();
                         write.fraction = None;
                     }
                     CloneProgress::Files { done, total } => {
-                        write.progress = format!("Downloading files: {} of {}", crate::explore::group(done), crate::explore::group(total));
+                        let (completed, total_files) = (crate::explore::group(done), crate::explore::group(total));
+                        write.progress = if write.label == "keep-preview" {
+                            trf!("{done} of {total} files", done = completed, total = total_files)
+                        } else {
+                            trf!("Downloading files: {done} of {total}", done = completed, total = total_files)
+                        };
                         write.fraction = (total > 0).then(|| (done as f32 / total as f32).clamp(0.0, 1.0));
                     }
                     CloneProgress::Transfer(progress) => transfer(write, progress),
                     CloneProgress::Checkout { current, total } => {
-                        write.progress = format!(
-                            "Checkout: {current}{} files",
-                            total.map_or_else(String::new, |t| format!(" / {t}"))
-                        );
+                        let count = total.map_or_else(|| current.to_string(), |t| format!("{current} / {t}"));
+                        write.progress = trf!("Checkout: {count} files", count);
                         write.fraction = total
                             .filter(|t| *t > 0)
                             .map(|t| (current as f32 / t as f32).clamp(0.0, 1.0));
@@ -2973,8 +2985,8 @@ impl Rocket {
                 }
                 Outcome {
                     summary: match &error {
-                        Error::SecretProtection(failure) => failure.summary(),
-                        _ => format!("{} did not complete", crate::operation_names::done(&write.label)),
+                        Error::SecretProtection(failure) => crate::backend::secret_protection_summary(failure),
+                        _ => trf!("{operation} did not complete", operation = crate::operation_names::done(&write.label)),
                     },
                     details: vec![user_error(&error)],
                     raw_output: raw,
@@ -3069,7 +3081,7 @@ impl Rocket {
             }
             if outcome.raw_output.chars().count() > 32_000 {
                 outcome.raw_output = outcome.raw_output.chars().take(32_000).collect::<String>()
-                    + "\n[Local display limited to 32,000 characters]";
+                    + "\n" + tr("[Local display limited to 32,000 characters]");
             }
             if !quiet {
                 self.activities.push(Activity {
@@ -3151,10 +3163,7 @@ impl Rocket {
                     }
                     Ok(false) => {}
                     Err(error) => {
-                        tab.error = Some(format!(
-                            "Automatic refresh stopped: {}. Use F5.",
-                            user_error(&error)
-                        ));
+                        tab.error = Some(trf!("Automatic refresh stopped: {error}. Use F5.", error = user_error(&error)));
                         if let Some(s) = &mut tab.snapshot {
                             s.watcher = None;
                         }
@@ -3191,10 +3200,7 @@ impl Rocket {
             match result {
                 Ok(saved) => self.written = saved,
                 Err(error) => {
-                    self.state_error = Some(format!(
-                        "Drafts/settings could not be saved: {}. Keep Rocket open or copy your draft before exiting.",
-                        user_error(&error)
-                    ));
+                    self.state_error = Some(trf!("Drafts/settings could not be saved: {error}. Keep Rocket open or copy your draft before exiting.", error = user_error(&error)));
                     self.save_dirty_since = None;
                     self.quitting = false;
                 }
@@ -3327,10 +3333,7 @@ impl Rocket {
                 }) {
                     Ok(task) => self.save_task = Some(task),
                     Err(error) => {
-                        self.state_error = Some(format!(
-                            "Drafts/settings could not be saved: {}. Keep Rocket open or copy your draft before exiting.",
-                            user_error(&error)
-                        ));
+                        self.state_error = Some(trf!("Drafts/settings could not be saved: {error}. Keep Rocket open or copy your draft before exiting.", error = user_error(&error)));
                         self.save_dirty_since = None;
                         self.quitting = false;
                     }
@@ -3365,7 +3368,7 @@ impl Rocket {
         });
         match spawned {
             Ok(_) => self.theme_import = Some(receiver),
-            Err(e) => self.theme_import_error = Some(format!("The picture could not be copied: {e}.")),
+            Err(e) => self.theme_import_error = Some(trf!("The picture could not be copied: {e}.", e)),
         }
     }
 
@@ -3374,7 +3377,7 @@ impl Rocket {
         let result = match receiver.try_recv() {
             Ok(result) => result,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("The picture could not be copied.".into()),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(tr("The picture could not be copied.").into()),
         };
         self.theme_import = None;
         match result {
@@ -3488,6 +3491,21 @@ mod tests {
         sync::atomic::{AtomicBool, Ordering},
         thread,
     };
+
+    #[test]
+    fn keep_steps_follow_clone_events_in_every_language() {
+        use ClonePhase::*;
+        use CloneProgress::*;
+        for language in crate::i18n::Language::ALL {
+            crate::i18n::scoped(language, || {
+                assert_eq!(keep_stage(&Phase(DownloadingFiles)), 0);
+                assert_eq!(keep_stage(&Files { done: 1, total: 2 }), 0);
+                assert_eq!(keep_stage(&Phase(Cloning)), 1);
+                assert_eq!(keep_stage(&Checkout { current: 1, total: None }), 2);
+                assert_eq!(keep_stage(&Phase(Opening)), 2);
+            });
+        }
+    }
 
     fn finish_reads(
         heads: &mut RecentHeads,

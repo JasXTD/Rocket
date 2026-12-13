@@ -5,6 +5,7 @@
 use crate::{
     app::*,
     backend::user_error,
+    i18n::{tr, trf, trn},
     pages::{self, control},
     style::*,
 };
@@ -174,16 +175,34 @@ fn local_github(tab: &Tab) -> Option<Option<Local>> {
 /// GitHub's notification types and reasons, in words.
 fn kind_label(kind: &str) -> &str {
     match kind {
-        "PullRequest" => "Pull request",
-        "CheckSuite" => "Check suite",
-        "WorkflowRun" => "Workflow run",
-        "RepositoryVulnerabilityAlert" | "RepositoryDependabotAlertsThread" => "Security alert",
-        "RepositoryInvitation" => "Invitation",
+        "PullRequest" => tr("Pull request"),
+        "CheckSuite" => tr("Check suite"),
+        "WorkflowRun" => tr("Workflow run"),
+        "RepositoryVulnerabilityAlert" | "RepositoryDependabotAlertsThread" => tr("Security alert"),
+        "RepositoryInvitation" => tr("Invitation"),
+        "Issue" => tr("Issue"),
+        "Discussion" => tr("Discussion"),
+        "Release" => tr("Release"),
+        "Commit" => tr("Commit"),
         other => other,
     }
 }
 fn reason_label(reason: &str) -> String {
-    reason.replace('_', " ")
+    match reason {
+        "review_requested" => tr("review requested"),
+        "assign" => tr("assign"),
+        "author" => tr("author"),
+        "comment" => tr("comment"),
+        "mention" => tr("mention"),
+        "team_mention" => tr("team mention"),
+        "subscribed" => tr("subscribed"),
+        "state_change" => tr("state change"),
+        "security_alert" => tr("security alert"),
+        "invitation" => tr("invitation"),
+        "manual" => tr("manual"),
+        "ci_activity" => tr("ci activity"),
+        _ => return reason.replace('_', " "),
+    }.to_owned()
 }
 /// `2026-10-21T12:34:56Z` as `2026-10-21 12:34 UTC`; anything else unchanged.
 fn when(time: &str) -> String {
@@ -234,7 +253,7 @@ impl Rocket {
             let tab = self.tabs.iter().find(|t| Some(t.id) == d.owner);
             match tab.and_then(local_github) {
                 None => {
-                    s.notice = Some("The repository is still loading. Refresh in a moment.".into());
+                    s.notice = Some(tr("The repository is still loading. Refresh in a moment.").into());
                     return;
                 }
                 Some(None) => {
@@ -257,9 +276,9 @@ impl Rocket {
         let all = s.all_notifications;
         let session = self.github.clone();
         s.notice = Some(if session.is_none() {
-            "Signing in with Git's stored github.com credential…".into()
+            tr("Signing in with Git's stored github.com credential…").into()
         } else {
-            "Reading GitHub…".into()
+            tr("Reading GitHub…").into()
         });
         match ReadTask::spawn(move |cancel| {
             let session = match session {
@@ -375,7 +394,7 @@ impl Rocket {
                 }
             }
             Err(Error::Cancelled) => {
-                s.notice = Some("GitHub read cancelled. Earlier results are kept.".into());
+                s.notice = Some(tr("GitHub read cancelled. Earlier results are kept.").into());
             }
             Err(error) => {
                 if matches!(
@@ -405,7 +424,7 @@ impl Rocket {
     pub(crate) fn open_github(&mut self, url: &str) {
         let Some(url) = github_web_url(url) else {
             if let Some(d) = &mut self.dialog {
-                d.error = Some("Rocket opens only github.com pages.".into());
+                d.error = Some(tr("Rocket opens only github.com pages.").into());
             }
             return;
         };
@@ -424,25 +443,25 @@ impl Rocket {
         let widgets = &mut self.frame_widgets;
         let description = match &login {
             Some(login) => {
-                format!("Signed in as {login} through Git's credential helper · read-only")
+                trf!("Signed in as {login} through Git's credential helper · read-only", login)
             }
-            None => "Uses the github.com sign-in Git already stores · read-only".to_owned(),
+            None => tr("Uses the github.com sign-in Git already stores · read-only").to_owned(),
         };
         pages::header(ui, Icon::Remote, "GitHub", &description, |ui| {
-            let r = pages::ghost(ui, true, "Close");
+            let r = pages::ghost(ui, true, tr("Close"));
             control(widgets, "dialog-cancel", &r, ui.clip_rect());
             f.dismiss = r.clicked();
             if waiting {
-                let r = ui.button("Stop");
+                let r = ui.button(tr("Stop"));
                 control(widgets, "github-cancel", &r, ui.clip_rect());
                 f.cancel = r.clicked();
                 ui.spinner();
             } else {
-                let r = ui.button("Refresh");
+                let r = ui.button(tr("Refresh"));
                 control(widgets, "github-refresh", &r, ui.clip_rect());
                 f.refresh = r.clicked();
                 if s.sign_in {
-                    let r = pages::primary(ui, true, "Sign in…");
+                    let r = pages::primary(ui, true, tr("Sign in…"));
                     control(widgets, "github-sign-in", &r, ui.clip_rect());
                     f.sign_in = r.clicked();
                 }
@@ -453,21 +472,21 @@ impl Rocket {
             ui,
             &[
                 pages::TabItem {
-                    label: "This repository",
+                    label: tr("This repository"),
                     count: None,
                     selected: s.section == Section::Repository,
                     enabled: true,
                     key: "github-tab-repository",
                 },
                 pages::TabItem {
-                    label: "Repositories",
+                    label: tr("Repositories"),
                     count: s.loaded[1].then_some(s.repositories.len()),
                     selected: s.section == Section::Repositories,
                     enabled: true,
                     key: "github-tab-repositories",
                 },
                 pages::TabItem {
-                    label: "Notifications",
+                    label: tr("Notifications"),
                     count: s.loaded[2].then_some(unread),
                     selected: s.section == Section::Notifications,
                     enabled: true,
@@ -595,69 +614,67 @@ fn repository_links(
         if s.no_remote {
             pages::empty(
                 ui,
-                "This repository has no github.com remote. Add one under Manage Remotes to see its GitHub links here.",
+                tr("This repository has no github.com remote. Add one under Manage Remotes to see its GitHub links here."),
             );
         } else if waiting {
-            pages::loading(ui, "Reading GitHub…");
+            pages::loading(ui, tr("Reading GitHub…"));
         } else {
-            pages::empty(ui, "Refresh to read this repository's GitHub links.");
+            pages::empty(ui, tr("Refresh to read this repository's GitHub links."));
         }
         return;
     };
     let repository = &links.repository;
     pages::well(ui, |ui| {
         let mut kind = vec![if repository.private {
-            "private"
+            tr("private")
         } else {
-            "public"
+            tr("public")
         }];
         if repository.fork {
-            kind.push("fork");
+            kind.push(tr("fork"));
         }
         if repository.archived {
-            kind.push("archived");
+            kind.push(tr("archived"));
         }
         pages::field(
             ui,
-            "Repository",
+            tr("Repository"),
             &format!("{} · {}", repository.remote.full_name(), kind.join(" · ")),
             false,
         );
-        pages::field(ui, "Remote", &links.remote, false);
+        pages::field(ui, tr("Remote"), &links.remote, false);
         pages::field(
             ui,
-            "Branch",
-            links.branch.as_deref().unwrap_or("Detached HEAD"),
+            tr("Branch"),
+            links.branch.as_deref().unwrap_or(tr("Detached HEAD")),
             false,
         );
         let pushed = match &links.pushed {
-            Some(pushed) if links.ahead > 0 => format!(
-                "{pushed} · {} local commit{} not pushed",
-                links.ahead,
-                if links.ahead == 1 { "" } else { "s" }
+            Some(pushed) if links.ahead > 0 => trn!(
+                links.ahead, "{pushed} · {n} local commit not pushed", "{pushed} · {n} local commits not pushed", pushed
             ),
             Some(pushed) => pushed.clone(),
-            None => "Not pushed (no upstream branch on this remote)".into(),
+            None => tr("Not pushed (no upstream branch on this remote)").into(),
         };
-        pages::field(ui, "On GitHub", &pushed, false);
+        pages::field(ui, tr("On GitHub"), &pushed, false);
         pages::field(
             ui,
-            "Pull requests to",
+            tr("Pull requests to"),
             &format!("{} · {}", links.base.full_name(), links.base_branch),
             false,
         );
         let pull = links.pull.as_ref().map_or_else(
-            || "None open for this branch".into(),
+            || tr("None open for this branch").into(),
             |p| {
                 format!(
                     "#{} {}{}",
                     p.number,
                     p.title,
-                    if p.draft { " (draft)" } else { "" }
+                    if p.draft { tr(" (draft)") } else { "" }
                 )
             },
         );
-        pages::field(ui, "Pull request", &pull, false);
+        pages::field(ui, tr("Pull request"), &pull, false);
     });
     ui.add_space(4.0);
     let base_branch = links.base == repository.remote
@@ -665,14 +682,14 @@ fn repository_links(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
         if let Some(pull) = &links.pull {
-            let r = pages::primary(ui, true, &format!("View pull request #{}", pull.number));
+            let r = pages::primary(ui, true, &trf!("View pull request #{number}", number = pull.number));
             control(widgets, "github-open-pull", &r, ui.clip_rect());
             if r.clicked() {
                 f.open = Some(pull.html_url.clone());
             }
         } else {
             let enabled = links.pushed.is_some() && !base_branch && !waiting;
-            let r = pages::primary(ui, enabled, "Create pull request…");
+            let r = pages::primary(ui, enabled, tr("Create pull request…"));
             control(widgets, "github-create-pull", &r, ui.clip_rect());
             if r.clicked()
                 && let Some(pushed) = &links.pushed
@@ -688,45 +705,40 @@ fn repository_links(
             ui,
             widgets,
             "github-open-repository",
-            "View repository",
+            tr("View repository"),
             true,
         ) {
             f.open = Some(repository.html_url.clone());
         }
         if let Some(pushed) = &links.pushed
-            && button(ui, widgets, "github-open-branch", "View branch", true)
+            && button(ui, widgets, "github-open-branch", tr("View branch"), true)
         {
             f.open = Some(repository.remote.branch_url(pushed));
         }
-        if button(ui, widgets, "github-open-pulls", "Pull requests", true) {
+        if button(ui, widgets, "github-open-pulls", tr("Pull requests"), true) {
             f.open = Some(links.base.pulls_url());
         }
     });
     if links.pushed.is_none() {
         pages::note(
             ui,
-            &format!(
-                "GitHub compares pushed branches only. Push this branch to {} with an upstream, then refresh.",
-                links.remote
+            &trf!(
+                "GitHub compares pushed branches only. Push this branch to {remote} with an upstream, then refresh.",
+                remote = links.remote
             ),
         );
     } else if base_branch {
         pages::note(
             ui,
-            "This branch is the pull request base. Check out a feature branch to open a pull request.",
+            tr("This branch is the pull request base. Check out a feature branch to open a pull request."),
         );
     } else if links.pull.is_none() {
         let unpushed = if links.ahead > 0 {
-            " Local commits that are not pushed are not included."
+            tr(" Local commits that are not pushed are not included.")
         } else {
             ""
         };
-        pages::note(
-            ui,
-            &format!(
-                "Create pull request opens GitHub's comparison page, where you write and submit it.{unpushed}"
-            ),
-        );
+        pages::note(ui, &trf!("Create pull request opens GitHub's comparison page, where you write and submit it.{unpushed}", unpushed));
     }
 }
 
@@ -740,21 +752,21 @@ fn list_toolbar(
 ) -> bool {
     let r = ui.add(
         TextEdit::singleline(filter)
-            .hint_text("Filter")
+            .hint_text(tr("Filter"))
             .desired_width(220.0),
     );
     control(widgets, "github-filter", &r, ui.clip_rect());
     let (shown, total) = counts;
     ui.label(
         RichText::new(if shown == total {
-            format!("{total} shown")
+            trf!("{total} shown", total)
         } else {
-            format!("{shown} of {total} shown")
+            trf!("{shown} of {total} shown", shown, total)
         })
         .size(12.0)
         .color(MUTED()),
     );
-    more.is_some_and(|enabled| button(ui, widgets, "github-load-more", "Load more", enabled))
+    more.is_some_and(|enabled| button(ui, widgets, "github-load-more", tr("Load more"), enabled))
 }
 
 /// One list row's text, owned for the frame.
@@ -826,9 +838,9 @@ fn repositories_section(
         pages::Side::List => {
             if s.repositories.is_empty() {
                 if waiting {
-                    pages::loading(ui, "Reading repositories…");
+                    pages::loading(ui, tr("Reading repositories…"));
                 } else if s.loaded[1] {
-                    pages::empty(ui, "This account has no repositories.");
+                    pages::empty(ui, tr("This account has no repositories."));
                 }
                 return;
             }
@@ -842,13 +854,13 @@ fn repositories_section(
                 |r: &GitHubRepository| {
                     let mut pills = Vec::new();
                     if r.private {
-                        pills.push(("private".to_owned(), AMBER()));
+                        pills.push((tr("private").to_owned(), AMBER()));
                     }
                     if r.fork {
-                        pills.push(("fork".to_owned(), VIOLET()));
+                        pills.push((tr("fork").to_owned(), VIOLET()));
                     }
                     if r.archived {
-                        pills.push(("archived".to_owned(), FAINT()));
+                        pills.push((tr("archived").to_owned(), FAINT()));
                     }
                     Line {
                         image: Icon::Remote,
@@ -861,7 +873,7 @@ fn repositories_section(
         }
         pages::Side::Details => {
             let Some(r) = s.selected.and_then(|i| s.repositories.get(i)) else {
-                pages::empty(ui, "Select a repository to open or clone it.");
+                pages::empty(ui, tr("Select a repository to open or clone it."));
                 return;
             };
             ui.label(RichText::new(r.remote.full_name()).font(semibold(15.0)));
@@ -870,19 +882,19 @@ fn repositories_section(
             }
             pages::field(
                 ui,
-                "Visibility",
-                if r.private { "Private" } else { "Public" },
+                tr("Visibility"),
+                if r.private { tr("Private") } else { tr("Public") },
                 false,
             );
-            pages::field(ui, "Default branch", &r.default_branch, false);
+            pages::field(ui, tr("Default branch"), &r.default_branch, false);
             pages::field(
                 ui,
-                "Last push",
-                &r.pushed_at.as_deref().map_or_else(|| "Never".into(), when),
+                tr("Last push"),
+                &r.pushed_at.as_deref().map_or_else(|| tr("Never").into(), when),
                 false,
             );
             if let Some((parent, _)) = &r.parent {
-                pages::field(ui, "Fork of", &parent.full_name(), false);
+                pages::field(ui, tr("Fork of"), &parent.full_name(), false);
             }
             pages::field(ui, "HTTPS", &r.clone_url, true);
             pages::field(ui, "SSH", &r.ssh_url, true);
@@ -892,15 +904,15 @@ fn repositories_section(
                     ui,
                     widgets,
                     "github-repository-open",
-                    "Open on GitHub",
+                    tr("Open on GitHub"),
                     true,
                 ) {
                     f.open = Some(r.html_url.clone());
                 }
-                if button(ui, widgets, "github-repository-clone", "Clone", can_clone) {
+                if button(ui, widgets, "github-repository-clone", tr("Clone"), can_clone) {
                     f.clone = Some(r.clone_url.clone());
                 }
-                if button(ui, widgets, "github-repository-preview", "Preview", true) {
+                if button(ui, widgets, "github-repository-preview", tr("Preview"), true) {
                     f.preview = Some(crate::preview_tab::PreviewRequest {
                         source: CloneSource::Url(r.clone_url.clone()),
                         url: r.clone_url.clone(),
@@ -929,7 +941,7 @@ fn notifications_section(
     let more = s.notifications_next.map(|_| !waiting);
     pages::toolbar(ui, |ui| {
         f.more |= list_toolbar(ui, &mut s.filter, counts, more, widgets);
-        let r = ui.add_enabled(!waiting, checkbox(&mut s.all_notifications, "Include read"));
+        let r = ui.add_enabled(!waiting, checkbox(&mut s.all_notifications, tr("Include read")));
         control(widgets, "github-notifications-all", &r, ui.clip_rect());
         f.refresh |= r.changed();
     });
@@ -937,14 +949,14 @@ fn notifications_section(
         pages::Side::List => {
             if s.notifications.is_empty() {
                 if waiting {
-                    pages::loading(ui, "Reading notifications…");
+                    pages::loading(ui, tr("Reading notifications…"));
                 } else if s.loaded[2] {
                     pages::empty(
                         ui,
                         if s.all_notifications {
-                            "No recent notifications."
+                            tr("No recent notifications.")
                         } else {
-                            "No unread notifications."
+                            tr("No unread notifications.")
                         },
                     );
                 }
@@ -967,7 +979,7 @@ fn notifications_section(
                         reason_label(&n.reason)
                     ),
                     pills: if n.unread {
-                        vec![("unread".to_owned(), BLUE())]
+                        vec![(tr("unread").to_owned(), BLUE())]
                     } else {
                         Vec::new()
                     },
@@ -976,21 +988,21 @@ fn notifications_section(
         }
         pages::Side::Details => {
             let Some(n) = s.selected.and_then(|i| s.notifications.get(i)) else {
-                pages::empty(ui, "Select a notification to open it on GitHub.");
+                pages::empty(ui, tr("Select a notification to open it on GitHub."));
                 return;
             };
             ui.add(Label::new(RichText::new(&n.title).font(semibold(15.0))).wrap());
-            pages::field(ui, "Repository", &n.repository.full_name(), false);
-            pages::field(ui, "Type", kind_label(&n.kind), false);
-            pages::field(ui, "Reason", &reason_label(&n.reason), false);
-            pages::field(ui, "Updated", &when(&n.updated_at), false);
-            pages::field(ui, "State", if n.unread { "Unread" } else { "Read" }, false);
+            pages::field(ui, tr("Repository"), &n.repository.full_name(), false);
+            pages::field(ui, tr("Type"), kind_label(&n.kind), false);
+            pages::field(ui, tr("Reason"), &reason_label(&n.reason), false);
+            pages::field(ui, tr("Updated"), &when(&n.updated_at), false);
+            pages::field(ui, tr("State"), if n.unread { tr("Unread") } else { tr("Read") }, false);
             ui.add_space(6.0);
             if button(
                 ui,
                 widgets,
                 "github-notification-open",
-                "Open on GitHub",
+                tr("Open on GitHub"),
                 true,
             ) {
                 f.open = Some(n.web_url.clone());
@@ -1002,6 +1014,18 @@ fn notifications_section(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn github_kinds_and_reasons_localize_without_rewriting_unknown_values() {
+        for language in crate::i18n::Language::ALL.into_iter().skip(1) {
+            crate::i18n::scoped(language, || {
+                assert_ne!(kind_label("CheckSuite"), "Check suite");
+                assert_ne!(reason_label("review_requested"), "review requested");
+                assert_eq!(kind_label("FutureEvent"), "FutureEvent");
+                assert_eq!(reason_label("future_reason"), "future reason");
+            });
+        }
+    }
 
     #[test]
     fn labels_and_times_read_as_words() {

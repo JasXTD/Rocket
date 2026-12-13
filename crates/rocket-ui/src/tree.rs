@@ -415,7 +415,7 @@ fn push_lines(
         }
         if cut {
             content.limited = true;
-            shown.push_str("… [display limited]");
+            shown.push_str(crate::i18n::tr("… [display limited]"));
         }
         content.lines.push(shown);
     }
@@ -472,7 +472,7 @@ pub(crate) fn prepare_search(
             push_lines(&mut content, &lines, Some(columns), Some(&window.offsets), cancel)?;
             for &i in &window.cut {
                 if let Some(line) = content.lines.get_mut(i) {
-                    line.push_str("… [display limited]");
+                    line.push_str(crate::i18n::tr("… [display limited]"));
                     content.limited = true;
                 }
             }
@@ -486,7 +486,7 @@ pub fn path_label(bytes: &[u8]) -> String {
     let prefix = crate::text::prefix(bytes, 4096);
     let mut label = crate::text::raw_path_label(prefix);
     if prefix.len() != bytes.len() {
-        label.push_str("… [display limited]");
+        label.push_str(crate::i18n::tr("… [display limited]"));
     }
     label
 }

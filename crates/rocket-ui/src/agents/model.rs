@@ -1,4 +1,5 @@
 //! Saved metadata contains no process handles, output, credentials or implicit startup.
+use crate::i18n::tr;
 use rocket_git::{Error, Result};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -104,7 +105,7 @@ impl Command {
             || self.args().iter().any(|a| !visible(a))
         {
             return Err(invalid(
-                "Choose an absolute executable and at most 64 literal argument lines without hidden characters.",
+                tr("Choose an absolute executable and at most 64 literal argument lines without hidden characters."),
             ));
         }
         Ok(())
@@ -185,7 +186,7 @@ impl Origin {
             || !fine(&self.repository, 1024)
             || !push
         {
-            return Err(invalid("Invalid saved issue or pull request for this session."));
+            return Err(invalid(tr("Invalid saved issue or pull request for this session.")));
         }
         Ok(())
     }
@@ -236,7 +237,7 @@ impl Record {
     pub fn validate(&self) -> Result<()> {
         if self.conversation.as_deref().is_some_and(|s|!super::events::valid_id(s))
             || self.approval.as_deref().is_some_and(|s|s.len()!=64 || !s.bytes().all(|b|b.is_ascii_hexdigit())) {
-            return Err(invalid("Invalid saved conversation identity or executable review."));
+            return Err(invalid(tr("Invalid saved conversation identity or executable review.")));
         }
         if self.name.trim().is_empty()
             || self.name.len() > 160
@@ -248,7 +249,7 @@ impl Record {
                 .any(|s| s.is_empty() || s.len() > 1024 || !visible(s))
         {
             return Err(invalid(
-                "Enter a task name, branch, base and absolute worktree folder.",
+                tr("Enter a task name, branch, base and absolute worktree folder."),
             ));
         }
         self.command.validate()?;

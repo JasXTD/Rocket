@@ -72,6 +72,7 @@ async function select(tag) {
 }
 async function translatedSettings() {
   const originalDrafting = structuredClone(state.drafting);
+  const originalBindings = structuredClone(state.shortcuts.bindings);
   const originalTerminal = structuredClone(state.terminal_settings);
   for (const tag of tags.slice(1)) {
     await click('pref-page-general'); await select(tag); await resize(1280, 900);
@@ -81,6 +82,13 @@ async function translatedSettings() {
     assert(!state.git_settings.dirty, 'No identity changes from language switching');
     await capture('coverage-' + tag + '-git-wide');
     await resize(780, 620); await capture('coverage-' + tag + '-git-compact');
+    await click('pref-page-appearance');
+    assert(control('theme-custom')?.enabled, 'Custom theme is accessible in ' + tag);
+    await capture('coverage-' + tag + '-appearance-compact');
+    await click('pref-page-shortcuts');
+    assert(control('pref-shortcuts-filter')?.enabled, 'Shortcut search is accessible in ' + tag);
+    assert.deepEqual(state.shortcuts.bindings, originalBindings, 'Language changes keep the shortcut IDs and bindings');
+    await capture('coverage-' + tag + '-shortcuts-compact');
     await click('pref-page-terminal');
     assert(control('shell-choice'), 'Shell selector remains visible');
     assert.deepEqual(state.terminal_settings, originalTerminal, 'Shell choice/lock remains unchanged');
@@ -95,7 +103,7 @@ async function translatedSettings() {
     assert.deepEqual(state.drafting, originalDrafting, 'No program/provider/consent change; no AI request');
   }
   await click('pref-page-general'); await select('en'); await resize(1440, 960);
-  pass('Git, Terminal and AI draft settings render in all ten Preview languages at desktop/compact sizes without changing identities, shells, AI language or consent');
+  pass('All ten translations render in settings without changing identities, shortcuts, shells, AI language or consent');
 }
 async function advancedScreens() {
   const active = () => state.tabs.find(t => t.id === state.active_tab);
@@ -204,11 +212,11 @@ async function main() {
     await until(() => tags.every(tag => control('pref-language-' + tag.toLowerCase())?.enabled), 'all language popup options');
     for (const tag of tags) assert(control('pref-language-' + tag.toLowerCase())?.enabled, 'Offered ' + tag);
     assert(!control('pref-language-pseudo')); assert(!control('pref-language-system'));
-    await capture('02-preview-options'); await click('pref-language-en');
+    await capture('02-language-options'); await click('pref-language-en');
     assert.equal(state.language.choice, 'en', 'choosing the detected value still saves an explicit choice');
     pass('Languages dropdown shows all eleven choices without a Match Windows entry; detected value can be overridden');
     for (const tag of tags.slice(1)) await select(tag);
-    pass('Every Preview language switches immediately and saves without a settings error');
+    pass('All ten translations switch immediately and save without a settings error');
     await translatedSettings();
     await select('zh-Hans'); await theme('clay', 'dark'); await capture('03-chinese'); await restart('zh-Hans', 'clay-dark');
     pass('Saved Clay Dark and Simplified Chinese are present on the first native frame and survive restart');

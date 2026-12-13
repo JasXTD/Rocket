@@ -319,7 +319,11 @@ impl Rocket {
                 let shared = s.ai.shared.clone();
                 WriteTask::spawn(move |cancel| {
                     backend.log.request("ai-conflict-share", |log| {
-                        rocket_mcp_control::load(&profile).map_err(|_|Error::InvalidInput("ai_exchange_profile: Configure and start Rocket's localhost server in Preferences → MCP, then share again.".into()))?;
+                        rocket_mcp_control::load(&profile).map_err(|_| {
+                            let message = crate::i18n::trf!("Configure and start Rocket's localhost server in {settings} → {mcp}, then share again.",
+                                settings = crate::i18n::tr("Preferences"), mcp = crate::i18n::tr("MCP server"));
+                            Error::InvalidInput(format!("ai_exchange_profile: {message}"))
+                        })?;
                         let repo = repo.with_log(log.clone());
                         prepared.validate(&repo, &draft, &cancel)?;
                         let text = exchange::wait(
@@ -890,9 +894,9 @@ fn sections(ui: &mut Ui, s: &mut State, widgets: &mut HashMap<String, UiControl>
     };
     let count = proposal.proposal.resolutions.len();
     ui.spacing_mut().item_spacing.y = 10.0;
-    let plural = if count == 1 { "" } else { "S" };
+    let conflicts = crate::i18n::trn!(count, "{n} conflict", "{n} conflicts");
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
-    let caption = format!("{count} CONFLICT{plural} · {}", s.answered.name().to_uppercase());
+    let caption = format!("{conflicts} · {}", s.answered.name()).to_uppercase();
     ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, caption, semibold(11.0), FAINT());
     let mut picked = None;
     for i in 0..count {

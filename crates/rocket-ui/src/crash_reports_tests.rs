@@ -266,6 +266,17 @@ fn save_as_needs_a_json_name_and_publishes_into_the_chosen_folder() {
     fs::remove_dir_all(root).unwrap();
 }
 #[test]
+fn today_shows_only_the_time_in_every_language() {
+    let now = 1_793_750_000_000;
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::scoped(language, || {
+            assert_eq!(when(now, now), clock(now), "{language:?}");
+            assert_ne!(when(now, now + 172_800_000), clock(now), "{language:?}");
+        });
+    }
+}
+
+#[test]
 fn reports_use_plain_names_for_apps_kinds_and_error_codes() {
     let root = std::env::temp_dir().join(format!("rocket-crash-names-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

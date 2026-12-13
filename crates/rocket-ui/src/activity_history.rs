@@ -1,6 +1,7 @@
 //! Read-only projection of the existing bounded diagnostic log, never raw Git output.
 use crate::{
     app::UiControl,
+    i18n::{tr, trf},
     operation_names::{is_read, recorded, spelled},
     style::*,
 };
@@ -148,14 +149,14 @@ fn project(v: Value) -> Result<Value> {
         || !v["session"].as_str().is_some_and(session_id)
     {
         return Err(invalid(
-            "A record in the log is damaged.",
+            tr("A record in the log is damaged."),
         ));
     }
     if !v["event"].as_str().is_some_and(identifier)
         || (matches!(label(&v, "event"), "request_end" | "mcp_request")
             && !v["outcome"].as_str().is_some_and(identifier))
     {
-        return Err(invalid("A record in the log is damaged."));
+        return Err(invalid(tr("A record in the log is damaged.")));
     }
     let mut safe = serde_json::Map::new();
     safe.insert("session".into(), v["session"].clone());
@@ -318,14 +319,14 @@ pub fn read(directory: &Path, cancel: &CancellationToken) -> Result<Snapshot> {
     cancel.check()?;
     let root = directory
         .symlink_metadata()
-        .map_err(|_| invalid("Diagnostics directory is unavailable. Refresh to retry."))?;
+        .map_err(|_| invalid(tr("Diagnostics directory is unavailable. Refresh to retry.")))?;
     if !root.is_dir() || redirected(&root) {
         return Err(invalid(
-            "Diagnostics directory is redirected; read refused.",
+            tr("Diagnostics directory is redirected; read refused."),
         ));
     }
     for path in rocket_git::DiagnosticLog::retained_files(directory)
-        .map_err(|_| invalid("Cannot read diagnostic retention paths."))? {
+        .map_err(|_| invalid(tr("Cannot read diagnostic retention paths.")))? {
         cancel.check()?;
         let mut options = OpenOptions::new();
         options.read(true);
@@ -339,17 +340,17 @@ pub fn read(directory: &Path, cancel: &CancellationToken) -> Result<Snapshot> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => {
                 return Err(invalid(
-                    "Cannot read diagnostics; the log may be rotating. Refresh to retry.",
+                    tr("Cannot read diagnostics; the log may be rotating. Refresh to retry."),
                 ));
             }
         };
         let meta = file
             .metadata()
-            .map_err(|_| invalid("Cannot inspect diagnostic file."))?;
+            .map_err(|_| invalid(tr("Cannot inspect diagnostic file.")))?;
         let maximum = if path.parent() == Some(directory) { FILE_LIMIT } else { LINE_LIMIT };
         if !meta.is_file() || redirected(&meta) || meta.len() > maximum {
             return Err(invalid(
-                "Diagnostic file is redirected or exceeds its retention bound.",
+                tr("Diagnostic file is redirected or exceeds its retention bound."),
             ));
         }
         // Snapshot the initial length, allowing concurrent appends/rotation without following them.
@@ -360,30 +361,30 @@ pub fn read(directory: &Path, cancel: &CancellationToken) -> Result<Snapshot> {
             let n = (&mut reader)
                 .take(LINE_LIMIT + 1)
                 .read_until(b'\n', &mut line)
-                .map_err(|_| invalid("Diagnostic read failed. Refresh to retry."))?;
+                .map_err(|_| invalid(tr("Diagnostic read failed. Refresh to retry.")))?;
             if n == 0 {
                 break;
             }
             if n as u64 > LINE_LIMIT {
-                return Err(invalid("Diagnostic record exceeds the 16 KiB bound."));
+                return Err(invalid(tr("Diagnostic record exceeds the 16 KiB bound.")));
             }
             if !line.ends_with(b"\n") {
                 partial += 1;
                 break;
             }
             let v = project(serde_json::from_slice(&line).map_err(|_| {
-                invalid("A record in the log is damaged.")
+                invalid(tr("A record in the log is damaged."))
             })?)?;
             let key = (label(&v, "session").to_owned(), number(&v, "seq"));
             if let Some(previous) = records.insert(key, v.clone())
                 && previous != v
             {
                 return Err(invalid(
-                    "Conflicting diagnostic sequences; refresh after rotation settles.",
+                    tr("Conflicting diagnostic sequences; refresh after rotation settles."),
                 ));
             }
             if records.len() > RECORD_LIMIT {
-                return Err(invalid("Diagnostic record count exceeds its bound."));
+                return Err(invalid(tr("Diagnostic record count exceeds its bound.")));
             }
         }
     }
@@ -1543,16 +1544,26 @@ fn day_number(t: &rocket_git::LocalTime) -> i64 {
 
 /// "Today", "Yesterday", a weekday within the last week, else the date.
 pub(crate) fn day(ms: u64, now_ms: u64) -> String {
+    day_unless_today(ms, now_ms).unwrap_or_else(|| tr("Today").into())
+}
+
+/// Crash reports omit today's date. Base that decision on local dates, not the caption.
+pub(crate) fn day_unless_today(ms: u64, now_ms: u64) -> Option<String> {
     let (then, now) = (local(ms), local(now_ms));
     let number = day_number(&then);
-    match day_number(&now) - number {
-        0 => crate::i18n::tr("Today").into(),
-        1 => crate::i18n::tr("Yesterday").into(),
-        2..7 => [crate::i18n::tr("Thursday"), crate::i18n::tr("Friday"), crate::i18n::tr("Saturday"), crate::i18n::tr("Sunday"), crate::i18n::tr("Monday"), crate::i18n::tr("Tuesday"), crate::i18n::tr("Wednesday")]
-            [number.rem_euclid(7) as usize]
-            .into(),
+    Some(match day_number(&now) - number {
+        0 => return None,
+        1 => tr("Yesterday").into(),
+        2..7 => {
+            use crate::i18n::mark;
+            let weekdays = [
+                mark("Thursday"), mark("Friday"), mark("Saturday"), mark("Sunday"),
+                mark("Monday"), mark("Tuesday"), mark("Wednesday"),
+            ];
+            tr(weekdays[number.rem_euclid(7) as usize]).into()
+        }
         _ => format!("{:04}-{:02}-{:02}", then.year, then.month, then.day),
-    }
+    })
 }
 
 const MONTHS: [&str; 12] = [
@@ -2065,7 +2076,7 @@ fn paint_step_row(ui: &Ui, rect: Rect, row: &StepRow) {
         right -= 10.0;
     }
     if let Some(exit) = row.exit {
-        let galley = painter.layout_no_wrap(format!("exit {exit}"), FontId::monospace(11.5), RED());
+        let galley = painter.layout_no_wrap(trf!("exit {code}", code = exit), FontId::monospace(11.5), RED());
         let chip = Rect::from_min_size(pos2(right - galley.size().x - 12.0, rect.center().y - 10.0), vec2(galley.size().x + 12.0, 20.0));
         painter.rect_filled(chip, 4.0, RED().gamma_multiply(0.14));
         painter.galley(pos2(chip.left() + 6.0, chip.center().y - galley.size().y / 2.0), galley, RED());
@@ -2119,10 +2130,10 @@ fn step_chips(r: &Value) -> Vec<(String, bool)> {
         chips.push((outcome.to_owned(), step_failed(r)));
     }
     if let Some(code) = r["exit_code"].as_i64() {
-        chips.push((format!("exit {code}"), code != 0));
+        chips.push((trf!("exit {code}", code), code != 0));
     }
     if let Some(us) = r["cancel_to_stop_us"].as_u64() {
-        chips.push((format!("stop {:.1} ms", us as f64 / 1000.0), false));
+        chips.push((trf!("stop {ms} ms", ms = format!("{:.1}", us as f64 / 1000.0)), false));
     }
     for key in CHIPS {
         if let Some(v) = r.get(key).filter(|v| !v.is_null()) {
@@ -2248,6 +2259,22 @@ mod tests {
                 assert_eq!(Status::Succeeded.code(), "Succeeded");
                 assert_eq!(Filter::Attention.code(), "Needs attention");
                 assert_eq!(entry.summary(), expected, "{language:?}");
+            });
+        }
+    }
+    #[test]
+    fn localized_step_chips_leave_diagnostic_values_unchanged() {
+        let record = json!({"outcome":"failed","exit_code":9,"cancel_to_stop_us":12300});
+        let english = step_chips(&record);
+        assert_eq!(english[1], ("exit 9".into(), true));
+        assert_eq!(english[2], ("stop 12.3 ms".into(), false));
+        for language in crate::i18n::Language::ALL.into_iter().skip(1) {
+            crate::i18n::scoped(language, || {
+                let chips = step_chips(&record);
+                assert_eq!(chips[0], english[0]);
+                assert!(chips[1].1 && chips[1].0.contains('9'));
+                assert!(!chips[2].1 && chips[2].0.contains("12.3"));
+                assert_ne!(chips[1..3], english[1..3], "{language:?}");
             });
         }
     }

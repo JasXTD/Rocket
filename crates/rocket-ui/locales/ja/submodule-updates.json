@@ -1,0 +1,18 @@
+{
+  "needs attention": "要確認",
+  "local changes": "ローカルの変更",
+  "not initialized": "未初期化",
+  "{n} submodules updated": "サブモジュールを {n} 件更新しました",
+  "Submodules are up to date": "サブモジュールは最新です",
+  "{path} left alone, {why}": "{path} は変更なし（{why}）",
+  "{moved} · {count} left alone": "{moved} · {count} 件変更なし",
+  "{n} submodules left alone": "サブモジュール {n} 件は変更なし",
+  "{path}: updated; previous commit kept at {reference}": "{path}: 更新済み。以前のコミットは {reference} に保持",
+  "{path}: updated": "{path}: 更新済み",
+  "{n} updates were not started.": "{n} 件の更新は開始されませんでした。",
+  "{path}: left alone, {why}": "{path}: 変更なし（{why}）",
+  "Submodule update stopped. Inspect the checkout before retrying.": "サブモジュールの更新が停止しました。再試行の前に作業コピーを確認してください。",
+  "Nothing is staged and no commit changes. Other clones aren't affected.": "何もステージされず、コミットも変更されません。他のクローンには影響しません。",
+  "new message": "新しいメッセージ",
+  "unchanged": "変更なし"
+}

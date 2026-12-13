@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     app::UiControl,
+    i18n::{tr, trf},
     pages,
     preferences::card as preferences_card,
     style::*,
@@ -58,13 +59,13 @@ impl State {
         let Some(edit) = &k.edit else { return };
         let (Some(candidate), false) = (edit.candidate, edit.recording) else { return };
         let (action, index) = (edit.action, edit.index);
-        let label = action.command().label;
+        let label = tr(action.command().label);
         let mut values = k.bindings.get(action);
         if candidate.modifiers == 0 && matches!(candidate.trigger, Trigger::Key(Key::Delete | Key::Backspace)) {
             if index < values.len() {
                 values.remove(index);
                 k.error = k.bindings.set(action, values).err();
-                k.notice = k.error.is_none().then(|| format!("{label} shortcut removed."));
+                k.notice = k.error.is_none().then(|| trf!("{label} shortcut removed.", label));
             }
             k.edit = None;
             return;
@@ -80,7 +81,7 @@ impl State {
         match k.bindings.set(action, values) {
             Ok(()) => {
                 k.edit = None;
-                k.notice = Some(format!("{label}: {} saved.", candidate.text()));
+                k.notice = Some(trf!("{label}: {binding} saved.", label, binding = candidate.text()));
             }
             Err(error) => {
                 if let Some(edit) = &mut k.edit {
@@ -113,11 +114,9 @@ impl State {
             Ok(()) => {
                 k.bindings = next;
                 k.edit = None;
-                k.notice = Some(format!(
-                    "{} now runs {} instead of {}.",
-                    candidate.text(),
-                    action.command().label,
-                    other.command().label
+                k.notice = Some(trf!(
+                    "{binding} now runs {command} instead of {other}.",
+                    binding = candidate.text(), command = tr(action.command().label), other = tr(other.command().label)
                 ));
             }
             Err(error) => {
@@ -170,29 +169,29 @@ impl Rocket {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let r = ui.add_enabled(!capturing && custom > 0, Button::new("Restore defaults"));
+                let r = ui.add_enabled(!capturing && custom > 0, Button::new(tr("Restore defaults")));
                 pages::control(&mut self.frame_widgets, "pref-shortcut-reset-all", &r, ui.clip_rect());
                 if r.clicked() {
                     self.keybindings.reset_all = true;
                     self.keybindings.edit = None;
                 }
                 if custom > 0 {
-                    pages::pill(ui, &format!("{custom} changed"), BLUE());
+                    pages::pill(ui, &trf!("{custom} changed", custom), BLUE());
                 }
             });
         });
         ui.add_space(8.0);
         if self.keybindings.reset_all {
-            card(ui, "Restore default shortcuts?", |ui| {
-                ui.label("This removes your custom keyboard and mouse bindings.");
+            card(ui, tr("Restore default shortcuts?"), |ui| {
+                ui.label(tr("This removes your custom keyboard and mouse bindings."));
                 ui.horizontal_wrapped(|ui| {
-                    if self.shortcut_button(ui, "pref-shortcut-reset-confirm", "Restore all", true) {
+                    if self.shortcut_button(ui, "pref-shortcut-reset-confirm", tr("Restore all"), true) {
                         self.keybindings.bindings = Bindings::default();
                         self.keybindings.reset_all = false;
                         self.keybindings.error = None;
-                        self.keybindings.notice = Some("Default shortcuts restored.".into());
+                        self.keybindings.notice = Some(tr("Default shortcuts restored.").into());
                     }
-                    if self.shortcut_button(ui, "pref-shortcut-reset-cancel", "Keep my shortcuts", true) {
+                    if self.shortcut_button(ui, "pref-shortcut-reset-cancel", tr("Keep my shortcuts"), true) {
                         self.keybindings.reset_all = false;
                     }
                 });
@@ -202,9 +201,9 @@ impl Rocket {
             pages::callout(
                 ui,
                 BLUE(),
-                &format!(
-                    "Recording for {} · Esc cancels · Delete clears · mouse side buttons work on their own",
-                    edit.action.command().label
+                &trf!(
+                    "Recording for {command} · Esc cancels · Delete clears · mouse side buttons work on their own",
+                    command = tr(edit.action.command().label)
                 ),
             );
             ui.add_space(6.0);
@@ -229,7 +228,7 @@ impl Rocket {
                 .keybindings
                 .error
                 .is_none()
-                .then(|| format!("{} reset.", action.command().label));
+                .then(|| trf!("{command} reset.", command = tr(action.command().label)));
         }
         if asked.take_over {
             self.keybindings.take_over();
@@ -263,7 +262,7 @@ impl Rocket {
             row_frame(ui, |ui| {
                 let label = (ui.available_width() - 2.0 * (cell + 8.0) - 36.0).max(80.0);
                 // The value columns line up with the cells' content: 8 spacing + 8 padding.
-                for (text, w, inset) in [("Command", label, 0.0), ("Shortcut", cell + 8.0, 16.0), ("Alternate", cell + 8.0, 16.0)] {
+                for (text, w, inset) in [(tr("Command"), label, 0.0), (tr("Shortcut"), cell + 8.0, 16.0), (tr("Alternate"), cell + 8.0, 16.0)] {
                     let (rect, _) = ui.allocate_exact_size(vec2(w, 28.0), Sense::hover());
                     ui.painter().text(rect.left_center() + vec2(inset, 0.0), Align2::LEFT_CENTER, text.to_uppercase(), semibold(11.0), HINT());
                 }
@@ -282,7 +281,7 @@ impl Rocket {
                 ui.painter().text(
                     pos2(rect.left() + 14.0, rect.center().y),
                     Align2::LEFT_CENTER,
-                    group.to_uppercase(),
+                    tr(group).to_uppercase(),
                     semibold(11.0),
                     HINT(),
                 );
@@ -292,16 +291,16 @@ impl Rocket {
                     let mine = editing.as_ref().filter(|e| e.0 == c.action);
                     row_frame(ui, |ui| {
                         let label = (ui.available_width() - 2.0 * (cell + 8.0) - 36.0).max(80.0);
-                        let (rect, _) = ui.allocate_exact_size(vec2(label, ROW), Sense::hover());
-                        let mut x = rect.left();
+                        let inset = if changed { 12.0 } else { 0.0 };
+                        let galley = ui.painter().layout(
+                            tr(c.label).to_owned(), FontId::proportional(13.0), TEXT(), label - inset - 8.0,
+                        );
+                        let height = ROW.max(galley.size().y + 4.0);
+                        let (rect, _) = ui.allocate_exact_size(vec2(label, height), Sense::hover());
                         if changed {
-                            ui.painter().circle_filled(pos2(x + 3.0, rect.center().y), 3.0, BLUE());
-                            x += 12.0;
+                            ui.painter().circle_filled(pos2(rect.left() + 3.0, rect.center().y), 3.0, BLUE());
                         }
-                        let mut job = text::LayoutJob::simple_singleline(c.label.to_owned(), FontId::proportional(13.0), TEXT());
-                        job.wrap = text::TextWrapping::truncate_at_width(rect.right() - x - 8.0);
-                        let galley = ui.painter().layout_job(job);
-                        ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, TEXT());
+                        ui.painter().galley(pos2(rect.left() + inset, rect.center().y - galley.size().y / 2.0), galley, TEXT());
                         for index in 0..2 {
                             let state = match mine {
                                 Some(e) if e.1 == index && e.2 => Cell::Recording,
@@ -314,7 +313,7 @@ impl Rocket {
                             };
                             ui.add_space(8.0);
                             let busy = finding || editing.as_ref().is_some_and(|e| e.2 || e.4.is_some());
-                            let r = shortcut_cell(ui, vec2(cell, 30.0), &state, open && !busy, c.label);
+                            let r = shortcut_cell(ui, vec2(cell, 30.0), &state, open && !busy, tr(c.label));
                             let key = match state {
                                 Cell::Add => Some(format!("pref-shortcut-{}-add", c.id)),
                                 Cell::Empty => None,
@@ -333,7 +332,7 @@ impl Rocket {
                         ui.add_space(4.0);
                         if changed {
                             let default = c.default;
-                            let hint = if default.is_empty() { "Reset: no shortcut".to_owned() } else { format!("Reset to {default}") };
+                            let hint = if default.is_empty() { tr("Reset: no shortcut").to_owned() } else { trf!("Reset to {default}", default) };
                             let r = crate::chrome::icon_button(ui, Icon::Refresh, open && editing.is_none(), false, 28.0).on_hover_text(hint);
                             pages::control(widgets, format!("pref-shortcut-{}-reset", c.id), &r, ui.clip_rect());
                             if r.clicked() {
@@ -347,13 +346,13 @@ impl Rocket {
                             Some(other) => Problem::Clash(other),
                             None => Problem::Invalid(error.clone()),
                         };
-                        problem_line(ui, widgets, asked, &problem, *candidate, c.label, bindings.get(mine.map_or(0, |e| e.1)).copied());
+                        problem_line(ui, widgets, asked, &problem, *candidate, tr(c.label), bindings.get(mine.map_or(0, |e| e.1)).copied());
                     }
                     divider(ui);
                 }
             }
             if !shown {
-                let text = found.map_or_else(|| "No commands match this search.".to_owned(), |b| format!("No command uses {}.", b.text()));
+                let text = found.map_or_else(|| tr("No commands match this search.").to_owned(), |b| trf!("No command uses {binding}.", binding = b.text()));
                 Frame::new().inner_margin(14).show(ui, |ui| {
                     ui.label(RichText::new(text).color(HINT()));
                 });
@@ -367,7 +366,8 @@ impl Rocket {
 fn listed(c: &model::Command, bindings: &Bindings, query: &str, found: Option<Binding>) -> bool {
     match found {
         Some(input) => bindings.get(c.action).contains(&input),
-        None => format!("{} {}", c.label, bindings.label(c.action)).to_lowercase().contains(query),
+        None => query.is_empty() || tr(c.label).to_lowercase().contains(query)
+            || format!("{} {}", c.label, bindings.label(c.action)).to_lowercase().contains(query),
     }
 }
 
@@ -389,20 +389,20 @@ fn find_field(ui: &mut Ui, value: &mut String, width: f32, finding: bool) -> (Op
                 let text = (ui.available_width() - 22.0 - ui.spacing().item_spacing.x).max(20.0);
                 let field = if finding {
                     let (rect, _) = ui.allocate_exact_size(vec2(text, 22.0), Sense::hover());
-                    clipped_text(ui, rect, "Press keys or a gesture · Esc cancels", 12.5, ACCENT_TEXT());
+                    clipped_text(ui, rect, tr("Press keys or a gesture · Esc cancels"), 12.5, ACCENT_TEXT());
                     None
                 } else {
                     Some(ui.add(
                         TextEdit::singleline(value)
                             .frame(Frame::NONE)
                             .min_size(vec2(0.0, 22.0))
-                            .hint_text("Find a command or key")
+                            .hint_text(tr("Find a command or key"))
                             .desired_width(text),
                     ))
                 };
                 let find = crate::chrome::icon_button(ui, Icon::Keyboard, true, finding, 22.0);
-                find.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Find by pressing keys"));
-                (field, find.on_hover_text("Press keys to find the command that uses them"))
+                find.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr("Find by pressing keys")));
+                (field, find.on_hover_text(tr("Press keys to find the command that uses them")))
             })
             .inner
         })
@@ -446,22 +446,22 @@ fn shortcut_cell(ui: &mut Ui, size: Vec2, cell: &Cell, enabled: bool, command: &
             b.text()
         }
         Cell::Recording => {
-            clip.text(inner.left_center(), Align2::LEFT_CENTER, "Press keys or a gesture", FontId::proportional(12.5), ACCENT_TEXT());
-            "Recording".to_owned()
+            clip.text(inner.left_center(), Align2::LEFT_CENTER, tr("Press keys or a gesture"), FontId::proportional(12.5), ACCENT_TEXT());
+            tr("Recording").to_owned()
         }
         Cell::Add => {
-            let (text, color) = if hot { ("+ Add shortcut", MUTED()) } else { ("—", FAINT()) };
+            let (text, color) = if hot { (tr("+ Add shortcut"), MUTED()) } else { ("—", FAINT()) };
             clip.text(inner.left_center(), Align2::LEFT_CENTER, text, FontId::proportional(12.5), color);
-            "No shortcut".to_owned()
+            tr("No shortcut").to_owned()
         }
         Cell::Empty => {
             clip.text(inner.left_center(), Align2::LEFT_CENTER, "—", FontId::proportional(12.5), FAINT());
-            "No shortcut".to_owned()
+            tr("No shortcut").to_owned()
         }
     };
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("{command} shortcut: {described}")));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, trf!("{command} shortcut: {described}", command, described)));
     if enabled && !matches!(cell, Cell::Empty) {
-        response.on_hover_text("Click, then press the keys or mouse gesture")
+        response.on_hover_text(tr("Click, then press the keys or mouse gesture"))
     } else {
         response
     }
@@ -474,17 +474,17 @@ fn paint_binding(painter: &Painter, rect: Rect, binding: Binding, edge: Color32)
     let gesture = match binding.trigger {
         Trigger::Key(_) => None,
         Trigger::Mouse(button) => Some(match button {
-            PointerButton::Primary => "Left click",
-            PointerButton::Secondary => "Right click",
-            PointerButton::Middle => "Middle click",
-            PointerButton::Extra1 => "Mouse back",
-            PointerButton::Extra2 => "Mouse forward",
+            PointerButton::Primary => tr("Left click"),
+            PointerButton::Secondary => tr("Right click"),
+            PointerButton::Middle => tr("Middle click"),
+            PointerButton::Extra1 => tr("Mouse back"),
+            PointerButton::Extra2 => tr("Mouse forward"),
         }),
         Trigger::Wheel(wheel) => Some(match wheel {
-            Wheel::Up => "Wheel up",
-            Wheel::Down => "Wheel down",
-            Wheel::Left => "Wheel left",
-            Wheel::Right => "Wheel right",
+            Wheel::Up => tr("Wheel up"),
+            Wheel::Down => tr("Wheel down"),
+            Wheel::Left => tr("Wheel left"),
+            Wheel::Right => tr("Wheel right"),
         }),
     };
     if gesture.is_some() {
@@ -538,14 +538,14 @@ fn problem_line(
                     };
                     let text = match problem {
                         Problem::Clash(other) => {
-                            let keep = current.map_or_else(|| "Keep it free".to_owned(), |b| format!("Keep {}", b.text()));
+                            let keep = current.map_or_else(|| tr("Keep it free").to_owned(), |b| trf!("Keep {binding}", binding = b.text()));
                             asked.keep |= button(ui, "pref-shortcut-cancel", &keep);
-                            asked.take_over |= button(ui, "pref-shortcut-move", &format!("Use for {command}"));
-                            format!("{} already runs {}.", candidate.text(), other.command().label)
+                            asked.take_over |= button(ui, "pref-shortcut-move", &trf!("Use for {command}", command));
+                            trf!("{binding} already runs {command}.", binding = candidate.text(), command = tr(other.command().label))
                         }
                         Problem::Invalid(error) => {
-                            asked.keep |= button(ui, "pref-shortcut-cancel", "Cancel");
-                            asked.again |= button(ui, "pref-shortcut-again", "Record again");
+                            asked.keep |= button(ui, "pref-shortcut-cancel", tr("Cancel"));
+                            asked.again |= button(ui, "pref-shortcut-again", tr("Record again"));
                             error.clone()
                         }
                     };
@@ -560,6 +560,20 @@ fn problem_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn localized_shortcut_search_also_accepts_english_and_key_bindings() {
+        let command = Action::Open.command();
+        let bindings = Bindings::default();
+        let keys = bindings.label(command.action).to_lowercase();
+        for language in crate::i18n::Language::ALL {
+            crate::i18n::scoped(language, || {
+                for query in [&tr(command.label).to_lowercase()[..], "open repository", &keys] {
+                    assert!(listed(command, &bindings, query, None), "{language:?}: {query}");
+                }
+            });
+        }
+    }
+
     fn capture(state: &mut State, action: Action, index: usize, chord: &str) {
         state.record(action, index);
         state.capture(Binding::parse(chord).unwrap());

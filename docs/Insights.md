@@ -228,5 +228,5 @@ Files show `stats-refreshed`. MCP state reports `trends`, `comparison`, `coverag
 under `statistics.export` (a PR export also under `pulls.export`).
 Read counters and detail/export lifecycle state through
 `dialog.statistics.pulls` in localhost MCP. Tests use synthetic temporary repos and
-loopback APIs; they do not establish live-provider acceptance. The new labels use
-Rocket's English fallback where preview translations are not available yet.
+loopback APIs. Live providers require separate verification. Insights labels
+follow the interface language selected in Preferences.

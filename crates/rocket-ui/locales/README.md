@@ -19,7 +19,10 @@ text to its translation:
   `chrome` (sidebar, toolbar, status bar, branch switcher), `views` (Changes, Commits,
   Branches, Remotes and the welcome screen), `diff` (the diff view), `preferences`
   (Preferences, General, Appearance), `git-settings`, `terminal` and `commit-draft`
-  (the AI draft settings). Text more than one part shows goes in `common`.
+  (the AI draft settings). The command palette and native menus use `navigation`.
+  Repository screens use `repository-ui`, and Git dialogs use `git-dialogs`.
+  Operation messages live in `progress`, `outcomes` and `workflow-results`.
+  Text more than one part shows goes in `common`.
   A key appears in one file only. A new file is listed in `FILES` in i18n.rs.
 - **The key is the English exactly**, including its punctuation and any `…`. Reworded
   English in the code makes the old entry stale; the catalog test names it.
@@ -36,23 +39,18 @@ text to its translation:
   ```json
   "{n} files": { "one": "{n} файл", "few": "{n} файла", "many": "{n} файлов" }
   ```
-- **Every registered message needs a translation in every catalog**, including
-  preview languages. The catalog test rejects missing messages, empty values,
-  changed placeholders and missing plural forms. English remains the runtime
-  fallback for messages without a translation. All built-in catalogs are selectable
-  in Preferences → General → Languages; unfinished choices carry a Preview label.
-  Catalog completeness does not prove that every visible message is localized:
-  backend diagnostics and embedded guides retain their original text. Keep
-  `RELEASED` limited to reviewed, fully localized languages. The dropdown initially
-  shows the first supported system language (including previews), or English. An
-  explicit choice overrides detection and survives restart.
+- **Every registered message needs a translation in every catalog.** The catalog
+  test rejects missing, stale, duplicate or empty entries, incorrect placeholders
+  and missing plural forms. English remains the fallback for unknown messages.
+  The test only sees keys registered in code, so check the rendered UI as well.
+- **Preferences → General → Languages** lists all eleven supported languages by
+  their native names. Rocket uses the first supported system language or English
+  until the user makes a choice. That choice applies immediately and survives
+  restart. The pseudo-locale is only available for development.
 
-The screen-by-screen pass covers core views and advanced Git workflows, repository
-maps, hosting discussions, recovery, conflict proposals, Accounts, SSH keys,
-external tools, custom commands, Security, extensions and MCP settings. Catalog
-checks cover placeholders and plural forms; rendering and native acceptance cover
-representative screens. All ten languages remain Preview pending broader language
-and layout review. Swiss German inherits the German catalog.
+Rendering tests check translated labels and clipping at desktop and compact
+sizes. The native test in `tools/tests/test-mcp-language.cjs` exercises language
+switching, persistence and settings with a temporary repository and profile.
 
 Program names, paths, arguments, commit identities, repository contents and AI
 output-language values are data, and are not translated. Lower-level Git/provider

@@ -1,6 +1,7 @@
 //! Snapshot-only offline scanning. Repository files are data, never configuration.
 #[path = "npm_coverage.rs"]
 mod npm_coverage;
+use crate::i18n::{mark, tr};
 use super::limits::{Limits, MIB};
 use rocket_git::{CancellationToken, Error, OSV_VERSION, Result, osv_file_digest, run_offline_osv};
 use serde_json::{Value, json};
@@ -73,12 +74,29 @@ pub struct Input {
     pub ecosystem: String,
     pub bytes: Vec<u8>,
 }
+const SKIPPED_LINKS: &str = mark("Symbolic links and junctions were skipped; their dependencies are not covered.");
+const MANIFEST_ONLY: &str = mark("Manifest-only dependencies may omit resolved or indirect versions; no package manager was run.");
+const SKIPPED_MODULES: &str = mark("Symbolic links and submodule contents were skipped; their dependencies are not covered.");
+const PARENT_LOCK: &str = mark("Some manifests rely on an ancestor lockfile; verify that their packages belong to that workspace.");
+const MISSING_LOCK: &str = mark("Some dependency manifests have no matching supported lockfile; coverage may be incomplete.");
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Inventory {
     pub files: Vec<Input>,
     pub notes: Vec<String>,
 }
 impl Inventory {
+    /// Fingerprints keep the original coverage keys across language changes.
+    pub(super) fn report_notes(&self) -> Vec<String> {
+        let keys = [SKIPPED_LINKS, MANIFEST_ONLY, SKIPPED_MODULES, PARENT_LOCK, MISSING_LOCK];
+        self.notes
+            .iter()
+            .map(|note| {
+                keys.into_iter()
+                    .find(|key| *key == note.as_str())
+                    .map_or_else(|| note.clone(), |key| tr(key).to_owned())
+            })
+            .collect()
+    }
     pub fn ecosystems(&self) -> BTreeSet<String> {
         self.files.iter().map(|f| f.ecosystem.clone()).collect()
     }
@@ -92,6 +110,23 @@ impl Inventory {
         Ok(Fingerprint { files, notes: self.notes.clone() })
     }
 }
+#[cfg(test)]
+mod localization_tests {
+    use super::*;
+
+    #[test]
+    fn report_language_keeps_scan_fingerprints_and_diagnostics_stable() {
+        let inventory = Inventory { files: vec![], notes: vec![MISSING_LOCK.into(), "OSV diagnostic".into()] };
+        let original = inventory.fingerprint().unwrap();
+        crate::i18n::scoped(crate::i18n::Language::Japanese, || {
+            let notes = inventory.report_notes();
+            assert_ne!(notes[0], MISSING_LOCK);
+            assert_eq!(notes[1], "OSV diagnostic");
+            assert_eq!(inventory.fingerprint().unwrap(), original);
+        });
+    }
+}
+
 /// See [`Inventory::fingerprint`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fingerprint {
@@ -214,7 +249,7 @@ fn manifest_ecosystem(name: &str) -> Option<&'static str> {
 pub fn inventory(root: &Path, limits: &Limits, cancel: &CancellationToken) -> Result<Inventory> {
     if !root.is_absolute() {
         return Err(invalid(
-            "Open a local repository before scanning dependencies.",
+            tr("Open a local repository before scanning dependencies."),
         ));
     }
     let root = root
@@ -251,7 +286,7 @@ pub fn inventory(root: &Path, limits: &Limits, cancel: &CancellationToken) -> Re
             let metadata =
                 fs::symlink_metadata(&path).map_err(|e| io("inspect dependency file", e))?;
             if reparse(&metadata) {
-                notes.insert("Symbolic links and junctions were skipped; their dependencies are not covered.".into());
+                notes.insert(SKIPPED_LINKS.into());
                 continue;
             }
             if metadata.is_dir() {
@@ -319,7 +354,7 @@ pub fn inventory(root: &Path, limits: &Limits, cancel: &CancellationToken) -> Re
             return Err(invalid("Dependency files grew beyond the scan limit."));
         }
         if matches!(relative.file_name().and_then(|n| n.to_str()), Some("requirements.txt" | "go.mod")) {
-            notes.insert("Manifest-only dependencies may omit resolved or indirect versions; no package manager was run.".into());
+            notes.insert(MANIFEST_ONLY.into());
         }
         files.push(Input {
             path: relative,
@@ -369,7 +404,7 @@ pub fn committed_inventory(
                     continue;
                 }
                 TreeEntryKind::Symlink | TreeEntryKind::Submodule => {
-                    notes.insert("Symbolic links and submodule contents were skipped; their dependencies are not covered.".into());
+                    notes.insert(SKIPPED_MODULES.into());
                     continue;
                 }
                 TreeEntryKind::File | TreeEntryKind::Executable => {}
@@ -420,7 +455,7 @@ pub fn committed_inventory(
             )));
         }
         if matches!(relative.file_name().and_then(|n| n.to_str()), Some("requirements.txt" | "go.mod")) {
-            notes.insert("Manifest-only dependencies may omit resolved or indirect versions; no package manager was run.".into());
+            notes.insert(MANIFEST_ONLY.into());
         }
         files.push(Input {
             path: relative,
@@ -448,11 +483,7 @@ fn complete_inventory(
             let parent_lock = files.iter().any(|f| {
                 f.ecosystem == ecosystem && f.path.parent().is_some_and(|p| folder.starts_with(p))
             });
-            notes.insert(if parent_lock {
-                "Some manifests rely on an ancestor lockfile; verify that their packages belong to that workspace."
-            } else {
-                "Some dependency manifests have no matching supported lockfile; coverage may be incomplete."
-            }.into());
+            notes.insert(if parent_lock { PARENT_LOCK } else { MISSING_LOCK }.into());
         }
     }
     Inventory {
@@ -472,7 +503,7 @@ pub fn databases(
         // OSV 2.7 uses osv-scalibr, despite older documentation naming osv-scanner.
         let file = cache.join("osv-scalibr").join(ecosystem).join("all.zip");
         let metadata = fs::symlink_metadata(&file).map_err(|_| {
-            invalid("Advisory data is missing. Choose Update advisory data, then scan again.")
+            invalid(tr("Advisory data is missing. Choose Update advisory data, then scan again."))
         })?;
         if !metadata.is_file() || reparse(&metadata) || metadata.len() > DB_LIMIT {
             return Err(invalid(
@@ -569,7 +600,7 @@ pub fn scan(
     let cached = scan_inventory(inv, executable, cache, work, previous, force, cancel)?;
     // What OSV saw must still be there. Any other stop now (a file added past a limit,
     // one gone) means the files changed during the scan, not that a limit stopped it.
-    let changed = || invalid("Dependency files or advisory data changed during the scan. Scan again.");
+    let changed = || invalid(tr("Dependency files or advisory data changed during the scan. Scan again."));
     let again = match inventory(root, limits, cancel) {
         Ok(again) => again,
         Err(Error::Cancelled) => return Err(Error::Cancelled),
@@ -593,12 +624,12 @@ pub fn scan_inventory(
     npm_coverage::check(&inv, cancel)?;
     if inv.files.is_empty() {
         return Err(invalid(
-            "No supported dependency files found. This repository has not been scanned.",
+            tr("No supported dependency files found. This repository has not been scanned."),
         ));
     }
     if !executable.is_file() {
         return Err(invalid(
-            "OSV-Scanner is unavailable. Choose the reviewed scanner in Security settings.",
+            tr("OSV-Scanner is unavailable. Choose the reviewed scanner in Security settings."),
         ));
     }
     let ecosystems = inv.ecosystems();
@@ -630,7 +661,7 @@ pub fn scan_inventory(
             }
             _ => {
                 return Err(invalid(
-                    "OSV could not complete the offline scan. Check the dependency files and refresh advisory data.",
+                    tr("OSV could not complete the offline scan. Check the dependency files and refresh advisory data."),
                 ));
             }
         }
@@ -641,25 +672,25 @@ pub fn scan_inventory(
             ));
         }
         if output.diagnostics {
-            merge.note("OSV emitted diagnostics; this result may be incomplete. Raw diagnostic text is not logged.");
+            merge.note(tr("OSV emitted diagnostics; this result may be incomplete. Raw diagnostic text is not logged."));
         }
     }
     if without_packages == runs.len() {
         return Err(invalid(
-            "OSV found no package versions to check. Coverage is incomplete.",
+            tr("OSV found no package versions to check. Coverage is incomplete."),
         ));
     }
     let mut report = merge.finish(&inv)?;
     if databases(cache, &ecosystems, cancel)? != db {
         return Err(invalid(
-            "Dependency files or advisory data changed during the scan. Scan again.",
+            tr("Dependency files or advisory data changed during the scan. Scan again."),
         ));
     }
     report.checked = now();
     report.oldest_database = db.iter().map(|d| d.modified).min().unwrap_or(0);
     if report.checked.saturating_sub(report.oldest_database) > 7 * 86_400 {
         report.notes.push(
-            "Advisory data is more than seven days old. Update it to check for newer advisories."
+            tr("Advisory data is more than seven days old. Update it to check for newer advisories.")
                 .into(),
         );
     }
@@ -763,7 +794,7 @@ impl Merge {
                 packages: 0,
                 files: inv.files.len(),
                 findings: Vec::new(),
-                notes: inv.notes.clone(),
+                notes: inv.report_notes(),
                 checked: 0,
                 oldest_database: 0,
             },
@@ -779,13 +810,13 @@ impl Merge {
         let Self { mut report, sources } = self;
         if report.packages == 0 {
             return Err(invalid(
-                "No resolved packages were scanned; coverage is incomplete.",
+                tr("No resolved packages were scanned; coverage is incomplete."),
             ));
         }
         if sources.len() != inv.files.len() {
             report
                 .notes
-                .push("Some dependency files produced no inventory; coverage is incomplete.".into());
+                .push(tr("Some dependency files produced no inventory; coverage is incomplete.").into());
         }
         report.notes.sort();
         report.notes.dedup();
@@ -833,7 +864,7 @@ impl Merge {
                 if version.is_empty() || ecosystem.is_empty() {
                     report
                         .notes
-                        .push("Some package versions or ecosystems could not be identified.".into());
+                        .push(tr("Some package versions or ecosystems could not be identified.").into());
                 }
                 if p["vulnerabilities"].is_null() {
                     continue;
@@ -951,7 +982,7 @@ impl Merge {
                         summary: clean(
                             advisory["summary"]
                                 .as_str()
-                                .unwrap_or("Published security advisory"),
+                                .unwrap_or_else(|| tr("Published security advisory")),
                             600,
                         ),
                         fixed: fixed.into_iter().collect(),
@@ -974,7 +1005,7 @@ pub fn update(
 ) -> Result<()> {
     let allowed: BTreeSet<_> = FORMATS.iter().map(|(_, e)| *e).collect();
     if ecosystems.is_empty() || ecosystems.iter().any(|e| !allowed.contains(e.as_str())) {
-        return Err(invalid("No supported advisory ecosystem was selected."));
+        return Err(invalid(tr("No supported advisory ecosystem was selected.")));
     }
     let scratch = Scratch::new(work)?;
     let new_cache = scratch.path.join("download");
@@ -989,7 +1020,7 @@ pub fn update(
     let output = run_offline_osv(executable, &scratch.path, &new_cache, &[file], true, cancel)?;
     if !matches!(output.code, Some(0 | 1)) || output.diagnostics {
         return Err(invalid(
-            "Advisory download did not complete. Existing data was preserved.",
+            tr("Advisory download did not complete. Existing data was preserved."),
         ));
     }
     let mut checked = Vec::new();

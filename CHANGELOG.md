@@ -12,6 +12,10 @@ keep detailed test evidence in `VALIDATION.md`.
 
 ## Unreleased
 
+- All eleven interface languages are now supported. Translations now cover the
+  Setup Guide, repository management, Git dialogs and results, command palette,
+  shortcuts and settings. Language names in Preferences no longer carry a
+  Preview label.
 - Secret protection checks outgoing branch and tag names and GitHub publication
   details. It recognizes more PostgreSQL, HTTP, Stripe and AI credentials,
   including values split across lines in configuration files. GitHub tokens

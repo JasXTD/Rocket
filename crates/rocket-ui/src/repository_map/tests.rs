@@ -2089,6 +2089,39 @@ fn code_map_captions_follow_the_language_without_moving_cards() {
 }
 
 #[test]
+fn translated_code_legend_stays_clear_of_the_zoom_controls() {
+    let ctx = Context::default();
+    crate::style::install(&ctx);
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::scoped(language, || {
+            ctx.set_fonts(crate::fonts::definitions());
+            let hint = tr("Arrows point to what is used · numbers count the files using it");
+            for files in [&["app.rs"][..], &["app.rs", "tests/main.rs", "README.md", "settings.json"]] {
+                let mut page = code_page(files, &[]);
+                page.rebuild();
+                for width in [704., 560., 1200.] {
+                    let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, 400.));
+                    let mut controls = HashMap::new();
+                    let output = ctx.run_ui(RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+                        controls.clear();
+                        code_map::canvas(ui, &mut page, rect, false, &mut Vec::new(), &mut controls);
+                    });
+                    let zoom = controls["map-zoom-out"].rect;
+                    let label = output.shapes.iter().find_map(|s| match &s.shape {
+                        Shape::Text(t) if t.galley.text() == hint => Some(t),
+                        _ => None,
+                    }).unwrap_or_else(|| panic!("{language:?} at {width}: missing code map legend"));
+                    let bounds = label.visual_bounding_rect();
+                    assert!(!label.galley.elided && rect.contains_rect(bounds) && bounds.right() < zoom.left(),
+                        "{language:?} at {width}: legend {bounds:?}, zoom {zoom:?}");
+                    output.drop_without_applying_deltas();
+                }
+            }
+        });
+    }
+}
+
+#[test]
 fn code_map_canvas_registers_its_cards_inside_the_map_and_none_when_covered() {
     let ctx = Context::default();
     crate::style::install(&ctx);

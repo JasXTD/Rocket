@@ -2,15 +2,19 @@
 use crate::{
     app::Rocket,
     backend::{Backend, user_error},
+    i18n::{mark, tr},
 };
 use eframe::egui::*;
 use rocket_git::*;
+
+const COPIED: &str = mark("Link copied.");
+
 pub struct State {
     pub commit: ObjectId,
     pub links: Vec<CommitBrowserLink>,
     pub selected: Option<usize>,
     pub error: Option<String>,
-    pub notice: Option<String>,
+    pub notice: Option<&'static str>,
     pub custom: bool,
     pub provider: ForgeProvider,
     pub server: String,
@@ -95,7 +99,7 @@ impl Rocket {
                         s.options_open = true;
                     }
                 }
-                Err(Error::Cancelled) => s.notice = Some("Link read cancelled.".into()),
+                Err(Error::Cancelled) => s.notice = Some(mark("Link read cancelled.")),
                 Err(e) => s.error = Some(user_error(&e)),
             }
         }
@@ -122,11 +126,11 @@ impl Rocket {
                         ui.vertical(|ui| {
                             ui.set_width((width - 50.0).max(110.0));
                             ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.label(RichText::new("Commit link").font(semibold(18.0)));
-                            pages::note(ui, "Copy a link or open this commit on your host.");
+                            ui.label(RichText::new(tr("Commit link")).font(semibold(18.0)));
+                            pages::note(ui, tr("Copy a link or open this commit on your host."));
                         });
                     });
-                    let x = crate::chrome::icon_button(ui, Icon::Close, true, false, 28.0).on_hover_text("Close (Esc)");
+                    let x = crate::chrome::icon_button(ui, Icon::Close, true, false, 28.0).on_hover_text(tr("Close (Esc)"));
                     widgets.insert("commit-link-close".into(), (&x).into());
                     close |= x.clicked();
                 });
@@ -141,7 +145,7 @@ impl Rocket {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 12.0;
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Commit").size(12.0).color(MUTED()));
+                    ui.label(RichText::new(tr("Commit")).size(12.0).color(MUTED()));
                     let id = s.commit.as_str();
                     ui.label(RichText::new(id.get(..12).unwrap_or(id)).monospace().size(12.0).background_color(RAISED()))
                         .on_hover_text(id);
@@ -150,17 +154,17 @@ impl Rocket {
                     pages::well(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(RichText::new("Reading repository remotes").size(12.5).color(MUTED()));
-                            let r = pages::ghost(ui, true, "Stop");
+                            ui.label(RichText::new(tr("Reading repository remotes")).size(12.5).color(MUTED()));
+                            let r = pages::ghost(ui, true, tr("Stop"));
                             pages::control(widgets, "commit-link-cancel", &r, ui.clip_rect());
                             if r.clicked() {
                                 s.task = None;
-                                s.notice = Some("Link read cancelled. Refresh links to try again.".into());
+                                s.notice = Some(mark("Link read cancelled. Refresh links to try again."));
                             }
                         });
                     });
                 } else if !s.links.is_empty() {
-                    pages::caption(ui, if s.links.len() == 1 { "Remote" } else { "Choose a remote" });
+                    pages::caption(ui, if s.links.len() == 1 { tr("Remote") } else { tr("Choose a remote") });
                     ui.scope(|ui| {
                         ui.spacing_mut().item_spacing.y = 6.0;
                         for (i, link) in s.links.iter().enumerate() {
@@ -184,43 +188,43 @@ impl Rocket {
                     });
                 } else {
                     pages::well(ui, |ui| {
-                        ui.label(RichText::new("No link available").font(semibold(13.0)));
-                        pages::note(ui, "Choose a hosted remote or configure a custom server in Link options.");
+                        ui.label(RichText::new(tr("No link available")).font(semibold(13.0)));
+                        pages::note(ui, tr("Choose a hosted remote or configure a custom server in Link options."));
                     });
                 }
                 pages::well(ui, |ui| {
-                    pages::caption(ui, "Link preview");
+                    pages::caption(ui, tr("Link preview"));
                     if let Some(link) = s.selected.and_then(|i| s.links.get(i)) {
                         ui.add(Label::new(RichText::new(&link.url).monospace().size(12.0)).wrap());
                     } else {
-                        pages::note(ui, if s.running() { "The link will appear when the read finishes." }
-                            else if s.links.is_empty() { "Refresh links after choosing your remote settings." }
-                            else { "Select a remote above to preview its link." });
+                        pages::note(ui, if s.running() { tr("The link will appear when the read finishes.") }
+                            else if s.links.is_empty() { tr("Refresh links after choosing your remote settings.") }
+                            else { tr("Select a remote above to preview its link.") });
                     }
-                    pages::note(ui, "The link uses this exact commit. It may not be on the remote yet.");
+                    pages::note(ui, tr("The link uses this exact commit. It may not be on the remote yet."));
                 });
                 if let Some(error) = &s.error {
                     pages::callout(ui, RED(), error);
                 }
-                if let Some(notice) = &s.notice {
-                    ui.add(Label::new(RichText::new(notice).size(12.0)
-                        .color(if notice.starts_with("Link copied") { GREEN() } else { MUTED() })).wrap());
+                if let Some(notice) = s.notice {
+                    ui.add(Label::new(RichText::new(tr(notice)).size(12.0)
+                        .color(if notice == COPIED { GREEN() } else { MUTED() })).wrap());
                 }
                 ui.separator();
-                let toggle = pages::tool(ui, if s.options_open { Icon::Chevron } else { Icon::ChevronRight }, "Link options", true);
+                let toggle = pages::tool(ui, if s.options_open { Icon::Chevron } else { Icon::ChevronRight }, tr("Link options"), true);
                 pages::control(widgets, "commit-link-options", &toggle, ui.clip_rect());
                 if toggle.clicked() { s.options_open = !s.options_open; }
                 let mut changed = false;
                 if s.options_open {
-                    ui.label(RichText::new("Remote name").size(12.0).color(MUTED()));
-                    let r = ui.add(TextEdit::singleline(&mut s.remote).hint_text("All remotes").desired_width(f32::INFINITY));
+                    ui.label(RichText::new(tr("Remote name")).size(12.0).color(MUTED()));
+                    let r = ui.add(TextEdit::singleline(&mut s.remote).hint_text(tr("All remotes")).desired_width(f32::INFINITY));
                     pages::control(widgets, "commit-link-name", &r, ui.clip_rect());
                     changed |= r.changed();
-                    let custom = ui.add(checkbox(&mut s.custom, "Use a custom hosting server"));
+                    let custom = ui.add(checkbox(&mut s.custom, tr("Use a custom hosting server")));
                     pages::control(widgets, "commit-link-custom", &custom, ui.clip_rect());
                     changed |= custom.changed();
                     if s.custom {
-                        ui.label(RichText::new("Provider").size(12.0).color(MUTED()));
+                        ui.label(RichText::new(tr("Provider")).size(12.0).color(MUTED()));
                         let before = s.provider;
                         let provider = ComboBox::from_id_salt("commit-link-provider").width(ui.available_width()).selected_text(s.provider.label()).show_ui(ui, |ui| {
                             for p in ForgeProvider::ALL {
@@ -230,13 +234,13 @@ impl Rocket {
                         });
                         pages::control(widgets, "commit-link-provider", &provider.response, ui.clip_rect());
                         changed |= before != s.provider;
-                        ui.label(RichText::new("Server address").size(12.0).color(MUTED()));
+                        ui.label(RichText::new(tr("Server address")).size(12.0).color(MUTED()));
                         let server = ui.add(TextEdit::singleline(&mut s.server).hint_text("https://git.example.com").desired_width(f32::INFINITY));
                         pages::control(widgets, "commit-link-server", &server, ui.clip_rect());
                         changed |= server.changed();
-                        pages::note(ui, "Use the HTTPS server address, including any context path. No sign-in is needed to create a link.");
+                        pages::note(ui, tr("Use the HTTPS server address, including any context path. No sign-in is needed to create a link."));
                     }
-                    let r = pages::tool(ui, Icon::Refresh, "Refresh links", !s.running());
+                    let r = pages::tool(ui, Icon::Refresh, tr("Refresh links"), !s.running());
                     pages::control(widgets, "commit-link-refresh", &r, ui.clip_rect());
                     refresh = r.clicked();
                 }
@@ -245,7 +249,7 @@ impl Rocket {
                     s.links.clear();
                     s.selected = None;
                     s.error = None;
-                    s.notice = Some("Settings changed. Refresh links to update the preview.".into());
+                    s.notice = Some(mark("Settings changed. Refresh links to update the preview."));
                 }
             });
             });
@@ -265,10 +269,10 @@ impl Rocket {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let link = (!s.running()).then(|| s.selected.and_then(|i| s.links.get(i))).flatten();
-                    let browse = pages::primary(ui, link.is_some(), "Open in browser");
+                    let browse = pages::primary(ui, link.is_some(), tr("Open in browser"));
                     widgets.insert("commit-link-open".into(), (&browse).into());
                     if browse.clicked() { open = link.map(|l| l.url.clone()); }
-                    let copy = ui.add_enabled(link.is_some(), Button::new("Copy link"));
+                    let copy = ui.add_enabled(link.is_some(), Button::new(tr("Copy link")));
                     widgets.insert("commit-link-copy".into(), (&copy).into());
                     if copy.clicked() && let Some(link) = link {
                         ctx.copy_text(link.url.clone());
@@ -278,7 +282,7 @@ impl Rocket {
             });
         });
         if copied {
-            s.notice = Some("Link copied.".into());
+            s.notice = Some(COPIED);
         }
         if let Some(url) = open {
             // Only URLs built from ForgeConfig + validated path + ObjectId reach here.

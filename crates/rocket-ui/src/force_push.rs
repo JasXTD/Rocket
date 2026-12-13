@@ -2,6 +2,7 @@
 use crate::{
     app::*,
     backend::{Action, Outcome, user_error},
+    i18n::{mark, tr, trf, trn},
     pages::{self, control},
     style::*,
 };
@@ -112,8 +113,8 @@ impl Rocket {
             "rocket-force-push",
             pages::ReviewHeader {
                 image: Icon::Push,
-                title: "Review force-with-lease",
-                subtitle: "Replace one remote branch only if it still points to the commit you reviewed.",
+                title: tr("Review force-with-lease"),
+                subtitle: tr("Replace one remote branch only if it still points to the commit you reviewed."),
                 danger: true,
             },
             &mut self.frame_widgets,
@@ -123,34 +124,31 @@ impl Rocket {
                 pages::Part::Body => {
                     pages::field(
                         ui,
-                        "Remote",
+                        tr("Remote"),
                         &d.remotes.get(d.remote).map_or_else(
-                            || "No remote".into(),
+                            || tr("No remote").into(),
                             |r| String::from_utf8_lossy(r).into_owned(),
                         ),
                         false,
                     );
                     pages::field(
                         ui,
-                        "Local branch",
+                        tr("Local branch"),
                         &String::from_utf8_lossy(&d.branch),
                         false,
                     );
-                    pages::field(ui, "Remote branch", &d.second, false);
+                    pages::field(ui, tr("Remote branch"), &d.second, false);
                     if let Some(p) = &s.preview {
-                        pages::field(ui, "Push destination", &p.destination_display(), false);
-                        pages::field(ui, "Expected tip", p.expected().as_str(), true);
-                        pages::field(ui, "Replacement tip", p.source().as_str(), true);
+                        pages::field(ui, tr("Push destination"), &p.destination_display(), false);
+                        pages::field(ui, tr("Expected tip"), p.expected().as_str(), true);
+                        pages::field(ui, tr("Replacement tip"), p.source().as_str(), true);
                         if p.can_apply() {
                             pages::callout(
                                 ui,
                                 AMBER(),
-                                &format!(
-                                    "{} remote commit(s) will no longer be reachable from this branch.",
-                                    p.removed_count()
-                                ),
+                                &trn!(p.removed_count(), "{n} remote commit will no longer be reachable from this branch.", "{n} remote commits will no longer be reachable from this branch."),
                             );
-                            ui.label("Type the exact remote branch name to confirm");
+                            ui.label(tr("Type the exact remote branch name to confirm"));
                             let r = ui.add_enabled(
                                 !busy,
                                 TextEdit::singleline(&mut s.confirmation)
@@ -159,20 +157,20 @@ impl Rocket {
                             );
                             control(widgets, "push-lease-confirm", &r, ui.clip_rect());
                         } else {
-                            pages::callout(ui, BLUE(), ForcePushFailure::NoReplacement.guidance());
+                            pages::callout(ui, BLUE(), tr(ForcePushFailure::NoReplacement.guidance()));
                         }
                         commit_list(
                             ui,
-                            "Removed from this branch",
+                            tr("Removed from this branch"),
                             p.removed_count(),
                             p.removed(),
                             AMBER(),
                         );
-                        commit_list(ui, "Added to this branch", p.added_count(), p.added(), BLUE());
+                        commit_list(ui, tr("Added to this branch"), p.added_count(), p.added(), BLUE());
                     }
                     // The push itself shows its progress in the footer.
                     if busy && !s.applying {
-                        pages::waiting(ui, "Reading the remote tip and comparing commits…");
+                        pages::waiting(ui, tr("Reading the remote tip and comparing commits…"));
                     }
                     if let Some(message) = &s.notice {
                         pages::callout(ui, BLUE(), message);
@@ -190,19 +188,19 @@ impl Rocket {
                     });
                     let r = ui.add_enabled(
                         idle && !busy && writable && confirmed,
-                        Button::new(RichText::new("Push with lease").color(AMBER())),
+                        Button::new(RichText::new(tr("Push with lease")).color(AMBER())),
                     );
                     control(widgets, "dialog-submit", &r, ui.clip_rect());
                     apply = r.clicked();
-                    let r = ui.add_enabled(idle && !busy && writable, Button::new("Review remote"));
+                    let r = ui.add_enabled(idle && !busy && writable, Button::new(tr("Review remote")));
                     control(widgets, "push-lease-review", &r, ui.clip_rect());
                     review = r.clicked();
                     if busy {
-                        let r = ui.add_enabled(cancel_enabled, Button::new("Stop"));
+                        let r = ui.add_enabled(cancel_enabled, Button::new(tr("Stop")));
                         control(widgets, "push-lease-cancel", &r, ui.clip_rect());
                         cancel = r.clicked();
                     }
-                    let r = ui.add_enabled(!busy, Button::new("Back to Push"));
+                    let r = ui.add_enabled(!busy, Button::new(tr("Back to Push")));
                     control(widgets, "push-lease-back", &r, ui.clip_rect());
                     back = r.clicked();
                 }
@@ -217,7 +215,7 @@ impl Rocket {
                 s.task = None;
                 s.preview = None;
                 s.confirmation.clear();
-                s.notice = Some("Review cancelled. No push started.".into());
+                s.notice = Some(tr("Review cancelled. No push started.").into());
             }
         }
         let action = if apply {
@@ -249,7 +247,7 @@ impl Rocket {
                 s.preview = None;
                 s.confirmation.clear();
                 d.error = Some(
-                    "Could not start. Wait for repository tasks to finish, then review again."
+                    tr("Could not start. Wait for repository tasks to finish, then review again.")
                         .into(),
                 );
             }
@@ -259,7 +257,7 @@ impl Rocket {
 fn commit_list(ui: &mut Ui, title: &str, count: u64, commits: &[Commit], color: Color32) {
     pages::caption(ui, &format!("{title} · {count}"));
     if count == 0 {
-        pages::note(ui, "None.");
+        pages::note(ui, tr("None."));
         return;
     }
     pages::well(ui, |ui| {
@@ -276,11 +274,13 @@ fn commit_list(ui: &mut Ui, title: &str, count: u64, commits: &[Commit], color: 
         if count > commits.len() as u64 {
             pages::note(
                 ui,
-                &format!(
-                    "Showing the first {} of {count} commits. Inspect the full branch history before proceeding.",
-                    commits.len()
-                ),
+                &trf!("Showing the first {shown} of {count} commits. Inspect the full branch history before proceeding.", shown = commits.len(), count),
             );
         }
     });
 }
+
+// Display strings supplied by rocket-git. Protocol codes and raw Git data stay unchanged.
+const _: &[&str] = &[
+    mark("No remote commits would be removed from this branch. Use ordinary Push for an up-to-date or fast-forward update."),
+];

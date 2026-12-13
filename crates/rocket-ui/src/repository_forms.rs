@@ -2,6 +2,7 @@
 //! you type, so the primary button turns on only for a folder Rocket will use; the
 //! checks are the ones creating and cloning run, without writing anything.
 use crate::{
+    i18n::{tr, trf, trn},
     app::*,
     backend::user_error,
     folder_browser::{self, PickTarget},
@@ -130,7 +131,7 @@ impl Form {
         // The MCP test host keeps a window's folders inside its test folder.
         if scope.is_some_and(|s| !folder_browser::inside(&path, s)) {
             let status =
-                Status::Refused("Choose a folder inside the test repositories folder.".into());
+                Status::Refused(tr("Choose a folder inside the test repositories folder.").into());
             self.checked = Some((path, status.clone()));
             self.wanted = None;
             self.task = None;
@@ -259,13 +260,13 @@ impl Rocket {
                 ctx,
                 "rocket-clone",
                 Icon::Fetch,
-                "Clone repository",
-                "Download a repository into a new folder.",
+                tr("Clone repository"),
+                tr("Download a repository into a new folder."),
                 widgets,
                 |ui, part, widgets| match part {
                     Part::Body => clone_body(ui, first, connection, form, backend, destination.as_deref(), status.as_ref(), widgets, &mut next),
-                    Part::Hint => shortcut_hint(ui, "to clone"),
-                    Part::Buttons => buttons(ui, ready, "Clone", widgets, &mut next),
+                    Part::Hint => shortcut_hint(ui, tr("to clone")),
+                    Part::Buttons => buttons(ui, ready, tr("Clone"), widgets, &mut next),
                     Part::Close(clicked) => {
                         if clicked {
                             next = Next::Close;
@@ -291,13 +292,13 @@ impl Rocket {
                 ctx,
                 "rocket-new-repository",
                 Icon::Plus,
-                "New repository",
-                "Start tracking a new or existing project with Git.",
+                tr("New repository"),
+                tr("Start tracking a new or existing project with Git."),
                 widgets,
                 |ui, part, widgets| match part {
                     Part::Body => init_body(ui, first, second, status.as_ref(), checking, at_source, widgets, &mut next),
-                    Part::Hint => shortcut_hint(ui, "to create"),
-                    Part::Buttons => buttons(ui, ready, "Create repository", widgets, &mut next),
+                    Part::Hint => shortcut_hint(ui, tr("to create")),
+                    Part::Buttons => buttons(ui, ready, tr("Create repository"), widgets, &mut next),
                     Part::Close(clicked) => {
                         if clicked {
                             next = Next::Close;
@@ -373,7 +374,7 @@ impl Rocket {
             .write
             .as_ref()
             .filter(|w| w.label == "keep-preview" && self.keeping_preview == Some(id))
-            .map(|w| (w.progress.clone(), w.fraction, w.cancelling));
+            .map(|w| (w.keep_stage, w.progress.clone(), w.fraction, w.cancelling));
         let idle = self.write.is_none() && !self.quitting;
         let scope = self.browse_root.clone();
         let widgets = &mut self.frame_widgets;
@@ -393,41 +394,41 @@ impl Rocket {
         let failed = running.is_none() && error.is_some();
         let short = name.rsplit('/').next().unwrap_or(&name).to_owned();
         let (title, subtitle) = if running.is_some() {
-            (format!("Keeping {short}"), destination.as_deref().map_or_else(String::new, crate::views::display_path))
+            (trf!("Keeping {short}", short), destination.as_deref().map_or_else(String::new, crate::views::display_path))
         } else {
-            ("Keep repository".to_owned(), format!("Make a normal clone of {name} in a folder you choose."))
+            (tr("Keep repository").to_owned(), trf!("Make a normal clone of {name} in a folder you choose.", name))
         };
         let response = form_modal(ctx, "rocket-keep-preview", Icon::Bookmark, &title, &subtitle, widgets, |ui, part, widgets| match part {
             Part::Body => match &running {
-                Some((progress, fraction, _)) => keep_progress(ui, progress, *fraction, destination.as_deref()),
+                Some((stage, progress, fraction, _)) => keep_progress(ui, *stage, progress, *fraction, destination.as_deref()),
                 None if failed => {
                     let error = error.as_deref().unwrap_or_default().trim_end_matches('.');
-                    pages::callout(ui, RED(), &format!("{error}. The preview is unchanged."));
+                    pages::callout(ui, RED(), &trf!("{error}. The preview is unchanged.", error));
                 }
                 None => {
                     destination_fields(ui, form, destination.as_deref(), status.as_ref(), widgets, &mut next);
                     ui.add_space(4.0);
                     let note = match estimate {
-                        Some(bytes) => format!("Downloads the rest of the file history first · about {}", crate::explore::size(bytes)),
-                        None => "Downloads the rest of the file history first".to_owned(),
+                        Some(bytes) => trf!("Downloads the rest of the file history first · about {size}", size = crate::explore::size(bytes)),
+                        None => tr("Downloads the rest of the file history first").to_owned(),
                     };
                     ui.label(RichText::new(note).size(12.5).color(MUTED()));
                 }
             },
             Part::Hint => {
                 if running.is_none() && !failed {
-                    shortcut_hint(ui, "to keep");
+                    shortcut_hint(ui, tr("to keep"));
                 }
             }
             Part::Buttons => match &running {
-                Some((_, _, cancelling)) => {
-                    let stop = ui.add_enabled(!cancelling, Button::new(if *cancelling { "Stopping" } else { "Stop" }));
+                Some((_, _, _, cancelling)) => {
+                    let stop = ui.add_enabled(!cancelling, Button::new(if *cancelling { tr("Stopping") } else { tr("Stop") }));
                     pages::control(widgets, "dialog-stop", &stop, ui.clip_rect());
                     if stop.clicked() {
                         next = Next::Stop;
                     }
                 }
-                None => buttons(ui, ready, if failed { "Try again" } else { "Keep" }, widgets, &mut next),
+                None => buttons(ui, ready, if failed { tr("Try again") } else { tr("Keep") }, widgets, &mut next),
             },
             Part::Close(clicked) => {
                 if clicked && running.is_none() {
@@ -527,13 +528,14 @@ fn clone_body(
     widgets: &mut HashMap<String, UiControl>,
     next: &mut Next,
 ) {
-    caption(ui, "Source");
+    caption(ui, tr("Source"));
     ui.horizontal(|ui| {
+        let test_width = pages::button_width(ui, tr("Test connection"), 116.0);
         let edit = ui.add(
             TextEdit::singleline(source)
                 .hint_text("https://github.com/owner/repository.git")
                 .font(TextStyle::Monospace)
-                .desired_width((ui.available_width() - 132.0).max(120.0)),
+                .desired_width((ui.available_width() - test_width - 16.0).max(120.0)),
         );
         pages::control(widgets, "dialog-clone-source", &edit, ui.clip_rect());
         let target = (!source.trim().is_empty()).then(|| source.trim().to_owned());
@@ -542,12 +544,12 @@ fn clone_body(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(
-            RichText::new("HTTPS URL, SSH address or a local repository folder ·")
+            RichText::new(tr("HTTPS URL, SSH address or a local repository folder ·"))
                 .size(12.0)
                 .color(HINT()),
         );
         let choose = ui.add(
-            Button::new(RichText::new("Choose a folder").size(12.0).color(BLUE())).frame(false),
+            Button::new(RichText::new(tr("Choose a folder")).size(12.0).color(BLUE())).frame(false),
         );
         pages::control(widgets, "dialog-clone-choose-source", &choose, ui.clip_rect());
         if choose.clicked() {
@@ -559,6 +561,12 @@ fn clone_body(
     destination_fields(ui, form, destination, status, widgets, next);
 }
 
+/// Reserve the icon and padding of pages::tool plus the gap between field and button.
+fn browse_width(ui: &Ui) -> f32 {
+    let text = ui.painter().layout_no_wrap(tr("Browse").into(), FontId::proportional(12.5), TEXT());
+    text.size().x.ceil() + 38.0 + ui.spacing().item_spacing.x + 8.0
+}
+
 /// Parent folder and name with the "Clones into" check, shared by Clone and Keep.
 fn destination_fields(
     ui: &mut Ui,
@@ -568,23 +576,23 @@ fn destination_fields(
     widgets: &mut HashMap<String, UiControl>,
     next: &mut Next,
 ) {
-    caption(ui, "Destination");
+    caption(ui, tr("Destination"));
     let gap = 10.0;
     let width = ui.available_width();
     let left = ((width - gap) * 0.62).floor();
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         ui.allocate_ui_with_layout(vec2(left, 56.0), Layout::top_down(Align::Min), |ui| {
-            ui.label(RichText::new("Parent folder").size(12.0).color(MUTED()));
+            ui.label(RichText::new(tr("Parent folder")).size(12.0).color(MUTED()));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let edit = ui.add(
                     TextEdit::singleline(&mut form.parent)
                         .font(TextStyle::Monospace)
-                        .desired_width((ui.available_width() - 84.0).max(80.0)),
+                        .desired_width((ui.available_width() - browse_width(ui)).max(80.0)),
                 );
                 pages::control(widgets, "dialog-clone-parent", &edit, ui.clip_rect());
-                let browse = pages::tool(ui, Icon::Folder, "Browse", true);
+                let browse = pages::tool(ui, Icon::Folder, tr("Browse"), true);
                 pages::control(widgets, "dialog-clone-browse", &browse, ui.clip_rect());
                 if browse.clicked() {
                     *next = Next::Browse(PickTarget::CloneParent);
@@ -595,7 +603,7 @@ fn destination_fields(
             vec2(ui.available_width(), 56.0),
             Layout::top_down(Align::Min),
             |ui| {
-                ui.label(RichText::new("Folder name").size(12.0).color(MUTED()));
+                ui.label(RichText::new(tr("Folder name")).size(12.0).color(MUTED()));
                 // A row like the parent folder's, so both fields line up.
                 let edit = ui
                     .horizontal(|ui| {
@@ -614,23 +622,23 @@ fn destination_fields(
         );
     });
     let (label, color, note) = match status {
-        _ if destination.is_none() => ("Name needed", AMBER(), None),
-        None => ("Checking", MUTED(), None),
-        Some(Status::New) => ("New folder", GREEN(), None),
+        _ if destination.is_none() => (tr("Name needed"), AMBER(), None),
+        None => (tr("Checking"), MUTED(), None),
+        Some(Status::New) => (tr("New folder"), GREEN(), None),
         Some(Status::Exists) => (
-            "Already exists",
+            tr("Already exists"),
             RED(),
-            Some("Rocket clones only into a new folder. Choose another name."),
+            Some(tr("Rocket clones only into a new folder. Choose another name.")),
         ),
-        Some(Status::MissingParent) => ("Parent not found", AMBER(), Some("The parent folder must exist.")),
-        Some(Status::Refused(text)) => ("Not allowed", RED(), Some(text.as_str())),
-        Some(_) => ("Not allowed", RED(), None),
+        Some(Status::MissingParent) => (tr("Parent not found"), AMBER(), Some(tr("The parent folder must exist."))),
+        Some(Status::Refused(text)) => (tr("Not allowed"), RED(), Some(text.as_str())),
+        Some(_) => (tr("Not allowed"), RED(), None),
     };
     card(ui, |ui| {
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
             icon(ui.painter(), rect, Icon::Folder, color);
-            ui.label(RichText::new("Clones into").size(12.0).color(HINT()));
+            ui.label(RichText::new(tr("Clones into")).size(12.0).color(HINT()));
             let pill = ui
                 .painter()
                 .layout_no_wrap(label.into(), semibold(11.5), color)
@@ -639,7 +647,7 @@ fn destination_fields(
                 + 26.0;
             let room = (ui.available_width() - pill).max(40.0);
             let path = destination.map_or_else(
-                || "Choose a parent folder and a name".to_owned(),
+                || tr("Choose a parent folder and a name").to_owned(),
                 |p| fit_path(ui, &crate::views::display_path(p), room - 8.0),
             );
             ui.allocate_ui_with_layout(
@@ -673,17 +681,17 @@ fn init_body(
     widgets: &mut HashMap<String, UiControl>,
     next: &mut Next,
 ) {
-    caption(ui, "Project folder");
+    caption(ui, tr("Project folder"));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let edit = ui.add(
             TextEdit::singleline(folder)
                 .hint_text("C:\\Projects\\my-project")
                 .font(TextStyle::Monospace)
-                .desired_width((ui.available_width() - 84.0).max(120.0)),
+                .desired_width((ui.available_width() - browse_width(ui)).max(120.0)),
         );
         pages::control(widgets, "dialog-init-path", &edit, ui.clip_rect());
-        let browse = pages::tool(ui, Icon::Folder, "Browse", true);
+        let browse = pages::tool(ui, Icon::Folder, tr("Browse"), true);
         pages::control(widgets, "dialog-init-browse", &browse, ui.clip_rect());
         if browse.clicked() {
             *next = Next::Browse(PickTarget::InitFolder);
@@ -691,29 +699,28 @@ fn init_body(
     });
     let existing;
     let (image, color, title, text) = match status {
-        _ if folder.trim().is_empty() => (Icon::Folder, MUTED(), "Choose a project folder", "Type a path or use Browse."),
-        _ if at_source => (Icon::Folder, MUTED(), "Add the project's folder name", ""),
-        None if checking => (Icon::Folder, MUTED(), "Checking the folder", ""),
-        None => (Icon::Folder, MUTED(), "Choose a project folder", "Type a path or use Browse."),
-        Some(Status::New) => (Icon::Plus, GREEN(), "New folder", "Rocket creates it, then starts tracking it with Git."),
+        _ if folder.trim().is_empty() => (Icon::Folder, MUTED(), tr("Choose a project folder"), tr("Type a path or use Browse.")),
+        _ if at_source => (Icon::Folder, MUTED(), tr("Add the project's folder name"), ""),
+        None if checking => (Icon::Folder, MUTED(), tr("Checking the folder"), ""),
+        None => (Icon::Folder, MUTED(), tr("Choose a project folder"), tr("Type a path or use Browse.")),
+        Some(Status::New) => (Icon::Plus, GREEN(), tr("New folder"), tr("Rocket creates it, then starts tracking it with Git.")),
         Some(Status::Existing(entries)) => {
             existing = match *entries {
-                0 => "Empty folder".to_owned(),
-                1 => "Existing folder · 1 item".to_owned(),
-                n if n >= INIT_ENTRY_LIMIT => format!("Existing folder · {INIT_ENTRY_LIMIT}+ items"),
-                n => format!("Existing folder · {n} items"),
+                0 => tr("Empty folder").to_owned(),
+                n if n >= INIT_ENTRY_LIMIT => trf!("Existing folder · {INIT_ENTRY_LIMIT}+ items", INIT_ENTRY_LIMIT),
+                n => trn!(n, "Existing folder · {n} item", "Existing folder · {n} items"),
             };
-            (Icon::Folder, BLUE(), existing.as_str(), "Your files stay as they are. Nothing is staged or committed.")
+            (Icon::Folder, BLUE(), existing.as_str(), tr("Your files stay as they are. Nothing is staged or committed."))
         }
         Some(Status::Repository(_)) => (
             Icon::Branch,
             RED(),
-            "Already a Git repository",
-            "Repositories, and folders inside one, cannot be created again.",
+            tr("Already a Git repository"),
+            tr("Repositories, and folders inside one, cannot be created again."),
         ),
-        Some(Status::MissingParent) => (Icon::Warning, AMBER(), "Parent folder not found", "Choose a folder whose parent exists."),
-        Some(Status::Refused(reason)) => (Icon::Warning, RED(), "This folder cannot be used", reason.as_str()),
-        Some(Status::Exists) => (Icon::Warning, RED(), "This folder cannot be used", ""),
+        Some(Status::MissingParent) => (Icon::Warning, AMBER(), tr("Parent folder not found"), tr("Choose a folder whose parent exists.")),
+        Some(Status::Refused(reason)) => (Icon::Warning, RED(), tr("This folder cannot be used"), reason.as_str()),
+        Some(Status::Exists) => (Icon::Warning, RED(), tr("This folder cannot be used"), ""),
     };
     card(ui, |ui| {
         ui.horizontal_top(|ui| {
@@ -723,7 +730,9 @@ fn init_body(
                 Some(Status::Repository(root)) => Some(root.clone()),
                 _ => None,
             };
-            let text_width = ui.available_width() - if open.is_some() { 84.0 } else { 0.0 };
+            let text_width = ui.available_width() - if open.is_some() {
+                pages::button_width(ui, tr("Open it"), 76.0) + ui.spacing().item_spacing.x
+            } else { 0.0 };
             ui.vertical(|ui| {
                 ui.set_max_width(text_width);
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -734,7 +743,7 @@ fn init_body(
             });
             if let Some(root) = open {
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    let r = ui.button("Open it").on_hover_text(crate::views::display_path(&root));
+                    let r = ui.button(tr("Open it")).on_hover_text(crate::views::display_path(&root));
                     pages::control(widgets, "dialog-init-open", &r, ui.clip_rect());
                     if r.clicked() {
                         *next = Next::Open(root);
@@ -744,7 +753,7 @@ fn init_body(
         });
     });
     ui.add_space(10.0);
-    caption(ui, "Initial branch");
+    caption(ui, tr("Initial branch"));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         let edit = ui.add(
@@ -789,16 +798,9 @@ pub(crate) fn fit_path(ui: &Ui, path: &str, width: f32) -> String {
 }
 
 /// Keep's three steps, the running one from the write's progress.
-fn keep_progress(ui: &mut Ui, progress: &str, fraction: Option<f32>, destination: Option<&Path>) {
-    let stage = if progress.starts_with("Downloading files") || progress.starts_with("Preparing") {
-        0
-    } else if progress.starts_with("Cloning") || progress.starts_with("Receiving") || progress.starts_with("Resolving") || progress.starts_with("Counting") || progress.starts_with("Compressing") {
-        1
-    } else {
-        2
-    };
+fn keep_progress(ui: &mut Ui, stage: usize, progress: &str, fraction: Option<f32>, destination: Option<&Path>) {
     let place = destination.map_or_else(String::new, |p| crate::views::display_path(p));
-    for (i, label) in ["Download the rest of the file history".to_owned(), format!("Copy to {place}"), "Check out the default branch".to_owned()].iter().enumerate() {
+    for (i, label) in [tr("Download the rest of the file history").to_owned(), trf!("Copy to {place}", place), tr("Check out the default branch").to_owned()].iter().enumerate() {
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);
             let (mark, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
@@ -816,7 +818,7 @@ fn keep_progress(ui: &mut Ui, progress: &str, fraction: Option<f32>, destination
             ui.add(Label::new(if i == stage { text.strong() } else { text }).truncate());
             if i == stage {
                 // "1,240 of 3,912 files" while the history downloads.
-                let detail = progress.strip_prefix("Downloading files: ").map_or_else(|| progress.trim_end_matches('…').to_owned(), |rest| format!("{rest} files"));
+                let detail = progress.trim_end_matches('…');
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(RichText::new(detail).size(12.0).color(HINT()));
                 });
@@ -905,7 +907,7 @@ fn form_modal(
                         });
                         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                             let close = crate::chrome::icon_button(ui, Icon::Close, true, false, 28.0)
-                                .on_hover_text("Close (Esc)");
+                                .on_hover_text(tr("Close (Esc)"));
                             pages::control(widgets, "dialog-close", &close, ui.clip_rect());
                             // Automation's old id for the footer's Cancel.
                             pages::control(widgets, "dialog-cancel", &close, ui.clip_rect());

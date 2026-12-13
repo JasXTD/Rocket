@@ -3,6 +3,7 @@ use crate::{
     app::{Intent, Rocket, Tab, UiControl, View},
     backend::{Backend, Snapshot, user_error},
     file_history::{self, FileIntent, Mode},
+    i18n::{mark, tr, trf},
     pages,
     style::*,
 };
@@ -22,6 +23,9 @@ pub struct Request {
     pub blame: bool,
 }
 pub type Window = Arc<Mutex<Review>>;
+
+const STOPPING: &str = mark("Stopping read. Previous content stays available.");
+
 pub struct Review {
     pub id: u64,
     pub request: Request,
@@ -30,7 +34,7 @@ pub struct Review {
     pub size: [f32; 2],
     pub closed: bool,
     pub error: Option<String>,
-    pub notice: Option<String>,
+    pub notice: Option<&'static str>,
     backend: Backend,
     repository: Repository,
     read: Option<ReadTask<HistoryPage>>,
@@ -97,7 +101,7 @@ impl Review {
         self.tab.file_history.stop();
         self.tab.image.stop();
         self.tab.diff_tools.cancel();
-        self.notice = Some("Stopping read. Previous content stays available.".into());
+        self.notice = Some(STOPPING);
     }
     pub fn close(&mut self) {
         self.cancel();
@@ -172,7 +176,7 @@ impl Review {
                     }
                 }
                 Err(Error::Cancelled) => {
-                    self.notice = Some("Read cancelled. Retry to load this revision.".into())
+                    self.notice = Some(mark("Read cancelled. Retry to load this revision."))
                 }
                 Err(e) => self.error = Some(user_error(&e)),
             }
@@ -185,7 +189,7 @@ impl Review {
                     self.tab.patch = Some(p);
                 }
                 Err(Error::Cancelled) => {
-                    self.notice = Some("Diff cancelled. Retry to reload.".into())
+                    self.notice = Some(mark("Diff cancelled. Retry to reload."))
                 }
                 Err(e) => self.error = Some(user_error(&e)),
             }
@@ -193,10 +197,8 @@ impl Review {
         file_history::poll_tab(&mut self.tab, &self.backend, ctx);
         self.tab.diff_tools.poll();
         self.tab.image.poll(ctx);
-        if !self.running()
-            && self.notice.as_deref() == Some("Stopping read. Previous content stays available.")
-        {
-            self.notice = Some("Read stopped. Retry to reload.".into());
+        if !self.running() && self.notice == Some(STOPPING) {
+            self.notice = Some(mark("Read stopped. Retry to reload."));
         }
         if self.running() {
             ctx.request_repaint_after(Duration::from_millis(30));
@@ -233,12 +235,12 @@ impl Review {
             )
         });
         let file = self.request.path.as_ref().map(|p| p.display_lossy().into_owned());
-        let kind = if self.request.blame { "Blame" } else { "History" };
+        let kind = if self.request.blame { tr("Blame") } else { tr("History") };
         let (image, title, description) = match (&file, &commit) {
-            (Some(path), Some((subject, _, _))) => (Icon::File, path.clone(), format!("{kind} at {short} · {subject}")),
-            (Some(path), None) => (Icon::File, path.clone(), format!("{kind} at {short}")),
+            (Some(path), Some((subject, _, _))) => (Icon::File, path.clone(), trf!("{kind} at {short} · {subject}", kind, short, subject)),
+            (Some(path), None) => (Icon::File, path.clone(), trf!("{kind} at {short}", kind, short)),
             (None, Some((subject, meta, _))) => (Icon::Commit, subject.clone(), meta.clone()),
-            (None, None) => (Icon::Commit, format!("Commit {short}"), self.tab.title.clone()),
+            (None, None) => (Icon::Commit, trf!("Commit {short}", short), self.tab.title.clone()),
         };
         let body = commit.and_then(|(_, _, body)| body).filter(|_| file.is_none());
         Panel::top(("review-header", self.id))
@@ -247,20 +249,20 @@ impl Review {
                 pages::header(ui, image, &title, &description, |ui| {
                     let r = ui
                         .add(Button::new(RichText::new(&short).monospace()))
-                        .on_hover_text("Copy commit ID");
+                        .on_hover_text(tr("Copy commit ID"));
                     insert(&mut self.widgets, "review-copy-id", &r, ui);
                     if r.clicked() {
                         ui.ctx().copy_text(self.request.commit.to_string());
                     }
-                    pages::pill(ui, "Pinned · read only", MUTED());
+                    pages::pill(ui, tr("Pinned · read only"), MUTED());
                     // Text only: an animated child window can starve native redraws.
                     if running {
-                        if button(ui, &mut self.widgets, "review-cancel", "Stop reading", true) {
+                        if button(ui, &mut self.widgets, "review-cancel", tr("Stop reading"), true) {
                             self.cancel();
                         }
-                        ui.label(RichText::new("Reading").size(12.0).color(MUTED()));
+                        ui.label(RichText::new(tr("Reading")).size(12.0).color(MUTED()));
                     } else if (self.error.is_some() || self.notice.is_some())
-                        && button(ui, &mut self.widgets, "review-retry", "Retry", true)
+                        && button(ui, &mut self.widgets, "review-retry", tr("Retry"), true)
                     {
                         self.load();
                     }
@@ -282,8 +284,8 @@ impl Review {
                             if let Some(error) = &self.error {
                                 pages::callout(ui, RED(), error);
                             }
-                            if let Some(notice) = &self.notice {
-                                pages::note(ui, notice);
+                            if let Some(notice) = self.notice {
+                                pages::note(ui, tr(notice));
                             }
                         });
                 }
@@ -321,7 +323,7 @@ impl Review {
                         );
                     } else {
                         self.tab.file_history.error =
-                            Some("Enter a repository-relative file path.".into());
+                            Some(tr("Enter a repository-relative file path.").into());
                     }
                 } else {
                     file_history::intent(&mut self.tab, self.backend.clone(), action);
@@ -340,7 +342,7 @@ impl Review {
                 .frame(crate::style::frame())
                 .show(ui, |ui| {
                     Frame::new().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
-                        pages::caption(ui, &format!("Files changed · {}", files.len()));
+                        pages::caption(ui, &trf!("Files changed · {count}", count = files.len()));
                     });
                     ScrollArea::vertical().id_salt(("review-files-scroll", self.id)).show(ui, |ui| {
                         Frame::new().inner_margin(Margin { left: 6, right: 6, top: 0, bottom: 10 }).show(ui, |ui| {
@@ -367,7 +369,7 @@ impl Review {
                             patch
                                 .files
                                 .get(self.tab.patch_file)
-                                .map_or("No changed files", |f| f.label.as_str()),
+                                .map_or(tr("No changed files"), |f| f.label.as_str()),
                         )
                         .show_ui(ui, |ui| {
                             for (i, file) in patch.files.iter().enumerate() {
@@ -457,7 +459,7 @@ impl Rocket {
     }
     pub(crate) fn open_review_for(&mut self, index: usize, request: Request) {
         if self.reviews.len() >= 8 {
-            self.notice = Some("Close a review before opening another (maximum eight).".into());
+            self.notice = Some(tr("Close a review before opening another (maximum eight).").into());
             return;
         }
         if let (Some(backend), Some(tab)) = (self.backend.clone(), self.tabs.get(index))
@@ -483,11 +485,7 @@ impl Rocket {
                 r.poll(ctx);
                 (
                     r.viewport(),
-                    format!(
-                        "Rocket review · {} · {}",
-                        r.tab.title,
-                        &r.request.commit.as_str()[..8]
-                    ),
+                    trf!("Rocket review · {repo} · {commit}", repo = r.tab.title, commit = &r.request.commit.as_str()[..8]),
                 )
             };
             let window = window.clone();

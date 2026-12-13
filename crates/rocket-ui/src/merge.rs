@@ -2,6 +2,7 @@
 use crate::{
     app::*,
     backend::{Action, Outcome, user_error},
+    i18n::{mark, tr, trf},
     pages,
     style::*,
 };
@@ -52,7 +53,7 @@ impl Rocket {
                 Ok(task) => state.task = Some(task),
                 Err(e) => dialog.error = Some(user_error(&e)),
             },
-            _ => dialog.error = Some("Open a repository before preparing a merge.".into()),
+            _ => dialog.error = Some(tr("Open a repository before preparing a merge.").into()),
         }
     }
     pub(crate) fn poll_merge_preview(&mut self) {
@@ -97,11 +98,7 @@ impl Rocket {
         } else {
             state.applying = false;
             state.preview = None;
-            dialog.error = Some(format!(
-                "{}\n{}\nReview again before retrying.",
-                outcome.summary,
-                outcome.details.join("\n")
-            ));
+            dialog.error = Some(trf!("{summary}\n{details}\nReview again before retrying.", summary = outcome.summary, details = outcome.details.join("\n")));
         }
     }
     pub(crate) fn merge_dialog(&mut self, ctx: &Context) {
@@ -135,7 +132,7 @@ impl Rocket {
                 .and_then(|t| t.snapshot.as_ref())
                 .and_then(|s| s.head.as_ref()),
         );
-        let title = format!("Merge into {into}");
+        let title = trf!("Merge into {into}", into);
         let from = short_ref(dialog.first.trim().as_bytes());
         let response = pages::review(
             ctx,
@@ -143,7 +140,7 @@ impl Rocket {
             pages::ReviewHeader {
                 image: Icon::Merge,
                 title: &title,
-                subtitle: "Bring another branch's commits into the branch you're on.",
+                subtitle: tr("Bring another branch's commits into the branch you're on."),
                 danger: false,
             },
             &mut self.frame_widgets,
@@ -154,11 +151,11 @@ impl Rocket {
                     if let Some(error) = &dialog.error {
                         pages::callout(ui, RED(), error);
                     }
-                    ui.label(RichText::new("Merge from").size(12.0).color(MUTED()));
+                    ui.label(RichText::new(tr("Merge from")).size(12.0).color(MUTED()));
                     let r = ui.add_enabled(
                         !waiting,
                         TextEdit::singleline(&mut dialog.first)
-                            .hint_text("Branch, tag or commit ID")
+                            .hint_text(tr("Branch, tag or commit ID"))
                             .desired_width(f32::INFINITY)
                             .min_size(vec2(0.0, 30.0))
                             .align(Align2::LEFT_CENTER),
@@ -170,14 +167,14 @@ impl Rocket {
                         resolved(ui, p.target());
                     }
                     ui.add_space(4.0);
-                    ui.label(RichText::new("How").size(12.0).color(MUTED()));
+                    ui.label(RichText::new(tr("How")).size(12.0).color(MUTED()));
                     mode_cards(ui, widgets, &COMMON_MODES, &mut dialog.mode, &mut changed, !waiting);
                     // Closed, it still names a choice it holds.
                     let hidden = MORE_MODES.iter().find(|c| c.1 == dialog.mode).map(|c| c.2);
                     let label = match (state.more, hidden, state.allow_unrelated) {
-                        (false, Some(name), _) => format!("More options · {name}"),
-                        (false, None, true) => "More options · unrelated histories allowed".into(),
-                        _ => "More options".into(),
+                        (false, Some(name), _) => trf!("More options · {name}", name = tr(name)),
+                        (false, None, true) => tr("More options · unrelated histories allowed").into(),
+                        _ => tr("More options").into(),
                     };
                     let r = pages::disclosure(ui, state.more, &label);
                     pages::control(widgets, "dialog-merge-more", &r, ui.clip_rect());
@@ -189,12 +186,12 @@ impl Rocket {
                         ui.horizontal(|ui| {
                             let r = ui.add_enabled(
                                 !waiting,
-                                checkbox(&mut state.allow_unrelated, "Allow unrelated histories"),
+                                checkbox(&mut state.allow_unrelated, tr("Allow unrelated histories")),
                             );
                             pages::control(widgets, "dialog-merge-unrelated", &r, ui.clip_rect());
                             changed |= r.changed();
                             ui.label(
-                                RichText::new("only to join two independent repositories")
+                                RichText::new(tr("only to join two independent repositories"))
                                     .size(12.0)
                                     .color(FAINT()),
                             );
@@ -203,7 +200,7 @@ impl Rocket {
                             pages::callout(
                                 ui,
                                 AMBER(),
-                                "A merge commit combines both histories; conflicts may need Continue or Abort.",
+                                tr("A merge commit combines both histories; conflicts may need Continue or Abort."),
                             );
                         }
                     }
@@ -212,7 +209,7 @@ impl Rocket {
                         dialog.error = None;
                     }
                     if state.task.is_some() {
-                        pages::waiting(ui, "Reading checkout, index and ancestry…");
+                        pages::waiting(ui, tr("Reading checkout, index and ancestry…"));
                     }
                     if let Some(p) = &state.preview {
                         what_happens(ui, p, &from);
@@ -225,30 +222,30 @@ impl Rocket {
                     let r = pages::primary(
                         ui,
                         idle && !waiting && state.preview.as_ref().is_some_and(|p| p.can_apply()),
-                        "Merge",
+                        tr("Merge"),
                     );
                     pages::control(widgets, "dialog-submit", &r, ui.clip_rect());
                     submit = r.clicked();
                     let ready = idle && !waiting && !dialog.first.trim().is_empty();
                     let r = if state.preview.is_some() || dialog.error.is_some() {
-                        ui.add_enabled(ready, Button::new("Review again"))
+                        ui.add_enabled(ready, Button::new(tr("Review again")))
                     } else {
-                        pages::primary(ui, ready, "Review")
+                        pages::primary(ui, ready, tr("Review"))
                     };
                     pages::control(widgets, "dialog-preview-refresh", &r, ui.clip_rect());
                     refresh = r.clicked();
                     let status = if state.task.is_some() {
-                        "Reviewing"
+                        tr("Reviewing")
                     } else if dialog.error.is_some() {
-                        "Fix the problem above, then review again"
+                        tr("Fix the problem above, then review again")
                     } else if let Some(p) = &state.preview {
                         if p.relation() == MergeRelation::UpToDate {
-                            "Reviewed · nothing to merge"
+                            tr("Reviewed · nothing to merge")
                         } else {
-                            "Reviewed · nothing has changed yet"
+                            tr("Reviewed · nothing has changed yet")
                         }
                     } else {
-                        "Review to see what the merge will do"
+                        tr("Review to see what the merge will do")
                     };
                     pages::footer_status(ui, false, status);
                 }
@@ -264,7 +261,7 @@ impl Rocket {
             if self.write.is_none() {
                 state.applying = false;
                 dialog.error = Some(
-                    "The merge could not start. Wait for the repository and review again.".into(),
+                    tr("The merge could not start. Wait for the repository and review again.").into(),
                 );
             }
         }
@@ -280,13 +277,13 @@ impl Rocket {
 /// A way to merge: its automation key, mode, name and one line about it.
 type ModeChoice = (&'static str, MergeMode, &'static str, &'static str);
 const COMMON_MODES: [ModeChoice; 3] = [
-    ("dialog-merge-no-ff", MergeMode::NoFastForward, "Merge commit", "Always records a merge commit"),
-    ("dialog-merge-allow", MergeMode::AllowFastForward, "Fast-forward if possible", "Merge commit only when needed"),
-    ("dialog-merge-ff-only", MergeMode::FastForwardOnly, "Fast-forward only", "Stop if both sides have commits"),
+    ("dialog-merge-no-ff", MergeMode::NoFastForward, mark("Merge commit"), mark("Always records a merge commit")),
+    ("dialog-merge-allow", MergeMode::AllowFastForward, mark("Fast-forward if possible"), mark("Merge commit only when needed")),
+    ("dialog-merge-ff-only", MergeMode::FastForwardOnly, mark("Fast-forward only"), mark("Stop if both sides have commits")),
 ];
 const MORE_MODES: [ModeChoice; 2] = [
-    ("dialog-merge-squash", MergeMode::Squash, "Squash", "Stage the result; you write one commit"),
-    ("dialog-merge-no-commit", MergeMode::NoCommit, "Merge without committing", "Inspect in Changes, then continue"),
+    ("dialog-merge-squash", MergeMode::Squash, mark("Squash"), mark("Stage the result; you write one commit")),
+    ("dialog-merge-no-commit", MergeMode::NoCommit, mark("Merge without committing"), mark("Inspect in Changes, then continue")),
 ];
 
 /// A row of ways to merge; choosing another one discards the review.
@@ -300,7 +297,7 @@ fn mode_cards(
 ) {
     let cards: Vec<_> = choices
         .iter()
-        .map(|&(_, mode, name, about)| (*current == mode, name, about))
+        .map(|&(_, mode, name, about)| (*current == mode, tr(name), tr(about)))
         .collect();
     let responses = pages::option_cards(ui, enabled, &cards);
     for (r, &(key, mode, ..)) in responses.iter().zip(choices) {
@@ -351,7 +348,7 @@ fn what_happens(ui: &mut Ui, p: &MergePreview, from: &str) {
     pages::titled_card(
         ui,
         |ui| {
-            ui.label(RichText::new("What will happen").size(12.0).color(MUTED()).strong());
+            ui.label(RichText::new(tr("What will happen")).size(12.0).color(MUTED()).strong());
         },
         |ui| {
             picture(ui, p, into, from);
@@ -359,16 +356,12 @@ fn what_happens(ui: &mut Ui, p: &MergePreview, from: &str) {
                 Head::Branch { target, .. } | Head::Detached { target } => short(target),
                 Head::Unborn { .. } => "",
             };
-            pages::key_value(ui, "Into", 96.0, |ui| at_commit(ui, into, original, None));
-            pages::key_value(ui, "From", 96.0, |ui| {
+            pages::key_value(ui, tr("Into"), 96.0, |ui| at_commit(ui, into, original, None));
+            pages::key_value(ui, tr("From"), 96.0, |ui| {
                 at_commit(ui, from, short(&p.target().id), Some(&subject(p.target())));
             });
-            pages::key_value(ui, "Commits", 96.0, |ui| {
-                ui.label(format!(
-                    "{} incoming · {} only on {into}",
-                    p.incoming(),
-                    p.current_only()
-                ));
+            pages::key_value(ui, tr("Commits"), 96.0, |ui| {
+                ui.label(trf!("{incoming} incoming · {local} only on {into}", incoming = p.incoming(), local = p.current_only(), into));
             });
             let (color, text) = outcome(p);
             pages::callout(ui, color, text);
@@ -382,7 +375,7 @@ fn at_commit(ui: &mut Ui, name: &str, id: &str, subject: Option<&str>) {
     let mut job = text::LayoutJob::default();
     job.append(name, 0.0, plain(TEXT()));
     if !id.is_empty() {
-        job.append(" at ", 0.0, plain(FAINT()));
+        job.append(tr(" at "), 0.0, plain(FAINT()));
         job.append(id, 0.0, TextFormat::simple(FontId::monospace(12.5), TEXT()));
     }
     if let Some(subject) = subject {
@@ -395,20 +388,20 @@ fn at_commit(ui: &mut Ui, name: &str, id: &str, subject: Option<&str>) {
 /// What the reviewed merge will do, in a sentence.
 fn outcome(p: &MergePreview) -> (Color32, &'static str) {
     let text = match (p.relation(), p.mode()) {
-        (MergeRelation::UpToDate, _) => "Already up to date. No new merge commit is needed.",
-        (_, MergeMode::Squash) => "HEAD stays unchanged. Review the staged changes and create an ordinary commit. Conflicts are resolved in Changes; use reviewed discard to undo prepared changes.",
-        (_, MergeMode::NoCommit) => "HEAD stays unchanged until you Continue merge. Inspect Changes first; Abort merge remains available.",
+        (MergeRelation::UpToDate, _) => tr("Already up to date. No new merge commit is needed."),
+        (_, MergeMode::Squash) => tr("HEAD stays unchanged. Review the staged changes and create an ordinary commit. Conflicts are resolved in Changes; use reviewed discard to undo prepared changes."),
+        (_, MergeMode::NoCommit) => tr("HEAD stays unchanged until you Continue merge. Inspect Changes first; Abort merge remains available."),
         (MergeRelation::FastForward, MergeMode::NoFastForward) => {
-            "A new merge commit will join the current and incoming tips."
+            tr("A new merge commit will join the current and incoming tips.")
         }
         (MergeRelation::FastForward, _) => {
-            "The current branch can advance to the incoming commit without a merge commit."
+            tr("The current branch can advance to the incoming commit without a merge commit.")
         }
         (MergeRelation::Diverged, MergeMode::FastForwardOnly) => {
-            MergeFailure::NotFastForward.guidance()
+            tr(MergeFailure::NotFastForward.guidance())
         }
         (MergeRelation::Diverged, _) => {
-            "Both sides have commits. Git will create a merge commit, or leave conflicts for you to resolve."
+            tr("Both sides have commits. Git will create a merge commit, or leave conflicts for you to resolve.")
         }
     };
     (if p.can_apply() { BLUE() } else { AMBER() }, text)
@@ -449,14 +442,14 @@ fn picture(ui: &mut Ui, p: &MergePreview, into: &str, from: &str) {
         painter.text(
             pos2(left, y + 12.0),
             Align2::LEFT_TOP,
-            format!("{into} is here"),
+            trf!("{into} is here", into),
             small,
             HINT(),
         );
         painter.text(
             pos2(end + 14.0, y),
             Align2::LEFT_CENTER,
-            "moves here · no merge commit",
+            tr("moves here · no merge commit"),
             FontId::proportional(12.0),
             TEXT(),
         );
@@ -484,10 +477,10 @@ fn picture(ui: &mut Ui, p: &MergePreview, into: &str, from: &str) {
     painter.circle_filled(pos2(join, top), 7.0, WINDOW());
     painter.circle_stroke(pos2(join, top), 7.0, Stroke::new(2.0, ink));
     let result = match p.mode() {
-        MergeMode::Squash => "Staged · you commit",
-        MergeMode::NoCommit => "Prepared · not committed yet",
-        MergeMode::FastForwardOnly => "Can't fast-forward",
-        _ => "New merge commit",
+        MergeMode::Squash => tr("Staged · you commit"),
+        MergeMode::NoCommit => tr("Prepared · not committed yet"),
+        MergeMode::FastForwardOnly => tr("Can't fast-forward"),
+        _ => tr("New merge commit"),
     };
     painter.text(
         pos2(join + 14.0, top),
@@ -500,7 +493,7 @@ fn picture(ui: &mut Ui, p: &MergePreview, into: &str, from: &str) {
         painter.text(
             pos2(left + 80.0, top - 15.0),
             Align2::LEFT_CENTER,
-            format!("{} only on {into}", p.current_only()),
+            trf!("{local} only on {into}", local = p.current_only(), into),
             small.clone(),
             HINT(),
         );
@@ -508,11 +501,16 @@ fn picture(ui: &mut Ui, p: &MergePreview, into: &str, from: &str) {
     painter.text(
         pos2(left + 80.0, bottom + 15.0),
         Align2::LEFT_CENTER,
-        format!("{} incoming from {from}", p.incoming()),
+        trf!("{incoming} incoming from {from}", incoming = p.incoming(), from),
         small,
         HINT(),
     );
 }
+
+// Display strings supplied by rocket-git. Protocol codes and raw Git data stay unchanged.
+const _: &[&str] = &[
+    mark("Both sides have commits. Fast-forward only cannot merge them. Review again with a merge-commit mode, or rebase separately."),
+];
 
 #[cfg(test)]
 mod tests {
@@ -548,6 +546,36 @@ mod tests {
         output.textures_delta.clear();
         output.shapes
     }
+
+    #[test]
+    fn merge_choices_render_localized_titles_and_descriptions_with_stable_controls() {
+        let ctx = Context::default();
+        crate::style::install(&ctx);
+        for language in crate::i18n::Language::ALL {
+            crate::i18n::scoped(language, || {
+                let mut widgets = HashMap::new();
+                let mut mode = MergeMode::Squash;
+                let mut changed = false;
+                let mut output = ctx.run_ui(Default::default(), |ui| {
+                    for choices in [&COMMON_MODES[..], &MORE_MODES[..]] {
+                        mode_cards(ui, &mut widgets, choices, &mut mode, &mut changed, true);
+                    }
+                });
+                output.textures_delta.clear();
+                for &(key, _, name, about) in COMMON_MODES.iter().chain(&MORE_MODES) {
+                    assert!(widgets.contains_key(key), "{language:?} {key}");
+                    for text in [name, about] {
+                        assert!(output.shapes.iter().any(|s| {
+                            matches!(&s.shape, Shape::Text(t) if t.galley.text() == tr(text))
+                        }), "{language:?} {text}");
+                    }
+                }
+                assert_eq!(mode, MergeMode::Squash);
+                assert!(!changed);
+            });
+        }
+    }
+
     /// Squash, merging without a commit and the unrelated-histories opt-in sit under More
     /// options. The unrelated refusal opens it, so its opt-in shows; closed, it names a
     /// choice it holds.

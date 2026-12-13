@@ -14,6 +14,7 @@ mod tests;
 mod view;
 use crate::{
     backend::{Backend, user_error},
+    i18n::{tr, trf},
     terminal::{EventLog, TerminalPane},
 };
 use eframe::egui::Context;
@@ -526,7 +527,7 @@ impl State {
                     || s.record.source == record.source && s.record.branch == record.branch)
         }) {
             return Err(model::invalid(
-                "Another managed session already uses this worktree or branch.",
+                tr("Another managed session already uses this worktree or branch."),
             ));
         }
         f.error = None;
@@ -540,7 +541,7 @@ impl State {
         Ok(())
     }
     pub fn resume(&mut self, backend:&Backend, ctx:&Context)->Result<()> {
-        if self.selected().is_none_or(|s|!s.resumable()){return Err(model::invalid("No saved conversation is available to resume."));}
+        if self.selected().is_none_or(|s|!s.resumable()){return Err(model::invalid(tr("No saved conversation is available to resume.")));}
         self.existing_form(Mode::Resume);
         self.preview(backend,ctx)
     }
@@ -548,24 +549,24 @@ impl State {
         let f = self
             .form
             .as_ref()
-            .ok_or_else(|| model::invalid("Review a session first."))?;
+            .ok_or_else(|| model::invalid(tr("Review a session first.")))?;
         let plan = f
             .plan
             .clone()
-            .ok_or_else(|| model::invalid("Review a session first."))?;
+            .ok_or_else(|| model::invalid(tr("Review a session first.")))?;
         // Edits invalidate review in the UI; compare here too for non-UI callers.
         if f.proposed() != plan.record {
-            return Err(model::invalid("Session changed. Review again."));
+            return Err(model::invalid(tr("Session changed. Review again.")));
         }
         // The first message goes into the agent's input as reviewed, and never with
         // what looks like a secret in it.
         let first = match (&f.briefing, plan.mode) {
             (Some(b), Mode::Create) => {
                 if !b.ready() || !b.reviewed() {
-                    return Err(model::invalid("Review the host-sourced message and acknowledge the agent's access before starting."));
+                    return Err(model::invalid(tr("Review the host-sourced message and acknowledge the agent's access before starting.")));
                 }
                 if rocket_git::scan_text_for_secret(&b.message).is_some() {
-                    return Err(model::invalid("Remove what looks like a secret from the first message first."));
+                    return Err(model::invalid(tr("Remove what looks like a secret from the first message first.")));
                 }
                 let text = brief::sendable(&b.message);
                 (!text.trim().is_empty()).then(|| (b.origin.short(), text))
@@ -576,13 +577,13 @@ impl State {
             && s.active()
         {
             return Err(model::invalid(
-                "Stop this session before starting another process.",
+                tr("Stop this session before starting another process."),
             ));
         }
         if plan.mode == Mode::Create {
             if self.sessions.len() >= MAX_SESSIONS {
                 return Err(model::invalid(
-                    "Remove a saved session before creating another.",
+                    tr("Remove a saved session before creating another."),
                 ));
             }
             let mut session = Session::restored(plan.record.clone());
@@ -595,7 +596,7 @@ impl State {
             .sessions
             .iter_mut()
             .find(|s| s.record.id == plan.record.id)
-            .ok_or_else(|| model::invalid("Session no longer exists."))?;
+            .ok_or_else(|| model::invalid(tr("Session no longer exists.")))?;
         s.record = plan.record.clone();
         if plan.mode!=Mode::Remove {
             s.record.approval=Some(runtime::approval(&s.record,&plan.program.as_ref().unwrap().digest,&rocket_git::CancellationToken::new())?);
@@ -796,7 +797,9 @@ impl State {
                             Phase::Exited
                         };
                         if !stopped && failed {
-                            s.error=Some(t.status.error.clone().unwrap_or_else(||format!("Process exited with code {}. Changes are kept in the worktree.",t.status.exit_code.unwrap_or(1))));
+                            s.error = Some(t.status.error.clone().unwrap_or_else(|| {
+                                trf!("Process exited with code {code}. Changes are kept in the worktree.", code = t.status.exit_code.unwrap_or(1))
+                            }));
                         }
                         s.plan = None;
                         s.bridge = None;

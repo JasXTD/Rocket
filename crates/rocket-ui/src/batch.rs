@@ -5,6 +5,7 @@
 use crate::{
     app::*,
     backend::{Action, Outcome, user_error},
+    i18n::{trf, trn},
     pages::{self, control},
     style::*,
     tags::{self, DialogState, RemoteState},
@@ -153,10 +154,6 @@ fn publish_items_with(r: &RemoteState, page: Option<&TagPage>, filter: &str) -> 
 
 fn short(id: &ObjectId) -> &str {
     &id.as_str()[..9]
-}
-
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// Select all and Clear for a checklist. Returns whether the selection changed.
@@ -794,7 +791,7 @@ pub(crate) fn branch_batch_outcome(out: &mut Outcome, report: BranchBatchReport)
                 let text = String::from_utf8_lossy(&output.stdout);
                 out.details.push(match text.lines().next() {
                     Some(line) if !line.trim().is_empty() => line.trim().to_owned(),
-                    _ => format!("Deleted branch {}.", display(&name)),
+                    _ => trf!("Deleted branch {name}.", name = display(&name)),
                 });
             }
             Ok(Err(error)) | Err(error) => {
@@ -807,38 +804,41 @@ pub(crate) fn branch_batch_outcome(out: &mut Outcome, report: BranchBatchReport)
                         .unwrap_or_else(|| user_error(&error)),
                     _ => user_error(&error),
                 };
-                kept.push(format!("Kept {}: {reason}", display(&name)));
+                kept.push(trf!("Kept {name}: {reason}", name = display(&name), reason));
             }
         }
     }
     out.details.extend(kept.iter().cloned());
     if !report.skipped.is_empty() {
-        out.details.push(format!(
-            "Not attempted after cancellation: {}",
-            report
-                .skipped
-                .iter()
-                .map(|n| display(n))
-                .collect::<Vec<_>>()
-                .join(", ")
+        out.details.push(trf!(
+            "Not attempted after cancellation: {names}",
+            names = skipped_names(&report.skipped)
         ));
     }
     out.command_succeeded = deleted == total;
     out.summary = if deleted == total {
-        format!(
-            "Deleted {}; remote branches unchanged.",
-            plural(deleted, "local branch", "local branches")
+        trn!(
+            deleted,
+            "Deleted {n} local branch; remote branches unchanged.",
+            "Deleted {n} local branches; remote branches unchanged."
         )
     } else {
         let skipped = match report.skipped.len() {
             0 => String::new(),
-            n => format!("; {n} not attempted after cancellation"),
+            n => trf!("; {n} not attempted after cancellation", n),
         };
-        format!(
-            "Deleted {deleted} of {total} local branches; Git kept {}{skipped}. See the details.",
-            kept.len()
+        trf!(
+            "Deleted {deleted} of {branches}; Git kept {kept}{skipped}. See the details.",
+            deleted,
+            branches = trn!(total, "{n} local branch", "{n} local branches"),
+            kept = kept.len(),
+            skipped
         )
     };
+}
+
+fn skipped_names(names: &[Vec<u8>]) -> String {
+    names.iter().map(|n| display(n)).collect::<Vec<_>>().join(", ")
 }
 
 /// Activity text for a tag batch: each verified change, then the first that was
@@ -852,9 +852,9 @@ pub(crate) fn tag_batch_outcome(out: &mut Outcome, report: TagBatchReport) {
                 verified += 1;
                 out.details.push(match &r.recovery_reference {
                     Some(reference) => {
-                        format!("Deleted {}; object kept at {reference}.", display(&name))
+                        trf!("Deleted {name}; object kept at {reference}.", name = display(&name), reference)
                     }
-                    None => format!("Deleted {}.", display(&name)),
+                    None => trf!("Deleted {name}.", name = display(&name)),
                 });
             }
             Ok(r) => {
@@ -871,27 +871,21 @@ pub(crate) fn tag_batch_outcome(out: &mut Outcome, report: TagBatchReport) {
         }
     }
     if !report.skipped.is_empty() {
-        out.details.push(format!(
-            "Not changed: {}",
-            report
-                .skipped
-                .iter()
-                .map(|n| display(n))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
+        out.details.push(trf!("Not changed: {names}", names = skipped_names(&report.skipped)));
     }
     out.command_succeeded = verified == total;
     out.recovery_pending = !out.command_succeeded;
     out.summary = if out.command_succeeded {
-        format!(
-            "Deleted {} and verified {}; remote tags unchanged.",
-            plural(verified, "local tag", "local tags"),
-            if verified == 1 { "it" } else { "each" }
+        trn!(
+            verified,
+            "Deleted {n} local tag and verified it; remote tags unchanged.",
+            "Deleted {n} local tags and verified each; remote tags unchanged."
         )
     } else {
-        format!(
-            "Deleted {verified} of {total} local tags, then stopped. Inspect the tag that needs review before retrying."
+        trf!(
+            "Deleted {verified} of {tags}, then stopped. Inspect the tag that needs review before retrying.",
+            verified,
+            tags = trn!(total, "{n} local tag", "{n} local tags")
         )
     };
 }
@@ -909,7 +903,7 @@ pub(crate) fn remote_tag_batch_outcome(out: &mut Outcome, report: RemoteTagBatch
                     && !r.error_diagnostics =>
             {
                 verified += 1;
-                out.details.push(format!("Published {}.", display(&name)));
+                out.details.push(trf!("Published {name}.", name = display(&name)));
             }
             Ok(r) => {
                 let mut tag = Outcome::default();
@@ -925,27 +919,21 @@ pub(crate) fn remote_tag_batch_outcome(out: &mut Outcome, report: RemoteTagBatch
         }
     }
     if !report.skipped.is_empty() {
-        out.details.push(format!(
-            "Not sent: {}",
-            report
-                .skipped
-                .iter()
-                .map(|n| display(n))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
+        out.details.push(trf!("Not sent: {names}", names = skipped_names(&report.skipped)));
     }
     out.command_succeeded = verified == total;
     out.recovery_pending = !out.command_succeeded;
     out.summary = if out.command_succeeded {
-        format!(
-            "Published {} and verified {} on the remote.",
-            plural(verified, "tag", "tags"),
-            if verified == 1 { "it" } else { "each" }
+        trn!(
+            verified,
+            "Published {n} tag and verified it on the remote.",
+            "Published {n} tags and verified each on the remote."
         )
     } else {
-        format!(
-            "Published {verified} of {total} tags, then stopped. Refresh the remote list and inspect the tag that needs review before retrying."
+        trf!(
+            "Published {verified} of {tags}, then stopped. Refresh the remote list and inspect the tag that needs review before retrying.",
+            verified,
+            tags = trn!(total, "{n} tag", "{n} tags")
         )
     };
 }
@@ -953,6 +941,37 @@ pub(crate) fn remote_tag_batch_outcome(out: &mut Outcome, report: RemoteTagBatch
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_batches_translate_outcomes_and_keep_names_verbatim() {
+        for language in crate::i18n::Language::ALL.into_iter().skip(1) {
+            crate::i18n::scoped(language, || {
+                let skipped = vec![b"Cancel".to_vec(), b"topic/{deleted}".to_vec()];
+                let mut branches = Outcome::default();
+                branch_batch_outcome(&mut branches, BranchBatchReport {
+                    results: vec![],
+                    skipped: skipped.clone(),
+                });
+                let mut tags = Outcome::default();
+                tag_batch_outcome(&mut tags, TagBatchReport {
+                    results: vec![],
+                    skipped: skipped.clone(),
+                });
+                let mut remote = Outcome::default();
+                remote_tag_batch_outcome(&mut remote, RemoteTagBatchReport {
+                    results: vec![],
+                    skipped,
+                });
+                for result in [branches, tags, remote] {
+                    assert!(!result.command_succeeded);
+                    assert!(!result.summary.starts_with("Deleted "), "{language:?}");
+                    assert!(!result.summary.starts_with("Published "), "{language:?}");
+                    assert!(result.details[0].contains("Cancel, topic/{deleted}"));
+                    assert!(!result.details[0].starts_with("Not "), "{language:?}");
+                }
+            });
+        }
+    }
 
     fn branch(name: &str, head: bool, elsewhere: bool) -> Branch {
         Branch {

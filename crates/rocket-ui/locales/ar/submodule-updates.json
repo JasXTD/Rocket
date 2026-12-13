@@ -1,0 +1,39 @@
+{
+  "needs attention": "يتطلب الانتباه",
+  "local changes": "تغييرات محلية",
+  "not initialized": "غير مهيّأ",
+  "{n} submodules updated": {
+    "zero": "لم تُحدَّث أي وحدة فرعية",
+    "one": "حُدّثت وحدة فرعية واحدة",
+    "two": "حُدّثت وحدتان فرعيتان",
+    "few": "حُدّثت {n} وحدات فرعية",
+    "many": "حُدّثت {n} وحدة فرعية",
+    "other": "حُدّثت {n} وحدة فرعية"
+  },
+  "Submodules are up to date": "الوحدات الفرعية محدّثة",
+  "{path} left alone, {why}": "تُرك {path} دون تغيير، {why}",
+  "{moved} · {count} left alone": "{moved} · دون تغيير: {count}",
+  "{n} submodules left alone": {
+    "zero": "لم يُترك أيّ من الوحدات الفرعية دون تغيير",
+    "one": "تُركت وحدة فرعية واحدة دون تغيير",
+    "two": "تُركت وحدتان فرعيتان دون تغيير",
+    "few": "تُركت {n} وحدات فرعية دون تغيير",
+    "many": "تُركت {n} وحدة فرعية دون تغيير",
+    "other": "تُركت {n} وحدة فرعية دون تغيير"
+  },
+  "{path}: updated; previous commit kept at {reference}": "{path}: تم التحديث مع الاحتفاظ بالإيداع السابق في {reference}",
+  "{path}: updated": "{path}: تم التحديث",
+  "{n} updates were not started.": {
+    "zero": "بدأت كل التحديثات.",
+    "one": "لم يبدأ تحديث واحد.",
+    "two": "لم يبدأ تحديثان.",
+    "few": "لم يبدأ تنفيذ {n} تحديثات.",
+    "many": "لم يبدأ تنفيذ {n} تحديثًا.",
+    "other": "لم يبدأ تنفيذ {n} تحديث."
+  },
+  "{path}: left alone, {why}": "{path}: تُرك دون تغيير، {why}",
+  "Submodule update stopped. Inspect the checkout before retrying.": "توقف تحديث الوحدات الفرعية. افحص نسخة العمل قبل المحاولة مجددًا.",
+  "Nothing is staged and no commit changes. Other clones aren't affected.": "لن يُجهّز أي تغيير ولن يتغير أي إيداع. لن تتأثر النسخ المستنسخة الأخرى.",
+  "new message": "رسالة جديدة",
+  "unchanged": "دون تغيير"
+}

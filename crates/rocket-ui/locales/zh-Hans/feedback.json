@@ -1,0 +1,23 @@
+{
+  "{branch} · rebasing": "{branch} · 正在变基",
+  "Startup settings could not be read: {error}. Existing state is preserved.": "无法读取启动设置：{error}。已保留现有状态。",
+  "Could not open the browser link: {error}": "无法在浏览器中打开链接：{error}",
+  "Rocket stayed open because an extension draft could not be saved: {error}": "无法保存扩展草稿，Rocket 仍保持打开状态：{error}",
+  "Drafts/settings could not be loaded or saved: {error}. Existing state is preserved.": "无法加载或保存草稿或设置：{error}。已保留现有状态。",
+  "{operation} did not complete": "“{operation}”未完成",
+  "Automatic refresh stopped: {error}. Use F5.": "自动刷新已停止：{error}。请按 F5。",
+  "Drafts/settings could not be saved: {error}. Keep Rocket open or copy your draft before exiting.": "无法保存草稿或设置：{error}。请保持 Rocket 打开，或在退出前复制草稿。",
+  "Binary file. Use Stage file to include it.": "二进制文件。请使用“暂存文件”将其纳入提交。",
+  "Untracked file preview. Stage the whole file to include it.": "未跟踪文件预览。请暂存整个文件以将其纳入提交。",
+  "File: {file}": "文件：{file}",
+  "Binary content differs.": "二进制内容不同。",
+  "Git is unavailable. Choose a Git that works, then restart Rocket.": "Git 不可用。请选择可用的 Git，然后重启 Rocket。",
+  "Rocket cannot start": "无法启动 Rocket",
+  "[Display limited to 16 KiB]": "[最多显示 16 KiB]",
+  "[Local display limited to 32,000 characters]": "[本地最多显示 32,000 个字符]",
+  "Configure and start Rocket's localhost server in {settings} → {mcp}, then share again.": "请在“{settings} → {mcp}”中配置并启动 Rocket 本地服务器，然后重新共享。",
+  "{n} conflicts": "{n} 个冲突",
+  "… [display limited]": "… [仅显示部分内容]",
+  "… [subject display limited]": "… [标题已截短]",
+  "… [truncated]": "… [已截断]"
+}

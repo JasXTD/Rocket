@@ -1,6 +1,7 @@
 use crate::{
     app::*,
     backend::{Action, Outcome, user_error},
+    i18n::{tr, trf, trn},
     pages::{self, control},
     style::*,
 };
@@ -126,7 +127,7 @@ impl Rocket {
                     }
                 }
                 Err(Error::Cancelled) => {
-                    s.notice = Some("Read cancelled. Nothing was saved.".into())
+                    s.notice = Some(tr("Read cancelled. Nothing was saved.").into())
                 }
                 Err(e) => d.error = Some(user_error(&e)),
             }
@@ -138,7 +139,7 @@ impl Rocket {
             match r {
                 Ok(p) => s.preview = Some(Arc::new(p)),
                 Err(Error::Cancelled) => {
-                    s.notice = Some("Review cancelled. Nothing was saved.".into())
+                    s.notice = Some(tr("Review cancelled. Nothing was saved.").into())
                 }
                 Err(e) => d.error = Some(user_error(&e)),
             }
@@ -194,8 +195,8 @@ impl Rocket {
             "rocket-ignore",
             pages::ReviewHeader {
                 image: Icon::File,
-                title: "Ignore files",
-                subtitle: ".gitignore at the repository root. Matching new files stop showing in Changes.",
+                title: tr("Ignore files"),
+                subtitle: tr(".gitignore at the repository root. Matching new files stop showing in Changes."),
                 danger: false,
             },
             &mut self.frame_widgets,
@@ -214,10 +215,10 @@ impl Rocket {
                         ui.vertical(|ui| {
                             ui.set_width(left);
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Rules").size(12.0).color(MUTED()));
+                                ui.label(RichText::new(tr("Rules")).size(12.0).color(MUTED()));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    let r = pages::ghost(ui, !busy && idle, "Reload from disk")
-                                        .on_hover_text("Replace the editor text with the file as it is on disk.");
+                                    let r = pages::ghost(ui, !busy && idle, tr("Reload from disk"))
+                                        .on_hover_text(tr("Replace the editor text with the file as it is on disk."));
                                     control(widgets, "dialog-ignore-reload", &r, ui.clip_rect());
                                     reload = r.clicked();
                                 });
@@ -244,7 +245,7 @@ impl Rocket {
                     pages::callout(
                         ui,
                         BLUE(),
-                        "Once saved, new files that match stop showing in Changes. Files Git already tracks stay tracked: use Stop tracking files for those.",
+                        tr("Once saved, new files that match stop showing in Changes. Files Git already tracks stay tracked: use Stop tracking files for those."),
                     );
                     if let Some(n) = &s.notice {
                         pages::note(ui, n)
@@ -253,11 +254,11 @@ impl Rocket {
                         pages::waiting(
                             ui,
                             if s.stopping {
-                                "Stopping"
+                                tr("Stopping")
                             } else if s.read.is_some() {
-                                "Reading .gitignore"
+                                tr("Reading .gitignore")
                             } else {
-                                "Checking the rules"
+                                tr("Checking the rules")
                             },
                         )
                     }
@@ -270,41 +271,41 @@ impl Rocket {
                     let edited = s.snapshot.as_ref().is_some_and(|v| v.text() != s.text);
                     let summary = match &s.snapshot {
                         Some(v) if edited => match line_changes(v.text(), &s.text) {
-                            (0, 0) => "lines reordered or line endings changed".to_owned(),
+                            (0, 0) => tr("lines reordered or line endings changed").to_owned(),
                             (added, removed) => changes_text(added, removed),
                         },
                         _ => changes_text(0, 0),
                     };
                     if s.preview.is_some() {
-                        let r = pages::primary(ui, !busy && writable, "Save .gitignore");
+                        let r = pages::primary(ui, !busy && writable, tr("Save .gitignore"));
                         control(widgets, "dialog-submit", &r, ui.clip_rect());
                         apply = r.clicked();
-                        let r = ui.add_enabled(!busy && idle, Button::new("Review again"));
+                        let r = ui.add_enabled(!busy && idle, Button::new(tr("Review again")));
                         control(widgets, "dialog-ignore-review", &r, ui.clip_rect());
                         review = r.clicked();
                     } else {
-                        let r = pages::primary(ui, !busy && idle && s.snapshot.is_some() && edited, "Review");
+                        let r = pages::primary(ui, !busy && idle && s.snapshot.is_some() && edited, tr("Review"));
                         control(widgets, "dialog-ignore-review", &r, ui.clip_rect());
                         review = r.clicked();
                     }
                     if busy {
-                        let r = ui.add_enabled(!s.stopping, Button::new("Stop"));
+                        let r = ui.add_enabled(!s.stopping, Button::new(tr("Stop")));
                         control(widgets, "dialog-ignore-cancel", &r, ui.clip_rect());
                         cancel = r.clicked();
                     }
                     let clean_draft = s.snapshot.as_ref().is_some_and(|v| v.text() == s.text);
-                    let r = pages::ghost(ui, !busy && idle && clean_draft, "Stop tracking files")
-                        .on_hover_text("Stop tracking files Git already has, without deleting them. Save or reload edited rules first.");
+                    let r = pages::ghost(ui, !busy && idle && clean_draft, tr("Stop tracking files"))
+                        .on_hover_text(tr("Stop tracking files Git already has, without deleting them. Save or reload edited rules first."));
                     control(widgets, "dialog-ignore-tracked", &r, ui.clip_rect());
                     tracked = r.clicked();
                     let status = if busy {
-                        "Checking".to_owned()
+                        tr("Checking").to_owned()
                     } else if s.preview.is_some() {
-                        format!("Reviewed · {summary}")
+                        trf!("Reviewed · {summary}", summary)
                     } else if edited {
-                        format!("{summary} · not saved yet")
+                        trf!("{summary} · not saved yet", summary)
                     } else {
-                        "No changes".to_owned()
+                        tr("No changes").to_owned()
                     };
                     pages::footer_status(ui, false, &status);
                 }
@@ -382,7 +383,7 @@ impl Rocket {
                 && let Some(s) = &mut d.ignore
             {
                 s.applying = false;
-                d.error = Some("Could not start; review again when repository tasks finish.".into())
+                d.error = Some(tr("Could not start; review again when repository tasks finish.").into())
             }
         }
     }
@@ -407,12 +408,12 @@ fn line_changes(before: &str, after: &str) -> (usize, usize) {
 }
 
 fn changes_text(added: usize, removed: usize) -> String {
-    let lines = |n: usize| if n == 1 { "1 line".to_owned() } else { format!("{n} lines") };
+    let lines = |n: usize| trn!(n, "{n} line", "{n} lines");
     match (added, removed) {
-        (0, 0) => "no changes".into(),
-        (a, 0) => format!("{} added", lines(a)),
-        (0, r) => format!("{} removed", lines(r)),
-        (a, r) => format!("{} added, {} removed", lines(a), lines(r)),
+        (0, 0) => tr("no changes").into(),
+        (a, 0) => trf!("{added} added", added = lines(a)),
+        (0, r) => trf!("{removed} removed", removed = lines(r)),
+        (a, r) => trf!("{added} added, {removed} removed", added = lines(a), removed = lines(r)),
     }
 }
 
@@ -504,8 +505,8 @@ fn add_rules(
     error: &mut Option<String>,
     widgets: &mut HashMap<String, UiControl>,
 ) {
-    ui.label(RichText::new("Add rules").font(semibold(13.0)));
-    let items = [("New files", s.tab == 0), ("Path", s.tab == 1), ("Template", s.tab == 2)];
+    ui.label(RichText::new(tr("Add rules")).font(semibold(13.0)));
+    let items = [(tr("New files"), s.tab == 0), (tr("Path"), s.tab == 1), (tr("Template"), s.tab == 2)];
     for (i, r) in pages::segments(ui, &items).iter().enumerate() {
         control(widgets, format!("dialog-ignore-tab-{i}"), r, ui.clip_rect());
         if r.clicked() {
@@ -516,10 +517,10 @@ fn add_rules(
     match s.tab {
         0 => {
             if s.candidates.is_empty() {
-                pages::note(ui, "No new files: everything here is tracked or already ignored.");
+                pages::note(ui, tr("No new files: everything here is tracked or already ignored."));
                 return;
             }
-            pages::note(ui, "Files Git isn't tracking yet");
+            pages::note(ui, tr("Files Git isn't tracking yet"));
             let list = ScrollArea::vertical()
                 .id_salt("dialog-ignore-files")
                 .max_height(190.0)
@@ -530,15 +531,14 @@ fn add_rules(
                         control(widgets, format!("dialog-ignore-file-{i}"), &r, ui.clip_rect());
                     }
                     if s.candidates.len() > 100 {
-                        pages::note(ui, "Showing the first 100. Use Path for another file or folder.");
+                        pages::note(ui, tr("Showing the first 100. Use Path for another file or folder."));
                     }
                 });
             pages::region(widgets, "dialog-ignore-files-scroll", list.inner_rect.intersect(ui.clip_rect()), true);
             let count = s.selected.iter().filter(|on| **on).count();
             let label = match count {
-                0 => "Add rules".to_owned(),
-                1 => "Add 1 rule".to_owned(),
-                n => format!("Add {n} rules"),
+                0 => tr("Add rules").to_owned(),
+                n => trn!(n, "Add {n} rule", "Add {n} rules"),
             };
             let r = ui.add_enabled(count > 0, Button::new(label).min_size(vec2(ui.available_width(), 28.0)));
             control(widgets, "dialog-ignore-selected", &r, ui.clip_rect());
@@ -555,7 +555,7 @@ fn add_rules(
             }
         }
         1 => {
-            ui.label(RichText::new("Path in the repository").size(12.0).color(MUTED()));
+            ui.label(RichText::new(tr("Path in the repository")).size(12.0).color(MUTED()));
             let r = ui.add(
                 TextEdit::singleline(&mut s.path)
                     .hint_text(RichText::new("logs/session.log").color(FAINT()))
@@ -564,17 +564,17 @@ fn add_rules(
                     .align(Align2::LEFT_CENTER),
             );
             control(widgets, "dialog-ignore-path", &r, ui.clip_rect());
-            let r = ui.add(checkbox(&mut s.folder, "A folder, with what's inside"));
+            let r = ui.add(checkbox(&mut s.folder, tr("A folder, with what's inside")));
             control(widgets, "dialog-ignore-folder", &r, ui.clip_rect());
             let r = ui.add_enabled(
                 !s.path.trim().is_empty(),
-                Button::new("Add rule").min_size(vec2(ui.available_width(), 28.0)),
+                Button::new(tr("Add rule")).min_size(vec2(ui.available_width(), 28.0)),
             );
             control(widgets, "dialog-ignore-add", &r, ui.clip_rect());
             *add_path = r.clicked();
         }
         _ => {
-            pages::note(ui, "Starter rules, added to the end of the file");
+            pages::note(ui, tr("Starter rules, added to the end of the file"));
             for (i, template) in [IgnoreTemplate::Rust, IgnoreTemplate::Node, IgnoreTemplate::Python, IgnoreTemplate::DotNet]
                 .iter()
                 .enumerate()
@@ -598,7 +598,20 @@ fn add_rules(
 
 #[cfg(test)]
 mod tests {
-    use super::line_changes;
+    use super::{changes_text, line_changes};
+    use crate::i18n::{Language, scoped};
+
+    #[test]
+    fn rule_edit_summary_counts_added_and_removed_lines_independently() {
+        scoped(Language::English, || {
+            assert_eq!(changes_text(1, 2), "1 line added, 2 lines removed");
+        });
+        scoped(Language::Russian, || {
+            assert_eq!(changes_text(1, 0), "Добавлено: 1 строка");
+            assert_eq!(changes_text(2, 5), "Добавлено: 2 строки, удалено: 5 строк");
+            assert_eq!(changes_text(0, 11), "Удалено: 11 строк");
+        });
+    }
     use crate::{
         app::{DialogKind, Intent},
         batch::flow_tests::{enabled, open, wait},

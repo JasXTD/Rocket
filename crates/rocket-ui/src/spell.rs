@@ -337,10 +337,10 @@ pub fn show(
     let menu = response.context_menu(|ui| {
         match &target.suggestions {
             None => {
-                ui.label(RichText::new("Looking for suggestions…").color(FAINT()));
+                ui.label(RichText::new(crate::i18n::tr("Looking for suggestions…")).color(FAINT()));
             }
             Some(words) if words.is_empty() => {
-                ui.label(RichText::new("No suggestions").color(FAINT()));
+                ui.label(RichText::new(crate::i18n::tr("No suggestions")).color(FAINT()));
             }
             Some(words) => {
                 for (i, word) in words.iter().take(SUGGESTIONS).enumerate() {
@@ -353,12 +353,12 @@ pub fn show(
             }
         }
         ui.separator();
-        let ignore = ui.button("Ignore");
+        let ignore = ui.button(crate::i18n::tr("Ignore"));
         widgets.insert("spell-ignore".into(), (&ignore).into());
         if ignore.clicked() {
             choice = Some(Choice::Ignore);
         }
-        let add = ui.button("Add to dictionary");
+        let add = ui.button(crate::i18n::tr("Add to dictionary"));
         widgets.insert("spell-add".into(), (&add).into());
         if add.clicked() {
             choice = Some(Choice::Add);

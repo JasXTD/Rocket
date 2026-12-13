@@ -217,7 +217,7 @@ impl Rocket {
             Some(Action::CheckIntegration) => {
                 if let (Some(b), Some(s)) = (self.backend.clone(), self.agents.selected()) {
                     if s.active() {
-                        Err(model::invalid("Stop the agent before checking integration."))
+                        Err(model::invalid(tr("Stop the agent before checking integration.")))
                     } else {
                         self.agents.integration.start(b, s.record.clone(), &self.context)
                     }
@@ -298,7 +298,7 @@ impl Rocket {
             Some(Action::ReadAgain) => {
                 match (self.agents.hosting.clone(), self.agents.form.as_mut().and_then(|f| f.briefing.as_mut())) {
                     (Some(h), Some(b)) => b.start_read(&h, &self.context),
-                    _ => Err(model::invalid("Connect this repository's hosting account in Hosting to read it.")),
+                    _ => Err(model::invalid(tr("Connect this repository's hosting account in Hosting to read it."))),
                 }
             }
             Some(Action::GoWithout) => {
@@ -317,8 +317,8 @@ impl Rocket {
             Some(Action::SaveTask(name)) => {
                 let saved = self.agents.form.as_ref().and_then(|f| f.briefing.as_ref()).map(|b| brief::Saved::from_message(&name, &b.origin, &b.message));
                 match saved {
-                    Some(s) if !s.valid() => Err(model::invalid("Give the task a name and some words, without hidden characters.")),
-                    Some(_) if self.agents.saved.len() >= brief::MAX_SAVED => Err(model::invalid("Remove a saved task before saving another.")),
+                    Some(s) if !s.valid() => Err(model::invalid(tr("Give the task a name and some words, without hidden characters."))),
+                    Some(_) if self.agents.saved.len() >= brief::MAX_SAVED => Err(model::invalid(tr("Remove a saved task before saving another."))),
                     Some(s) => {
                         self.agents.saved.retain(|t| !(t.name == s.name && t.kind == s.kind));
                         let name = s.name.clone();
@@ -382,30 +382,30 @@ impl Rocket {
         let s = self
             .agents
             .selected()
-            .ok_or_else(|| model::invalid("Select a session."))?;
+            .ok_or_else(|| model::invalid(tr("Select a session.")))?;
         let r = self
             .agents
             .integration
             .review
             .as_ref()
-            .ok_or_else(|| model::invalid("Check integration first."))?;
+            .ok_or_else(|| model::invalid(tr("Check integration first.")))?;
         if s.active() || s.record != r.owner {
-            return Err(model::invalid("The session changed. Stop it and check integration again."));
+            return Err(model::invalid(tr("The session changed. Stop it and check integration again.")));
         }
         let record = s.record.clone();
         let preview = r.merge.clone();
         if merge && preview.is_none() {
-            return Err(model::invalid("Check integration first."));
+            return Err(model::invalid(tr("Check integration first.")));
         }
         let comparison = r.comparison.clone();
         self.open(record.source);
         let tab = self
             .tabs
             .get_mut(self.active)
-            .ok_or_else(|| model::invalid("Open the original checkout."))?;
+            .ok_or_else(|| model::invalid(tr("Open the original checkout.")))?;
         if tab.snapshot.is_none() {
             return Err(model::invalid(
-                "The original checkout is loading. Return to Agents and check integration when it is ready.",
+                tr("The original checkout is loading. Return to Agents and check integration when it is ready."),
             ));
         }
         if let Some(preview) = preview.filter(|_| merge) {
@@ -495,23 +495,23 @@ impl Rocket {
     /// Push dialog, set to push the agent's branch to the pull request's branch. Its
     /// review shows the commits; Secret protection checks them when it pushes.
     fn agent_push_handoff(&mut self) -> Result<()> {
-        let s = self.agents.selected().ok_or_else(|| model::invalid("Select a session."))?;
-        let r = self.agents.integration.review.as_ref().ok_or_else(|| model::invalid("Check integration first."))?;
-        let push = r.push.clone().ok_or_else(|| model::invalid("Check integration first."))?;
+        let s = self.agents.selected().ok_or_else(|| model::invalid(tr("Select a session.")))?;
+        let r = self.agents.integration.review.as_ref().ok_or_else(|| model::invalid(tr("Check integration first.")))?;
+        let push = r.push.clone().ok_or_else(|| model::invalid(tr("Check integration first.")))?;
         if s.active() || s.record != r.owner {
-            return Err(model::invalid("The session changed. Stop it and check integration again."));
+            return Err(model::invalid(tr("The session changed. Stop it and check integration again.")));
         }
         let record = s.record.clone();
         self.open(record.source);
-        let tab = self.tabs.get(self.active).ok_or_else(|| model::invalid("Open the original checkout."))?;
+        let tab = self.tabs.get(self.active).ok_or_else(|| model::invalid(tr("Open the original checkout.")))?;
         let Some(snapshot) = &tab.snapshot else {
             return Err(model::invalid(
-                "The original checkout is loading. Return to Agents and check integration when it is ready.",
+                tr("The original checkout is loading. Return to Agents and check integration when it is ready."),
             ));
         };
         let remote = snapshot.remotes.iter().position(|r| r.name == push.remote.as_bytes());
         let Some(remote) = remote else {
-            return Err(model::invalid("The pull request's remote is no longer configured here."));
+            return Err(model::invalid(tr("The pull request's remote is no longer configured here.")));
         };
         self.show_dialog(crate::app::DialogKind::Push);
         if let Some(d) = &mut self.dialog {

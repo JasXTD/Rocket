@@ -26,14 +26,11 @@ choice. It does not install system Git or change PATH, credentials or SSH settin
 
 ## Interface language
 
-Open **Edit → Preferences → General → Languages**.
-Choose a language by its own name. Changes apply immediately and are saved for the
-next launch. **Preview** means the translation is incomplete; untranslated text
-stays English. The dropdown initially shows the detected Windows/system language
-when supported, otherwise English. Select any listed language to override it.
-Repository files and commit messages are never translated. Rocket 0.92.4 makes
-the selector available without a developer launch flag. General, Git, Terminal
-and AI draft settings are localized; some advanced screens still use English.
+Rocket starts in the first supported system language or defaults to English.
+Open **Edit → Preferences → General → Languages** and choose one of the
+eleven languages by its native name. The interface changes immediately and
+remembers your choice on restart. Repository files, commit messages and the
+language you chose for AI drafts stay unchanged.
 
 ## Open, clone or create?
 

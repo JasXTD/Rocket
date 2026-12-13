@@ -1093,7 +1093,8 @@ pub fn display(bytes: &[u8]) -> String {
     const LIMIT: usize = 16 * 1024;
     let mut text = String::from_utf8_lossy(crate::text::prefix(bytes, LIMIT)).into_owned();
     if bytes.len() > LIMIT {
-        text.push_str("\n[Display limited to 16 KiB]");
+        text.push('\n');
+        text.push_str(crate::i18n::tr("[Display limited to 16 KiB]"));
     }
     text
 }
@@ -1102,7 +1103,7 @@ pub fn subject(commit: &rocket_git::Commit) -> String {
     let mut text = String::from_utf8_lossy(bytes.split(|b| *b == b'\n').next().unwrap_or_default())
         .into_owned();
     if commit.message.len() > bytes.len() && !bytes.contains(&b'\n') {
-        text.push_str("… [subject display limited]");
+        text.push_str(tr("… [subject display limited]"));
     }
     text
 }

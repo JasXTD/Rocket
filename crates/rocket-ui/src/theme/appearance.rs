@@ -31,10 +31,7 @@ impl Rocket {
             card_header(ui, tr("Theme"), |_| {});
             Frame::new().inner_margin(Margin::same(16)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let tiles = Choice::ALL.len() as f32;
-                let width = ((ui.available_width() - (tiles - 1.0) * GAP) / tiles).floor();
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
+                tile_grid(ui, Choice::ALL.map(Choice::label), |ui, width| {
                     for choice in Choice::ALL {
                         let looks = match choice {
                             Choice::System => vec![plain(Choice::Light), plain(Choice::Dark)],
@@ -185,7 +182,7 @@ impl Rocket {
                 }
                 separator(ui);
                 for (name, rgb) in SWATCHES {
-                    let r = swatch(ui, name, Color32::from_rgb(rgb[0], rgb[1], rgb[2]), custom.accent == Accent::Colour(rgb));
+                    let r = swatch(ui, tr(name), Color32::from_rgb(rgb[0], rgb[1], rgb[2]), custom.accent == Accent::Colour(rgb));
                     pages::control(widgets, format!("theme-accent-{}", name.to_lowercase()), &r, ui.clip_rect());
                     if r.clicked() {
                         custom.accent = Accent::Colour(rgb);
@@ -229,9 +226,10 @@ impl Rocket {
             card_header(ui, tr("Background"), |_| {});
             Frame::new().inner_margin(Margin::same(16)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let width = ((ui.available_width() - 5.0 * GAP) / 6.0).floor();
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
+                let own = matches!(custom.picture, Picture::Own(_));
+                let label = if own { tr("Your picture") } else { tr("Choose image") };
+                let names = Picture::BUILT_IN.into_iter().map(|picture| picture.label()).chain([tr("None"), label]);
+                tile_grid(ui, names, |ui, width| {
                     let none = custom.picture == Picture::None;
                     let r = tile(ui, width, tr("None"), none, false, |painter, thumb| {
                         painter.rect_filled(thumb, CornerRadius { nw: 7, ne: 7, ..CornerRadius::ZERO }, WINDOW());
@@ -252,9 +250,7 @@ impl Rocket {
                         }
                     }
                     // The user's picture once chosen; choosing again replaces it.
-                    let own = matches!(custom.picture, Picture::Own(_));
                     let texture = if own { backdrop.tile(&ctx, &custom.picture) } else { None };
-                    let label = if own { tr("Your picture") } else { tr("Choose image") };
                     let r = tile(ui, width, label, own, !own, |painter, thumb| {
                         if texture.is_some() {
                             cover(painter, thumb, texture);
@@ -339,9 +335,9 @@ impl Rocket {
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for (i, (text, sha)) in [
-                            ("Add folder browser to the Open dialog", "4f1c2ab"),
-                            ("Group diagnostics by session", "c71d5b0"),
-                            ("Move MCP settings into Preferences", "2be94f3"),
+                            (tr("Add folder browser to the Open dialog"), "4f1c2ab"),
+                            (tr("Group diagnostics by session"), "c71d5b0"),
+                            (tr("Move MCP settings into Preferences"), "2be94f3"),
                         ]
                         .into_iter()
                         .enumerate()
@@ -379,6 +375,27 @@ fn row(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui)) {
             ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.0), MUTED());
             content(ui);
         });
+    });
+}
+
+/// Reserve room for the checkmark on every tile so selection never reshapes
+/// the grid. Long translations split the six choices into equal rows.
+fn tile_grid(ui: &mut Ui, names: impl IntoIterator<Item = &'static str>, draw: impl FnOnce(&mut Ui, f32)) {
+    let mut columns = 0_usize;
+    let mut widest = 0.0_f32;
+    for name in names {
+        columns += 1;
+        let title = ui.painter().layout_no_wrap(name.into(), semibold(13.0), TEXT());
+        widest = widest.max(title.size().x + 36.0);
+    }
+    let width = |count: usize| ((ui.available_width() + GAP) / count.max(1) as f32 - GAP).floor();
+    while columns > 1 && width(columns) < widest {
+        columns = columns.div_ceil(2);
+    }
+    let width = width(columns);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+        draw(ui, width);
     });
 }
 

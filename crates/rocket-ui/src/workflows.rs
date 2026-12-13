@@ -46,6 +46,10 @@ pub enum Review {
     Saved(SavedWorkPreview),
     Lfs(LfsPrunePreview),
 }
+fn flag(value: bool) -> &'static str {
+    if value { tr("true") } else { tr("false") }
+}
+
 impl Review {
     pub fn label(&self) -> &'static str {
         match self {
@@ -83,129 +87,151 @@ impl Review {
                     cancelled:matches!(&r.result,Err(Error::Cancelled)),
                 });
                 out.local_commit_created=r.reviewed_commit_confirmed;
-                out.summary=if let Some(id)=&r.commit {format!("Local commit {id} retained.")} else {"No new local commit confirmed; inspect history before retrying.".into()};
-                out.details.push(format!("Last phase: {}.",r.phase));
+                out.summary=if let Some(id)=&r.commit {trf!("Local commit {id} retained.", id)} else {tr("No new local commit confirmed; inspect history before retrying.").into()};
+                out.details.push(trf!("Last phase: {phase}.", phase = r.phase));
                 if let Some(push)=r.push {
                     if let Err(error)=&push.result {out.details.push(user_error(error));}
                     out.details.push(match push.remote_outcome {
-                        PushRemoteOutcome::Confirmed=>"Remote update confirmed.",
-                        PushRemoteOutcome::Rejected=>"Push rejected. Fetch and review before retrying Push; do not create another commit.",
-                        PushRemoteOutcome::NotAttempted=>"Push was not started. Review and retry Push separately.",
-                        PushRemoteOutcome::Unknown=>"Remote outcome unknown. Check the remote before retrying Push.",
+                        PushRemoteOutcome::Confirmed=>tr("Remote update confirmed."),
+                        PushRemoteOutcome::Rejected=>tr("Push rejected. Fetch and review before retrying Push; do not create another commit."),
+                        PushRemoteOutcome::NotAttempted=>tr("Push was not started. Review and retry Push separately."),
+                        PushRemoteOutcome::Unknown=>tr("Remote outcome unknown. Check the remote before retrying Push."),
                     }.into());
                     let mut result=r.result.and(push.result.map(|_|()));
                     if let Some(update)=push.update {result=result.and(update.map(|_|()));}
                     result=result.and(push.branches.map(|_|()));
-                    if push.error_diagnostics {result=result.and(Err(Error::InvalidInput("Push reported extra diagnostics. Inspect remote and tracking state before retrying.".into())));}
-                    if result.is_ok() {out.summary="Local commit created and remote update confirmed.".into();}
+                    if push.error_diagnostics {result=result.and(Err(Error::InvalidInput(tr("Push reported extra diagnostics. Inspect remote and tracking state before retrying.").into())));}
+                    if result.is_ok() {out.summary=tr("Local commit created and remote update confirmed.").into();}
                     result
                 } else {
-                    out.details.push("Push was not started. Inspect the local commit, then use Push separately.".into());
+                    out.details.push(tr("Push was not started. Inspect the local commit, then use Push separately.").into());
                     r.result
                 }
             }
             Self::StashApply(p) => {
                 let r = repo.apply_stash_selection(p, c)?;
-                out.summary = "Selected saved changes applied. The stash and staging are kept.".into();
-                out.details.push(format!("{} working files changed. The stash was not removed.", r.changed.len()));
-                for path in &r.changed { out.details.push(format!("Applied: {}", path.display_lossy())); }
-                for dir in r.recovery { out.details.push(format!("Working-file recovery: {}", dir.display())); }
+                out.summary = tr("Selected saved changes applied. The stash and staging are kept.").into();
+                out.details.push(trf!("{files} changed. The stash was not removed.", files = trn!(r.changed.len(), "{n} working file", "{n} working files")));
+                for path in &r.changed { out.details.push(trf!("Applied: {path}", path = path.display_lossy())); }
+                for dir in r.recovery { out.details.push(trf!("Working-file recovery: {path}", path = dir.display())); }
                 r.result.and(r.verification).and(r.status.map(|_| ()))
             }
             Self::StashSnapshot(p) => {
                 let r=repo.stash_snapshot(p,c)?;
-                out.summary="Stash snapshot saved. Working files and staging kept.".into();
-                out.details.push(format!("Snapshot publication: {}. Recovery ref: {}. Object: {}.",match r.published{Some(true)=>"confirmed",Some(false)=>"not published",None=>"unknown; refresh before retrying"},r.recovery,r.object.as_ref().map(|id|id.as_str()).unwrap_or("not created")));
+                out.summary=tr("Stash snapshot saved. Working files and staging kept.").into();
+                out.details.push(trf!(
+                    "Snapshot publication: {state}. Recovery ref: {reference}. Object: {object}.",
+                    state = match r.published {
+                        Some(true) => tr("confirmed"),
+                        Some(false) => tr("not published"),
+                        None => tr("unknown; refresh before retrying"),
+                    },
+                    reference = r.recovery,
+                    object = r.object.as_ref().map(|id| id.as_str()).unwrap_or_else(|| tr("not created"))
+                ));
                 r.result.and_then(|()|r.stashes.map(|_|()))
             }
             Self::IgnoreTracked(p) => {
                 let r=repo.ignore_tracked(p,c)?;
-                out.summary="Selected files are ignored and removed from the index; local copies kept.".into();
-                out.details.push(format!("Rules saved: {}. Index replacement published: {}. .gitignore was not staged automatically.",r.rules_saved,r.index_published));
-                if let Some(dir)=r.recovery{out.details.push(format!("Recovery copies: {}. Compare current staging before restoring an index backup.",dir.display()));}
+                out.summary=tr("Selected files are ignored and removed from the index; local copies kept.").into();
+                out.details.push(trf!(
+                    "Rules saved: {saved}. Index replacement published: {published}. .gitignore was not staged automatically.",
+                    saved = flag(r.rules_saved), published = flag(r.index_published)
+                ));
+                if let Some(dir)=r.recovery{out.details.push(trf!("Recovery copies: {path}. Compare current staging before restoring an index backup.", path = dir.display()));}
                 r.result.and_then(|()|r.status.map(|_|()))
             }
             Self::StashSelection(p) => {
-                let r=repo.stash_selection(p,c)?;out.summary="Selected changes saved; other hunks and staging kept.".into();
-                out.details.push(format!("Saved object: {}. Recovery ref: {}/0.",r.stash.as_ref().map(|s|s.as_str()).unwrap_or("not created"),r.recovery));
-                if let Some(cleanup)=r.cleanup{for dir in cleanup.recovery{out.details.push(format!("Working-file recovery: {}",dir.display()));}}
+                let r=repo.stash_selection(p,c)?;out.summary=tr("Selected changes saved; other hunks and staging kept.").into();
+                out.details.push(trf!(
+                    "Saved object: {object}. Recovery ref: {reference}/0.",
+                    object = r.stash.as_ref().map(|s| s.as_str()).unwrap_or_else(|| tr("not created")),
+                    reference = r.recovery
+                ));
+                if let Some(cleanup)=r.cleanup{for dir in cleanup.recovery{out.details.push(trf!("Working-file recovery: {path}", path = dir.display()));}}
                 r.result
             }
             Self::FastForward(p) => {
                 let r=repo.fast_forward_branches(p,selected,c)?;
-                out.summary="Selected local branches fast-forwarded together.".into();
-                out.details.push(format!("Recovery refs: {}. Working files and index retained.",r.recovery));
+                out.summary=tr("Selected local branches fast-forwarded together.").into();
+                out.details.push(trf!("Recovery refs: {refs}. Working files and index retained.", refs = r.recovery));
                 r.result.and_then(|()|r.observed.map(|_|()))
             }
             Self::RenameRemote(p) => {
-                let r=repo.rename_remote(p,c)?;out.summary="Remote renamed; URLs and upstream relationships retained.".into();
-                out.details.push(format!("Config backup: {}. Tracking recovery refs: {}.",r.config_backup.display(),r.recovery_refs));r.report.result.map(|_|())
+                let r=repo.rename_remote(p,c)?;out.summary=tr("Remote renamed; URLs and upstream relationships retained.").into();
+                out.details.push(trf!("Config backup: {path}. Tracking recovery refs: {refs}.", path = r.config_backup.display(), refs = r.recovery_refs));r.report.result.map(|_|())
             }
             Self::StashControl(p) => {
                 let r=repo.apply_stash_control(p,c)?;
-                out.summary=if matches!(p.action(),StashControl::Clear){"Reviewed stashes cleared; recovery refs retained."}else{"Stash applied and removed from the list."}.into();
-                out.details.push(format!("Entry removal confirmed: {}. Recovery refs: {}. If interrupted or conflicted, inspect Stashes and Changes before retrying.",r.removed,r.recovery));
+                out.summary=if matches!(p.action(),StashControl::Clear){tr("Reviewed stashes cleared; recovery refs retained.")}else{tr("Stash applied and removed from the list.")}.into();
+                out.details.push(trf!(
+                    "Entry removal confirmed: {removed}. Recovery refs: {refs}. If interrupted or conflicted, inspect Stashes and Changes before retrying.",
+                    removed = flag(r.removed), refs = r.recovery
+                ));
                 r.result.and_then(|()|r.stashes.map(|_|())).and_then(|()|r.status.map(|_|()))
             }
             Self::SubmoduleBatch(p) => {
                 let r=repo.apply_submodule_batch(p,c)?;let mut result=Ok(());
-                out.summary="Reviewed submodule updates finished.".into();
-                for (path,entry) in r.results {let done=entry.and_then(|r|r.result.and(r.verification));out.details.push(format!("{}: {}",path.display_lossy(),if done.is_ok(){"updated and verified"}else{"stopped; inspect this checkout"}));if let Err(e)=done{result=Err(e);}}
-                if !r.skipped.is_empty(){out.details.push(format!("{} remaining updates were not started.",r.skipped.len()));if result.is_ok(){result=Err(Error::Cancelled);}}result
+                out.summary=tr("Reviewed submodule updates finished.").into();
+                for (path,entry) in r.results {let done=entry.and_then(|r|r.result.and(r.verification));out.details.push(format!("{}: {}",path.display_lossy(),if done.is_ok(){tr("updated and verified")}else{tr("stopped; inspect this checkout")}));if let Err(e)=done{result=Err(e);}}
+                if !r.skipped.is_empty(){out.details.push(trn!(r.skipped.len(), "{n} remaining update was not started.", "{n} remaining updates were not started."));if result.is_ok(){result=Err(Error::Cancelled);}}result
             }
             Self::Branch(p) => {
                 let r = repo.apply_branch_workflow(p, c)?;
-                out.details.push(format!("Last phase: {}. Journal: {}. Recovery namespace: {}. Verify its feature/base refs before restoring; an interrupted backup may not have completed.", r.phase, r.journal.display(), r.recovery_prefix));
-                out.details.push(format!("Original checkout: {}. Base: {}. Both branches are retained.", p.feature(), p.base()));
+                out.details.push(trf!(
+                    "Last phase: {phase}. Journal: {journal}. Recovery namespace: {prefix}. Verify its feature/base refs before restoring; an interrupted backup may not have completed.",
+                    phase = r.phase, journal = r.journal.display(), prefix = r.recovery_prefix
+                ));
+                out.details.push(trf!("Original checkout: {feature}. Base: {base}. Both branches are retained.", feature = p.feature(), base = p.base()));
                 if let Some(stash)=&r.recovery_stash {
-                    out.details.push(format!("Recovery stash retained: {stash}. If Sync paused, finish or abort the rebase before inspecting and applying this stash. It is never dropped automatically."));
+                    out.details.push(trf!("Recovery stash retained: {stash}. If Sync paused, finish or abort the rebase before inspecting and applying this stash. It is never dropped automatically.", stash));
                 }
-                if let Some(journal)=&r.saved_work_journal { out.details.push(format!("Saved-work journal: {}.",journal.display())); }
+                if let Some(journal)=&r.saved_work_journal { out.details.push(trf!("Saved-work journal: {path}.", path = journal.display())); }
                 if let Ok(head) = &r.head { out.details.push(match head {
-                    Head::Branch { name, target } => format!("Observed checkout: {} at {}.", String::from_utf8_lossy(name), target.as_str()),
-                    Head::Detached { target } => format!("Observed checkout: detached at {}.", target.as_str()),
-                    Head::Unborn { branch } => format!("Observed checkout: unborn {}.", String::from_utf8_lossy(branch)),
+                    Head::Branch { name, target } => trf!("Observed checkout: {name} at {target}.", name = String::from_utf8_lossy(name), target = target.as_str()),
+                    Head::Detached { target } => trf!("Observed checkout: detached at {target}.", target = target.as_str()),
+                    Head::Unborn { branch } => trf!("Observed checkout: unborn {name}.", name = String::from_utf8_lossy(branch)),
                 }); }
-                out.details.push("If Git paused, use Changes to continue or abort. After aborting a finish merge, switch back to the original feature branch if desired. Do not reset over local edits.".into());
+                out.details.push(tr("If Git paused, use Changes to continue or abort. After aborting a finish merge, switch back to the original feature branch if desired. Do not reset over local edits.").into());
                 out.summary = if p.kind() == BranchWorkflowKind::Sync {
-                    if p.options().save_changes {"Feature synchronized; tracked edits and staging restored. Recovery stash kept when created."} else {"Feature branch synchronized with its reviewed local base."}
-                } else if p.commits()==0 {"Base already contains the feature; base checked out, feature kept."}
-                else if p.options().allow_fast_forward && p.can_fast_forward() {"Base fast-forwarded to the reviewed feature; feature branch kept."}
-                else {"Feature merged into its reviewed local base; feature branch kept."}.into();
+                    if p.options().save_changes {tr("Feature synchronized; tracked edits and staging restored. Recovery stash kept when created.")} else {tr("Feature branch synchronized with its reviewed local base.")}
+                } else if p.commits()==0 {tr("Base already contains the feature; base checked out, feature kept.")}
+                else if p.options().allow_fast_forward && p.can_fast_forward() {tr("Base fast-forwarded to the reviewed feature; feature branch kept.")}
+                else {tr("Feature merged into its reviewed local base; feature branch kept.")}.into();
                 r.result.and_then(|()| r.state.map(|_|())).and_then(|()| r.head.map(|_|()))
             }
             Self::Prune(p) => {
                 let r = repo.prune_tracking_refs(p, selected, c)?;
                 if let Some(path) = r.recovery {
-                    out.details.push(format!("Recovery ref prefix: {path}. The ref transaction creates backups and deletes selected tracking refs together."));
+                    out.details.push(trf!("Recovery ref prefix: {path}. The ref transaction creates backups and deletes selected tracking refs together.", path));
                 }
                 out.summary =
-                    "Selected tracking refs pruned. Local branches and files kept.".into();
+                    tr("Selected tracking refs pruned. Local branches and files kept.").into();
                 r.result
             }
             Self::Delete(p) => {
                 let r = repo.delete_remote_branch(p, c)?;
                 out.details.push(
                     match r.remote_deleted {
-                        Some(true) => "Observed remote branch: absent.",
-                        Some(false) => "Observed remote branch: still present.",
+                        Some(true) => tr("Observed remote branch: absent."),
+                        Some(false) => tr("Observed remote branch: still present."),
                         None => {
-                            "Remote result is unknown. Refresh before deciding whether to retry."
+                            tr("Remote result is unknown. Refresh before deciding whether to retry.")
                         }
                     }
                     .into(),
                 );
-                out.summary = "Remote branch deletion confirmed; local branch kept.".into();
-                r.result.and_then(|()|if r.remote_deleted==Some(true){Ok(())}else{Err(Error::InvalidInput("remote_branch_unconfirmed: deletion could not be verified; do not retry blindly.".into()))})
+                out.summary = tr("Remote branch deletion confirmed; local branch kept.").into();
+                r.result.and_then(|()|if r.remote_deleted==Some(true){Ok(())}else{Err(Error::InvalidInput(format!("remote_branch_unconfirmed: {}", tr("deletion could not be verified; do not retry blindly."))))})
             }
             Self::Rename(p) => {
                 let backup = repo.rename_stash(p, c)?;
-                out.details.push(format!(
-                    "Previous stash metadata retained at {}.",
-                    backup.display()
+                out.details.push(trf!(
+                    "Previous stash metadata retained at {path}.",
+                    path = backup.display()
                 ));
                 out.summary =
-                    "Stash renamed. Commit, position, index and working files kept.".into();
+                    tr("Stash renamed. Commit, position, index and working files kept.").into();
                 Ok(())
             }
             Self::Saved(p) => {
@@ -215,23 +241,28 @@ impl Review {
                     cancelled:matches!(&r.result,Err(Error::Cancelled)),
                 });
                 let switching=matches!(p.action(),SavedWorkAction::Switch(_));
-                out.details.push(format!(
-                    "Last recovery phase: {}. Journal: {}.",
-                    r.phase,
-                    r.journal.display()
+                out.details.push(trf!(
+                    "Last recovery phase: {phase}. Journal: {journal}.",
+                    phase = r.phase,
+                    journal = r.journal.display()
                 ));
                 if let Some(id) = r.stash {
-                    out.details.push(format!("Recovery stash retained: {id}. Inspect Stashes before applying or dropping it. If integration paused, finish or abort it before reapplying."));
-                    out.summary = if switching {"Branch switched and tracked changes restored with staging. Recovery stash retained."} else {"Integration finished and saved changes reapplied. Recovery stash retained."}.into();
+                    out.details.push(trf!("Recovery stash retained: {id}. Inspect Stashes before applying or dropping it. If integration paused, finish or abort it before reapplying.", id));
+                    out.summary = if switching {tr("Branch switched and tracked changes restored with staging. Recovery stash retained.")} else {tr("Integration finished and saved changes reapplied. Recovery stash retained.")}.into();
                 } else {
-                    out.summary = if switching {"Branch switched. No tracked changes needed saving; untracked files kept."} else {"Integration finished. No tracked changes needed saving; no new stash was created."}.into();
+                    out.summary = if switching {tr("Branch switched. No tracked changes needed saving; untracked files kept.")} else {tr("Integration finished. No tracked changes needed saving; no new stash was created.")}.into();
                 }
                 r.result
             }
             Self::Lfs(p) => {
                 let r = repo.apply_lfs_prune(p, c)?;
-                out.details.push(format!("Removed {} verified cache objects ({} bytes). Remaining objects and working files kept.",r.removed,r.removed_bytes));
-                out.summary = "Reviewed LFS cache cleanup finished.".into();
+                out.details.push(trn!(
+                    r.removed,
+                    "Removed {n} verified cache object ({size}). Remaining objects and working files kept.",
+                    "Removed {n} verified cache objects ({size}). Remaining objects and working files kept.",
+                    size = trn!(r.removed_bytes, "{n} byte", "{n} bytes")
+                ));
+                out.summary = tr("Reviewed LFS cache cleanup finished.").into();
                 r.result
             }
         };
@@ -239,7 +270,7 @@ impl Review {
         if let Err(error) = result {
             out.recovery_pending = true;
             if !matches!(self,Self::CommitPush(_)) { out.summary =
-                "Operation stopped or needs review. Inspect the observed state before retrying."
+                tr("Operation stopped or needs review. Inspect the observed state before retrying.")
                     .into(); }
             out.details.push(user_error(&error));
         }
@@ -917,7 +948,7 @@ impl Rocket {
             {
                 s.applying = false;
                 d.error = Some(
-                    "Could not start; wait for repository work to finish, then review again."
+                    tr("Could not start; wait for repository work to finish, then review again.")
                         .into(),
                 );
             }

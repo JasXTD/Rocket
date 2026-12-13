@@ -2,7 +2,7 @@
 //! opens a small menu; each choice opens the existing reviewed merge, rebase or
 //! interactive-rebase dialog, prefilled. Nothing changes until that review is
 //! applied.
-use crate::{app::*, pages, style::*};
+use crate::{app::*, i18n::{tr, trf}, pages, style::*};
 use eframe::egui::*;
 use rocket_git::*;
 use std::collections::HashMap;
@@ -94,18 +94,18 @@ pub fn arrange(
     choice: CommitChoice,
 ) -> std::result::Result<Arrangement, &'static str> {
     if source == target {
-        return Err("Drop the commit on a different commit.");
+        return Err(tr("Drop the commit on a different commit."));
     }
     let line = linear(commits, head);
     let position = |id: &ObjectId| line.iter().position(|c| &c.id == id);
     let (Some(s), Some(t)) = (position(source), position(target)) else {
-        return Err("Only commits of the current branch after its latest merge can be rearranged.");
+        return Err(tr("Only commits of the current branch after its latest merge can be rearranged."));
     };
     let target_commit = line[t];
     // Newest first, so the larger index is the older commit.
     let oldest = s.max(t);
     if oldest >= PLAN_LIMIT {
-        return Err("An interactive rebase plan holds at most 200 commits.");
+        return Err(tr("An interactive rebase plan holds at most 200 commits."));
     }
     // Without a parent the oldest commit is the root, so the plan holds the whole branch.
     let base = line[oldest].parents.first().cloned();
@@ -127,7 +127,7 @@ pub fn arrange(
             .map(|c| &c.id)
             .eq(original.iter().map(|c| &c.id))
     {
-        return Err("The commit is already there.");
+        return Err(tr("The commit is already there."));
     }
     let entries = order
         .iter()
@@ -160,18 +160,15 @@ pub fn branch_choices<'a>(
     let current = branches
         .iter()
         .find(|b| b.is_head && b.kind == BranchKind::Local)
-        .ok_or("Merge and rebase need a checked-out branch.")?;
+        .ok_or(tr("Merge and rebase need a checked-out branch."))?;
     if source == target {
-        Err("Drop the branch on a different branch.".into())
+        Err(tr("Drop the branch on a different branch.").into())
     } else if target == current.reference {
         Ok((current, source))
     } else if source == current.reference {
         Ok((current, target))
     } else {
-        Err(format!(
-            "Merge and rebase change the checked-out branch, {}. Drag a branch onto it, or drag it onto another branch.",
-            short(&current.reference)
-        ))
+        Err(trf!("Merge and rebase change the checked-out branch, {branch}. Drag a branch onto it, or drag it onto another branch.", branch = short(&current.reference)))
     }
 }
 
@@ -348,11 +345,7 @@ impl Rocket {
                     match &pending.kind {
                         DropKind::Branch { source, target } => {
                             ui.label(
-                                RichText::new(format!(
-                                    "Drop “{}” on “{}”",
-                                    short(source),
-                                    short(target)
-                                ))
+                                RichText::new(trf!("Drop “{source}” on “{target}”", source = short(source), target = short(target)))
                                 .strong(),
                             );
                             let branches = snapshot.map_or(&[][..], |s| s.branches.as_slice());
@@ -364,13 +357,13 @@ impl Rocket {
                                     item(
                                         ui,
                                         "drop-merge",
-                                        &format!("Merge {other_name} into {current_name}"),
+                                        &trf!("Merge {other_name} into {current_name}", other_name, current_name),
                                         reference.clone().map(Intent::MergeBranch),
                                     );
                                     item(
                                         ui,
                                         "drop-rebase",
-                                        &format!("Rebase {current_name} on top of {other_name}"),
+                                        &trf!("Rebase {current_name} on top of {other_name}", current_name, other_name),
                                         reference.map(Intent::RebaseOnto),
                                     );
                                 }
@@ -393,32 +386,32 @@ impl Rocket {
                                     .map_or_else(|| id.to_string()[..9].to_owned(), subject)
                             };
                             let (source_label, target_label) = (label(source), label(target));
-                            ui.label(RichText::new(format!("Move “{source_label}”")).strong());
+                            ui.label(RichText::new(trf!("Move “{source_label}”", source_label)).strong());
                             let mut reason = None;
                             for (key, choice, text) in [
                                 (
                                     "drop-above",
                                     CommitChoice::Above,
-                                    format!("Above “{target_label}”"),
+                                    trf!("Above “{target_label}”", target_label),
                                 ),
                                 (
                                     "drop-below",
                                     CommitChoice::Below,
-                                    format!("Below “{target_label}”"),
+                                    trf!("Below “{target_label}”", target_label),
                                 ),
                                 (
                                     "drop-squash",
                                     CommitChoice::Squash,
-                                    format!("Squash into “{target_label}”"),
+                                    trf!("Squash into “{target_label}”", target_label),
                                 ),
                                 (
                                     "drop-fixup",
                                     CommitChoice::Fixup,
-                                    format!("Fixup into “{target_label}” (drop its message)"),
+                                    trf!("Fixup into “{target_label}” (drop its message)", target_label),
                                 ),
                             ] {
                                 let plan = head
-                                    .ok_or("Rearranging commits needs a checked-out branch.")
+                                    .ok_or(tr("Rearranging commits needs a checked-out branch."))
                                     .and_then(|head| {
                                         arrange(commits, head, source, target, choice)
                                     });
@@ -433,7 +426,7 @@ impl Rocket {
                         }
                     }
                     ui.separator();
-                    let r = ui.button("Cancel");
+                    let r = ui.button(tr("Cancel"));
                     pages::control(widgets, "drop-cancel", &r, ui.clip_rect());
                     close |= r.clicked();
                 });

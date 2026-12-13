@@ -1,0 +1,27 @@
+{
+  "needs attention": "à vérifier",
+  "local changes": "modifications locales",
+  "not initialized": "non initialisé",
+  "{n} submodules updated": {
+    "one": "{n} sous-module mis à jour",
+    "other": "{n} sous-modules mis à jour"
+  },
+  "Submodules are up to date": "Les sous-modules sont à jour",
+  "{path} left alone, {why}": "{path} laissé en l’état, {why}",
+  "{moved} · {count} left alone": "{moved} · sans changement : {count}",
+  "{n} submodules left alone": {
+    "one": "{n} sous-module laissé en l’état",
+    "other": "{n} sous-modules laissés en l’état"
+  },
+  "{path}: updated; previous commit kept at {reference}": "{path} : mis à jour, commit précédent conservé dans {reference}",
+  "{path}: updated": "{path} : mis à jour",
+  "{n} updates were not started.": {
+    "one": "{n} mise à jour n’a pas démarré.",
+    "other": "{n} mises à jour n’ont pas démarré."
+  },
+  "{path}: left alone, {why}": "{path} : laissé en l’état, {why}",
+  "Submodule update stopped. Inspect the checkout before retrying.": "Mise à jour des sous-modules interrompue. Vérifiez la copie de travail avant de réessayer.",
+  "Nothing is staged and no commit changes. Other clones aren't affected.": "Rien n’est indexé et aucun commit ne change. Les autres clones ne sont pas affectés.",
+  "new message": "nouveau message",
+  "unchanged": "inchangé"
+}

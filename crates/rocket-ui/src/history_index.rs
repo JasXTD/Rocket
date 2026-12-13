@@ -21,7 +21,7 @@ pub(crate) const SLOW: Duration = Duration::from_secs(1);
 /// Slow loads in a row before the notice shows: one busy moment is not enough.
 pub(crate) const SLOW_LOADS: u8 = 2;
 /// What the outcome calls the write, so the dialog can show the reason without it.
-pub(crate) const WRITE_PHASE: &str = "Write the commit index";
+pub(crate) const WRITE_PHASE: &str = crate::i18n::mark("Write the commit index");
 /// Bytes of index for each commit, measured on a 100,500-commit repository (60.0).
 const BYTES_A_COMMIT: u64 = 60;
 /// A cautious rate for the estimate: that repository wrote 16,000 to 53,000 a second.

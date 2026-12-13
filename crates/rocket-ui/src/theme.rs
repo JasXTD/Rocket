@@ -3,6 +3,7 @@
 //! or light; Ocean is Rocket's original navy. Custom starts from Ocean, Dark, Light or
 //! a Clay palette, takes its own accent and can show a picture behind the main
 //! window's panes (see [`picture`]).
+use crate::i18n::{mark, tr};
 use crate::style::Palette;
 use eframe::egui::{self, Color32};
 use std::ops::RangeInclusive;
@@ -30,12 +31,12 @@ impl Choice {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Ocean => "Ocean",
-            Self::Dark => "Dark",
-            Self::Light => "Light",
-            Self::System => "System",
-            Self::Clay => "Clay",
-            Self::Custom => "Custom",
+            Self::Ocean => tr("Ocean"),
+            Self::Dark => tr("Dark"),
+            Self::Light => tr("Light"),
+            Self::System => tr("System"),
+            Self::Clay => tr("Clay"),
+            Self::Custom => tr("Custom"),
         }
     }
 
@@ -84,9 +85,9 @@ impl ClayMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::FollowWindows => "Follow Windows",
-            Self::Dark => "Dark",
-            Self::Light => "Light",
+            Self::FollowWindows => tr("Follow Windows"),
+            Self::Dark => tr("Dark"),
+            Self::Light => tr("Light"),
         }
     }
 
@@ -118,11 +119,11 @@ impl Base {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Ocean => "Ocean",
-            Self::Dark => "Dark",
-            Self::Light => "Light",
-            Self::ClayDark => "Clay dark",
-            Self::ClayLight => "Clay light",
+            Self::Ocean => tr("Ocean"),
+            Self::Dark => tr("Dark"),
+            Self::Light => tr("Light"),
+            Self::ClayDark => tr("Clay dark"),
+            Self::ClayLight => tr("Clay light"),
         }
     }
 
@@ -165,14 +166,14 @@ pub enum Accent {
 
 /// The accent swatches offered in Preferences.
 pub const SWATCHES: [(&str, [u8; 3]); 8] = [
-    ("Cyan", [34, 195, 238]),
-    ("Blue", [91, 141, 239]),
-    ("Violet", [167, 139, 250]),
-    ("Pink", [244, 114, 182]),
-    ("Coral", [248, 113, 135]),
-    ("Orange", [255, 156, 66]),
-    ("Amber", [242, 179, 91]),
-    ("Green", [52, 211, 153]),
+    (mark("Cyan"), [34, 195, 238]),
+    (mark("Blue"), [91, 141, 239]),
+    (mark("Violet"), [167, 139, 250]),
+    (mark("Pink"), [244, 114, 182]),
+    (mark("Coral"), [248, 113, 135]),
+    (mark("Orange"), [255, 156, 66]),
+    (mark("Amber"), [242, 179, 91]),
+    (mark("Green"), [52, 211, 153]),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,12 +192,12 @@ impl Picture {
 
     pub fn label(&self) -> &'static str {
         match self {
-            Self::None => "None",
-            Self::Astronaut => "Astronaut",
-            Self::SpaceCat => "Space cat",
-            Self::Planet => "Planet",
-            Self::Stars => "Stars",
-            Self::Own(_) => "Your picture",
+            Self::None => tr("None"),
+            Self::Astronaut => tr("Astronaut"),
+            Self::SpaceCat => tr("Space cat"),
+            Self::Planet => tr("Planet"),
+            Self::Stars => tr("Starry sky"),
+            Self::Own(_) => tr("Your picture"),
         }
     }
 

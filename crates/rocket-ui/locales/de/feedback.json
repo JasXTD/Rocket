@@ -1,0 +1,26 @@
+{
+  "{branch} · rebasing": "{branch} · Rebase läuft",
+  "Startup settings could not be read: {error}. Existing state is preserved.": "Starteinstellungen konnten nicht gelesen werden: {error}. Der bestehende Zustand bleibt erhalten.",
+  "Could not open the browser link: {error}": "Link konnte nicht im Browser geöffnet werden: {error}",
+  "Rocket stayed open because an extension draft could not be saved: {error}": "Rocket bleibt geöffnet, da der Entwurf einer Erweiterung nicht gespeichert werden konnte: {error}",
+  "Drafts/settings could not be loaded or saved: {error}. Existing state is preserved.": "Entwürfe oder Einstellungen konnten nicht geladen oder gespeichert werden: {error}. Der bestehende Zustand bleibt erhalten.",
+  "{operation} did not complete": "{operation} wurde nicht abgeschlossen",
+  "Automatic refresh stopped: {error}. Use F5.": "Automatische Aktualisierung gestoppt: {error}. Drücke F5.",
+  "Drafts/settings could not be saved: {error}. Keep Rocket open or copy your draft before exiting.": "Entwürfe oder Einstellungen konnten nicht gespeichert werden: {error}. Lass Rocket geöffnet oder kopiere den Entwurf vor dem Beenden.",
+  "Binary file. Use Stage file to include it.": "Binärdatei. Wählen Sie „Datei stagen“, um sie einzubeziehen.",
+  "Untracked file preview. Stage the whole file to include it.": "Vorschau einer nicht verfolgten Datei. Merke die ganze Datei vor, um sie einzubeziehen.",
+  "File: {file}": "Datei: {file}",
+  "Binary content differs.": "Binärinhalte unterscheiden sich.",
+  "Git is unavailable. Choose a Git that works, then restart Rocket.": "Git ist nicht verfügbar. Wähle eine funktionierende Git-Installation und starte Rocket neu.",
+  "Rocket cannot start": "Rocket kann nicht gestartet werden",
+  "[Display limited to 16 KiB]": "[Anzeige auf 16 KiB begrenzt]",
+  "[Local display limited to 32,000 characters]": "[Lokale Anzeige auf 32.000 Zeichen begrenzt]",
+  "Configure and start Rocket's localhost server in {settings} → {mcp}, then share again.": "Richten Sie unter {settings} → {mcp} den lokalen Rocket-Server ein und starten Sie ihn. Geben Sie anschließend erneut frei.",
+  "{n} conflicts": {
+    "one": "{n} Konflikt",
+    "other": "{n} Konflikte"
+  },
+  "… [display limited]": "… [Anzeige gekürzt]",
+  "… [subject display limited]": "… [Betreff gekürzt]",
+  "… [truncated]": "… [gekürzt]"
+}

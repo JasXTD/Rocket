@@ -1674,7 +1674,7 @@ pub(super) fn canvas(ui: &mut Ui, s: &mut MapPage, rect: Rect, covered: bool, in
         }
         // Leave the wheel to the list. There are no cards to pan or zoom.
         strips(ui, s, &data, rect, intents, widgets);
-        if !covered { legend(ui, s, &layout, rect, widgets); }
+        if !covered { legend(ui, s, &layout, rect, rect.right() - 10., widgets); }
         return;
     }
     let size = rect.size();
@@ -1954,8 +1954,8 @@ pub(super) fn canvas(ui: &mut Ui, s: &mut MapPage, rect: Rect, covered: bool, in
     if covered {
         return;
     }
-    legend(ui, s, &layout, rect, widgets);
-    zoom_bar(ui, s, &layout, rect, widgets);
+    let bar = zoom_bar(ui, s, &layout, rect, widgets);
+    legend(ui, s, &layout, rect, bar.left() - 8., widgets);
 }
 
 /// Reading, the read's limit, nothing to connect, and errors: one line over the map.
@@ -2008,18 +2008,20 @@ fn strips(ui: &mut Ui, s: &mut MapPage, data: &RepositoryMap, rect: Rect, intent
 }
 
 /// The key at the bottom left: what the colour means, with the period or the base.
-fn legend(ui: &mut Ui, s: &mut MapPage, layout: &Picture, rect: Rect, widgets: &mut HashMap<String, UiControl>) {
-    let reserve = if layout.placed.is_empty() && layout.legend.deleted > 0 { 10. } else { 330. };
-    let area = Rect::from_min_max(pos2(rect.left() + 10., rect.bottom() - 42.), pos2(rect.right() - reserve, rect.bottom() - 8.));
+fn legend(ui: &mut Ui, s: &mut MapPage, layout: &Picture, rect: Rect, max_right: f32, widgets: &mut HashMap<String, UiControl>) {
+    // Wrap into the space left by the translated zoom controls. Anchor the
+    // measured rows to the bottom so extra lines grow up into the canvas.
+    let height_id = ui.scope_id().with("map-code-legend-height");
+    let height = ui.ctx().data(|d| d.get_temp::<f32>(height_id)).unwrap_or(34.);
+    let bottom = rect.bottom() - 8.;
+    let area = Rect::from_min_max(pos2(rect.left() + 10., bottom - height), pos2(max_right, bottom));
     if area.width() < 160. {
         return;
     }
-    let mut child = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::left_to_right(Align::Center)));
-    let ui = &mut child;
-    ui.spacing_mut().item_spacing.x = 8.;
+    let mut child = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min)));
     let frame = Frame::new().fill(PANEL()).stroke(Stroke::new(1., CARD_STROKE())).corner_radius(8.).inner_margin(Margin::symmetric(10, 4));
-    frame.show(ui, |ui| {
-        ui.horizontal(|ui| {
+    let measured = frame.show(&mut child, |ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.;
             let swatch = |ui: &mut Ui, c: Option<Color32>, text: &str| {
                 let (r, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
@@ -2136,10 +2138,14 @@ fn legend(ui: &mut Ui, s: &mut MapPage, layout: &Picture, rect: Rect, widgets: &
                 }
             }
         });
-    });
+    }).response.rect.height();
+    if (measured - height).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(height_id, measured));
+        ui.ctx().request_discard("Code map legend height");
+    }
 }
 
-fn zoom_bar(ui: &mut Ui, s: &mut MapPage, layout: &Picture, rect: Rect, widgets: &mut HashMap<String, UiControl>) {
+fn zoom_bar(ui: &mut Ui, s: &mut MapPage, layout: &Picture, rect: Rect, widgets: &mut HashMap<String, UiControl>) -> Rect {
     let fit_label = tr("Fit");
     let focus_label = tr("Focus");
     let buttons_width: f32 = ["−", "+", fit_label, focus_label]
@@ -2169,6 +2175,7 @@ fn zoom_bar(ui: &mut Ui, s: &mut MapPage, layout: &Picture, rect: Rect, widgets:
             s.focus = true;
         }
     });
+    bar
 }
 
 fn fit(s: &mut MapPage, layout: &Picture, rect: Rect) {

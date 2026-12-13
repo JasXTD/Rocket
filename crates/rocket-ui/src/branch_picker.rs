@@ -1,6 +1,6 @@
 //! A choice list with a filter field, for dialogs that pick a branch. Typing narrows
 //! the list by case-insensitive substring; long lists show a bounded number of rows.
-use crate::{app::UiControl, pages};
+use crate::{app::UiControl, i18n::{tr, trf}, pages};
 use eframe::egui::*;
 use std::collections::HashMap;
 
@@ -71,7 +71,7 @@ fn pick_labeled(
                     let mut filter = saved.clone().unwrap_or_default();
                     let r = ui.add(
                         TextEdit::singleline(&mut filter)
-                            .hint_text("Filter")
+                            .hint_text(tr("Filter"))
                             .desired_width(260.0),
                     );
                     if saved.is_none() {
@@ -98,13 +98,10 @@ fn pick_labeled(
                             }
                         });
                     if rows.is_empty() {
-                        ui.label(RichText::new("Nothing matches.").weak());
+                        ui.label(RichText::new(tr("Nothing matches.")).weak());
                     } else if rows.len() > SHOWN {
                         ui.label(
-                            RichText::new(format!(
-                                "{} more; type to narrow the list.",
-                                rows.len() - SHOWN
-                            ))
+                            RichText::new(trf!("{n} more; type to narrow the list.", n = rows.len() - SHOWN))
                             .weak(),
                         );
                     }

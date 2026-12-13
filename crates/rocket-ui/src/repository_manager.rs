@@ -3,6 +3,7 @@
 //! The page has its own sidebar (Library, Folders, Workspaces) in the app sidebar's place, the
 //! selection's repositories in a header-bar card and the selected item in a details card.
 use crate::{
+    i18n::{tr, trf, trn},
     app::*,
     backend::user_error,
     folder_browser::PickTarget,
@@ -128,7 +129,7 @@ impl State {
         self.check = None;
         self.checking_id = None;
         if let Some(o) = self.opening.take() {
-            self.notice = Some(format!("Stopped · {} opened", o.opened));
+            self.notice = Some(trf!("Stopped · {opened} opened", opened = o.opened));
             self.outcome = Outcome::Stopped;
         }
     }
@@ -143,8 +144,11 @@ const LABEL: f32 = 92.0;
 /// The Active tab column of a workspace form's repository list.
 const ACTIVE: f32 = 84.0;
 /// "1 repository", "3 repositories".
-fn count(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
+fn repository_count(n: usize) -> String {
+    trn!(n, "{n} repository", "{n} repositories")
+}
+fn folder_count(n: usize) -> String {
+    trn!(n, "{n} folder", "{n} folders")
 }
 /// The repositories a selection lists, in list order: a workspace's members (with its
 /// nested workspaces' when asked), or the saved ones in a folder, ungrouped or all.
@@ -176,28 +180,28 @@ pub(crate) fn selection_repositories(
 /// The selection's name, as the list's bar shows it.
 pub(crate) fn selection_title(library: &Library, selection: Selection) -> String {
     match selection {
-        Selection::All => "All saved".to_owned(),
-        Selection::Ungrouped => "Ungrouped".to_owned(),
+        Selection::All => tr("All saved").to_owned(),
+        Selection::Ungrouped => tr("Ungrouped").to_owned(),
         Selection::Folder(id) => library
             .folders
             .iter()
             .find(|f| f.id == id)
-            .map_or_else(|| "Folder".to_owned(), |f| f.name.clone()),
+            .map_or_else(|| tr("Folder").to_owned(), |f| f.name.clone()),
         Selection::Workspace(id) => library
             .workspaces
             .iter()
             .find(|w| w.id == id)
-            .map_or_else(|| "Workspace".to_owned(), |w| w.name.clone()),
+            .map_or_else(|| tr("Workspace").to_owned(), |w| w.name.clone()),
     }
 }
 /// A failed library check: a missing repository in plain words, anything else as Git said it.
 pub(crate) fn check_error(error: &rocket_git::Error) -> String {
     match error {
         rocket_git::Error::Git { operation: "discovery", code: Some(128), .. } => {
-            "No Git repository at this location (Git discovery, exit 128).".into()
+            tr("No Git repository at this location (Git discovery, exit 128).").into()
         }
         rocket_git::Error::Io { action: "resolve repository directory", .. } => {
-            "This location doesn't exist or can't be read.".into()
+            tr("This location doesn't exist or can't be read.").into()
         }
         _ => user_error(error),
     }
@@ -233,14 +237,14 @@ struct Parts<'a> {
     asked: Asked,
 }
 fn add_actions(ui: &mut Ui, p: &mut Parts<'_>) {
-    let r = pages::primary(ui, p.editable, "Add repository");
+    let r = pages::primary(ui, p.editable, tr("Add repository"));
     pages::control(p.widgets, "manager-add", &r, ui.clip_rect());
     if r.clicked() { p.asked.form = Some(FormKind::Repository(None)); }
-    let r = ui.add_enabled(p.editable, Button::new("Scan folder"));
+    let r = ui.add_enabled(p.editable, Button::new(tr("Scan folder")));
     pages::control(p.widgets, "manager-scan", &r, ui.clip_rect());
     p.asked.scan = r.clicked();
-    let r = ui.add_enabled(p.editable, Button::new("Save open tabs"))
-        .on_hover_text("Save the open tabs as a new workspace");
+    let r = ui.add_enabled(p.editable, Button::new(tr("Save open tabs")))
+        .on_hover_text(tr("Save the open tabs as a new workspace"));
     pages::control(p.widgets, "manager-workspace-save", &r, ui.clip_rect());
     if r.clicked() { p.asked.form = Some(FormKind::Workspace(None)); }
 }
@@ -324,7 +328,7 @@ fn none_yet(ui: &mut Ui) {
     ui.painter().text(
         pos2(rect.left() + 34.0, rect.center().y),
         Align2::LEFT_CENTER,
-        "None yet",
+        tr("None yet"),
         FontId::proportional(12.0),
         FAINT(),
     );
@@ -361,11 +365,11 @@ fn navigation(ui: &mut Ui, p: &mut Parts) {
             ui.add_enabled_ui(!p.busy, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add_space(4.0);
-                caption(ui, "Library", None, p.widgets);
+                caption(ui, tr("Library"), None, p.widgets);
                 let ungrouped = library.repositories.iter().filter(|r| r.folder.is_none()).count();
                 for (selection, key, image, label, n) in [
-                    (Selection::All, "manager-all", Icon::Database, "All saved", library.repositories.len()),
-                    (Selection::Ungrouped, "manager-ungrouped", Icon::Layout, "Ungrouped", ungrouped),
+                    (Selection::All, "manager-all", Icon::Database, tr("All saved"), library.repositories.len()),
+                    (Selection::Ungrouped, "manager-ungrouped", Icon::Layout, tr("Ungrouped"), ungrouped),
                 ] {
                     let r = nav_row(ui, image, label, n, 0.0, p.s.selection == selection, false);
                     pages::control(p.widgets, key, &r, ui.clip_rect());
@@ -373,7 +377,7 @@ fn navigation(ui: &mut Ui, p: &mut Parts) {
                         p.s.select(selection);
                     }
                 }
-                if caption(ui, "Folders", Some(("New folder", "manager-folder-new", editable)), p.widgets) {
+                if caption(ui, tr("Folders"), Some((tr("New folder"), "manager-folder-new", editable)), p.widgets) {
                     p.asked.form = Some(FormKind::Folder(None));
                 }
                 for folder in &library.folders {
@@ -389,7 +393,7 @@ fn navigation(ui: &mut Ui, p: &mut Parts) {
                 if library.folders.is_empty() {
                     none_yet(ui);
                 }
-                if caption(ui, "Workspaces", Some(("New workspace", "manager-workspace-new", editable)), p.widgets) {
+                if caption(ui, tr("Workspaces"), Some((tr("New workspace"), "manager-workspace-new", editable)), p.widgets) {
                     p.asked.workspace = Some(None);
                 }
                 let mut hidden_below = None;
@@ -417,7 +421,7 @@ fn navigation(ui: &mut Ui, p: &mut Parts) {
                             vec2(18.0, 26.0),
                         );
                         let t = ui.interact(rect, ui.scope_id().with(("manager-toggle", id)), Sense::click());
-                        let tip = if collapsed { "Expand workspace" } else { "Collapse workspace" };
+                        let tip = if collapsed { tr("Expand workspace") } else { tr("Collapse workspace") };
                         let ink = if ui.is_enabled() && t.hovered() { TEXT() } else { HINT() };
                         icon(
                             ui.painter(),
@@ -669,7 +673,7 @@ fn repository_list(ui: &mut Ui, p: &mut Parts) {
                 [width, CONTROL],
                 TextEdit::singleline(&mut p.s.filter)
                     .id_salt("manager-filter")
-                    .hint_text("Filter by name or path")
+                    .hint_text(tr("Filter by name or path"))
                     .margin(Margin { left: 26, right: if typed { 24 } else { 8 }, top: 0, bottom: 0 })
                     .align(Align2::LEFT_CENTER),
             );
@@ -685,7 +689,7 @@ fn repository_list(ui: &mut Ui, p: &mut Parts) {
                 let clear = ui.interact(x, ui.scope_id().with("manager-filter-x"), Sense::click());
                 let ink = if clear.hovered() { TEXT() } else { HINT() };
                 icon(ui.painter(), Rect::from_center_size(x.center(), vec2(10.0, 10.0)), Icon::Close, ink);
-                if clear.on_hover_text("Clear filter").clicked() {
+                if clear.on_hover_text(tr("Clear filter")).clicked() {
                     p.s.filter.clear();
                 }
             }
@@ -695,7 +699,7 @@ fn repository_list(ui: &mut Ui, p: &mut Parts) {
                 if r.clicked() {
                     p.asked.form = Some(FormKind::RemoveFolder(id));
                 }
-                let r = pages::tool(ui, Icon::Pencil, "Rename", editable);
+                let r = pages::tool(ui, Icon::Pencil, tr("Rename"), editable);
                 pages::control(p.widgets, "manager-folder-edit", &r, ui.clip_rect());
                 if r.clicked() {
                     p.asked.form = Some(FormKind::Folder(Some(id)));
@@ -718,17 +722,17 @@ fn repository_list(ui: &mut Ui, p: &mut Parts) {
             .copied()
             .collect();
         let counted = if !query.is_empty() {
-            format!("{} of {}", shown.len(), in_selection.len())
+            trf!("{count} of {total}", count = shown.len(), total = in_selection.len())
         } else if workspace.is_some() && p.s.include_nested && !nested.is_empty() {
-            format!("{} with nested", in_selection.len())
+            trf!("{count} with nested", count = in_selection.len())
         } else {
             in_selection.len().to_string()
         };
         bar_title(&mut row, None, &title, &counted);
         if library.repositories.is_empty() {
-            let labels = ["Add repository", "Scan folder"];
+            let labels = [tr("Add repository"), tr("Scan folder")];
             let width = buttons_width(ui, &labels);
-            empty(ui, Some(Icon::Database), "No saved repositories", width, |ui| {
+            empty(ui, Some(Icon::Database), tr("No saved repositories"), width, |ui| {
                 let r = pages::primary(ui, editable, labels[0]);
                 pages::control(p.widgets, "manager-empty-add", &r, ui.clip_rect());
                 if r.clicked() {
@@ -755,9 +759,9 @@ fn repository_list(ui: &mut Ui, p: &mut Parts) {
                     || r.name.to_lowercase().contains(&query)
                     || r.path.to_string_lossy().to_lowercase().contains(&query)
             }) {
-                let width = buttons_width(ui, &["Show all"]);
-                empty(ui, None, "Nothing here needs attention", width, |ui| {
-                    let r = pages::ghost(ui, true, "Show all");
+                let width = buttons_width(ui, &[tr("Show all")]);
+                empty(ui, None, tr("Nothing here needs attention"), width, |ui| {
+                    let r = pages::ghost(ui, true, tr("Show all"));
                     pages::control(p.widgets, "manager-attention-clear", &r, ui.clip_rect());
                     if r.clicked() {
                         p.s.status.attention_only = false;
@@ -765,9 +769,9 @@ fn repository_list(ui: &mut Ui, p: &mut Parts) {
                     }
                 });
             } else if !query.is_empty() {
-                let width = buttons_width(ui, &["Clear filter"]);
-                empty(ui, None, &format!("No repositories match “{}”", p.s.filter), width, |ui| {
-                    let r = pages::ghost(ui, true, "Clear filter");
+                let width = buttons_width(ui, &[tr("Clear filter")]);
+                empty(ui, None, &trf!("No repositories match “{query}”", query = p.s.filter), width, |ui| {
+                    let r = pages::ghost(ui, true, tr("Clear filter"));
                     pages::control(p.widgets, "manager-filter-clear", &r, ui.clip_rect());
                     if r.clicked() {
                         p.s.filter.clear();
@@ -776,12 +780,12 @@ fn repository_list(ui: &mut Ui, p: &mut Parts) {
                 });
             } else {
                 let text = match p.s.selection {
-                    Selection::Folder(_) => format!("No repositories in {title}"),
-                    Selection::Ungrouped => "Every repository is in a folder".to_owned(),
+                    Selection::Folder(_) => trf!("No repositories in {title}", title),
+                    Selection::Ungrouped => tr("Every repository is in a folder").to_owned(),
                     Selection::Workspace(_) if !nested.is_empty() && !p.s.include_nested => {
-                        "No repositories of its own".to_owned()
+                        tr("No repositories of its own").to_owned()
                     }
-                    _ => "No repositories".to_owned(),
+                    _ => tr("No repositories").to_owned(),
                 };
                 empty(ui, None, &text, 0.0, |_| {});
             }
@@ -808,18 +812,18 @@ fn repository_list(ui: &mut Ui, p: &mut Parts) {
                                     tags.push((from.name.clone(), pages::NEUTRAL()));
                                 }
                             } else if active == Some(repo.id) {
-                                tags.push(("Active tab".into(), pages::INFO()));
+                                tags.push((tr("Active tab").into(), pages::INFO()));
                             }
                         }
                         if p.tabs.iter().any(|t| same_path(&t.path, &repo.path)) {
-                            tags.push(("Open".into(), pages::INFO()));
+                            tags.push((tr("Open").into(), pages::INFO()));
                         }
                         let mut status = p.s.status.row(repo.id, &repo.path);
                         // Opening repositories one by one shows in the Upstream column.
                         if checking == Some(repo.id) {
-                            status.upstream = Some(Cell::Busy("Opening".into()));
+                            status.upstream = Some(Cell::Busy(tr("Opening").into()));
                         } else if waiting.contains(&repo.id) {
-                            status.upstream = Some(Cell::Pill("Waiting".into(), pages::NEUTRAL()));
+                            status.upstream = Some(Cell::Pill(tr("Waiting").into(), pages::NEUTRAL()));
                         }
                         // A workspace lists what it opens; its card on the right is the selection.
                         if workspace.is_some() {
@@ -858,13 +862,13 @@ fn status_strip(ui: &mut Ui, p: &mut Parts, all: usize, attention: usize, pullab
     );
     row.spacing_mut().item_spacing.x = 8.0;
     let on = p.s.status.attention_only;
-    let r = chip(&mut row, "All", all, !on, false);
+    let r = chip(&mut row, tr("All"), all, !on, false);
     pages::control(p.widgets, "manager-chip-all", &r, row.clip_rect());
     if r.clicked() {
         p.s.status.attention_only = false;
         row.ctx().request_repaint();
     }
-    let r = chip(&mut row, "Needs attention", attention, on, attention > 0);
+    let r = chip(&mut row, tr("Needs attention"), attention, on, attention > 0);
     pages::control(p.widgets, "manager-chip-attention", &r, row.clip_rect());
     if r.clicked() {
         p.s.status.attention_only = true;
@@ -877,7 +881,7 @@ fn status_strip(ui: &mut Ui, p: &mut Parts, all: usize, attention: usize, pullab
     row.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         if let Some(batch) = &p.s.status.batch {
-            let r = pages::danger_ghost(ui, !batch.stopping, "Stop");
+            let r = pages::danger_ghost(ui, !batch.stopping, tr("Stop"));
             pages::control(p.widgets, "manager-stop", &r, ui.clip_rect());
             p.asked.stop |= r.clicked();
             busy_line(ui, &batch.progress());
@@ -885,21 +889,21 @@ fn status_strip(ui: &mut Ui, p: &mut Parts, all: usize, attention: usize, pullab
         }
         let (ready, writing) = (p.editable && !p.writing, p.writing);
         let wait = |r: Response| {
-            if writing { r.on_disabled_hover_text("Waiting for the current Git operation") } else { r }
+            if writing { r.on_disabled_hover_text(tr("Waiting for the current Git operation")) } else { r }
         };
-        let r = wait(icon_button(ui, Icon::Pull, "Pull all", ready && pullable));
-        let r = if pullable { r } else { r.on_disabled_hover_text("No repository here has an upstream") };
+        let r = wait(icon_button(ui, Icon::Pull, tr("Pull all"), ready && pullable));
+        let r = if pullable { r } else { r.on_disabled_hover_text(tr("No repository here has an upstream")) };
         pages::control(p.widgets, "manager-pull-all", &r, ui.clip_rect());
         if r.clicked() {
             p.asked.batch = Some(BatchKind::Pull);
         }
-        let r = wait(icon_button(ui, Icon::Fetch, "Fetch all", ready));
+        let r = wait(icon_button(ui, Icon::Fetch, tr("Fetch all"), ready));
         pages::control(p.widgets, "manager-fetch-all", &r, ui.clip_rect());
         if r.clicked() {
             p.asked.batch = Some(BatchKind::Fetch);
         }
         let r = crate::chrome::icon_button(ui, Icon::Refresh, p.editable && !p.s.status.checking(), false, 28.0)
-            .on_hover_text("Check again");
+            .on_hover_text(tr("Check again"));
         pages::control(p.widgets, "manager-check", &r, ui.clip_rect());
         p.asked.check |= r.clicked();
         // What the reads or the last run say, in the room that is left.
@@ -921,7 +925,7 @@ fn status_strip(ui: &mut Ui, p: &mut Parts, all: usize, attention: usize, pullab
 /// [`pages::tool`] with a trash icon and red ink, for removing the selected folder.
 fn remove_tool(ui: &mut Ui, enabled: bool) -> Response {
     let font = FontId::proportional(12.5);
-    let width = ui.painter().layout_no_wrap("Remove".into(), font.clone(), RED()).size().x;
+    let width = ui.painter().layout_no_wrap(tr("Remove").into(), font.clone(), RED()).size().x;
     let response = ui.add_enabled(enabled, Button::new("").frame(false).min_size(vec2(width + 38.0, 28.0)));
     let rect = response.rect;
     let hot = enabled && (response.hovered() || response.has_focus());
@@ -937,9 +941,16 @@ fn remove_tool(ui: &mut Ui, enabled: bool) -> Response {
         ink,
     );
     ui.painter()
-        .text(pos2(rect.left() + 28.0, rect.center().y), Align2::LEFT_CENTER, "Remove", font, ink);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, "Remove"));
+        .text(pos2(rect.left() + 28.0, rect.center().y), Align2::LEFT_CENTER, tr("Remove"), font, ink);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, tr("Remove")));
     response
+}
+/// Wrap a long translation within the label column, keeping short labels centered.
+fn column_label(ui: &mut Ui, label: &str, min_height: f32, color: Color32) {
+    let text = ui.painter().layout(label.to_owned(), FontId::proportional(13.0), color, LABEL);
+    let height = text.size().y;
+    let (rect, _) = ui.allocate_exact_size(vec2(LABEL, height.max(min_height)), Sense::hover());
+    ui.painter().galley(rect.left_center() - vec2(0.0, height / 2.0), text, color);
 }
 /// A details row: the label in a fixed column and the value beside it, wrapping under itself.
 fn detail(ui: &mut Ui, label: &str, value: &str, color: Color32) {
@@ -947,9 +958,7 @@ fn detail(ui: &mut Ui, label: &str, value: &str, color: Color32) {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            let (rect, _) = ui.allocate_exact_size(vec2(LABEL, 18.0), Sense::hover());
-            ui.painter()
-                .text(rect.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.0), HINT());
+            column_label(ui, label, 18.0, HINT());
             ui.add(Label::new(RichText::new(value).size(13.0).color(color)).wrap());
         });
     });
@@ -976,7 +985,7 @@ fn opening_foot(ui: &mut Ui, p: &mut Parts) -> bool {
     let Some(o) = &p.s.opening else {
         return false;
     };
-    let r = pages::danger_ghost(ui, true, "Stop");
+    let r = pages::danger_ghost(ui, true, tr("Stop"));
     pages::control(p.widgets, "manager-stop", &r, ui.clip_rect());
     p.asked.stop = r.clicked();
     let done = o.opened + o.failed;
@@ -986,7 +995,7 @@ fn opening_foot(ui: &mut Ui, p: &mut Parts) -> bool {
         .checking_id
         .and_then(|id| p.library.repositories.iter().find(|r| r.id == id))
         .map_or_else(String::new, |r| format!(" · {}", r.name));
-    pages::footer_status(ui, true, &format!("Opening {} of {}{name}", (done + 1).min(total.max(1)), total.max(1)));
+    pages::footer_status(ui, true, &trf!("Opening {count} of {total}{name}", count = (done + 1).min(total.max(1)), total = total.max(1), name));
     true
 }
 /// After Fetch all or Pull all, in the details card's place: what happened to each
@@ -1004,15 +1013,15 @@ fn result_card(ui: &mut Ui, p: &mut Parts, room: f32) -> f32 {
     let detail = format!(
         "{} · {}",
         result.scope,
-        crate::repository_status::plural(result.total, "repository", "repositories")
+        repository_count(result.total)
     );
-    let took = format!("Took {} s", result.took.as_secs().max(1));
+    let took = trf!("Took {seconds} s", seconds = result.took.as_secs().max(1));
     // Each group's rows: the name, what happened in words and colour, and a pill.
     type Line = (String, String, Color32, Option<(String, Color32)>);
     let mut groups: Vec<(&str, Vec<Line>)> = Vec::new();
     let order: [(&str, &str); 6] = match kind {
-        BatchKind::Pull => [("Failed", "failed"), ("Skipped", "skipped"), ("Pulled", "pulled"), ("Nothing to pull", "up_to_date"), ("Stopped", "stopped"), ("", "fetched")],
-        BatchKind::Fetch => [("Failed", "failed"), ("Skipped", "skipped"), ("Fetched", "fetched"), ("Stopped", "stopped"), ("", "pulled"), ("", "up_to_date")],
+        BatchKind::Pull => [(tr("Failed"), "failed"), (tr("Skipped"), "skipped"), (tr("Pulled"), "pulled"), (tr("Nothing to pull"), "up_to_date"), (tr("Stopped"), "stopped"), ("", "fetched")],
+        BatchKind::Fetch => [(tr("Failed"), "failed"), (tr("Skipped"), "skipped"), (tr("Fetched"), "fetched"), (tr("Stopped"), "stopped"), ("", "pulled"), ("", "up_to_date")],
     };
     for (label, code) in order.into_iter().filter(|(label, _)| !label.is_empty()) {
         let mut lines = Vec::new();
@@ -1027,20 +1036,20 @@ fn result_card(ui: &mut Ui, p: &mut Parts, room: f32) -> f32 {
             };
             let line = match outcome {
                 Outcome::Failed(why) => (why.clone(), RED(), None),
-                Outcome::Skipped(why) if why == "Diverged" => (why.clone(), TEXT_SOFT(), now),
+                Outcome::Skipped(why) if why == "Diverged" => (tr("Diverged").into(), TEXT_SOFT(), now),
                 Outcome::Skipped(why) => (why.clone(), TEXT_SOFT(), None),
                 Outcome::Pulled { commits, head } => (
-                    format!("now at {head}"),
+                    trf!("now at {head}", head),
                     FAINT(),
                     commits.map(|n| (format!("↓{n}"), GREEN())),
                 ),
                 Outcome::UpToDate => match now {
-                    Some((text, _)) if text.starts_with('↑') => (format!("Up to date, {text} to push"), FAINT(), None),
-                    _ => ("Up to date".into(), FAINT(), None),
+                    Some((text, _)) if text.starts_with('↑') => (trf!("Up to date, {text} to push", text), FAINT(), None),
+                    _ => (tr("Up to date").into(), FAINT(), None),
                 },
-                Outcome::Fetched { changed: true } => ("Updated".into(), TEXT_SOFT(), now),
-                Outcome::Fetched { changed: false } => ("Nothing new".into(), FAINT(), None),
-                Outcome::Stopped => ("Stopped".into(), FAINT(), None),
+                Outcome::Fetched { changed: true } => (tr("Updated").into(), TEXT_SOFT(), now),
+                Outcome::Fetched { changed: false } => (tr("Nothing new").into(), FAINT(), None),
+                Outcome::Stopped => (tr("Stopped").into(), FAINT(), None),
             };
             lines.push((repo.name.clone(), line.0, line.1, line.2));
         }
@@ -1060,7 +1069,7 @@ fn result_card(ui: &mut Ui, p: &mut Parts, room: f32) -> f32 {
     card(ui, false, |ui| {
         let image = if kind == BatchKind::Pull { Icon::Pull } else { Icon::Fetch };
         bar(ui, Some(image), kind.title(), &detail, |ui| {
-            let r = crate::chrome::icon_button(ui, Icon::Close, true, false, 24.0).on_hover_text("Close");
+            let r = crate::chrome::icon_button(ui, Icon::Close, true, false, 24.0).on_hover_text(tr("Close"));
             pages::control(p.widgets, "manager-result-close", &r, ui.clip_rect());
             p.asked.result_close |= r.clicked();
         });
@@ -1130,7 +1139,7 @@ fn result_card(ui: &mut Ui, p: &mut Parts, room: f32) -> f32 {
         natural = 40.0 + 34.0 + output.content_size.y + 46.0 + 2.0;
         card_foot(ui, None, |ui| {
             if need_you > 0 {
-                let label = if need_you == 1 { "Open 1 in a tab".to_owned() } else { format!("Open {need_you} in tabs") };
+                let label = trn!(need_you, "Open {n} in a tab", "Open {n} in tabs");
                 let r = icon_button(ui, Icon::Folder, &label, p.editable && !p.writing);
                 pages::control(p.widgets, "manager-result-open", &r, ui.clip_rect());
                 p.asked.result_open |= r.clicked();
@@ -1164,12 +1173,12 @@ fn details(ui: &mut Ui, p: &mut Parts, room: f32, stacked: bool) -> f32 {
     let mut natural = 0.0;
     card(ui, false, |ui| {
         if let Some(w) = workspace {
-            bar(ui, Some(Icon::Modules), &w.name, "Workspace", |_| {});
+            bar(ui, Some(Icon::Modules), &w.name, tr("Workspace"), |_| {});
         } else if let Some(repo) = repository {
             let status = if missing {
-                Some(("Folder missing", RED()))
+                Some((tr("Folder missing"), RED()))
             } else if p.tabs.iter().any(|t| same_path(&t.path, &repo.path)) {
-                Some(("Open", pages::INFO()))
+                Some((tr("Open"), pages::INFO()))
             } else {
                 None
             };
@@ -1180,18 +1189,18 @@ fn details(ui: &mut Ui, p: &mut Parts, room: f32, stacked: bool) -> f32 {
             });
         } else if stacked {
             // Under the list in a narrow window, an empty card keeps to its bar.
-            bar(ui, None, "", "No selection", |ui| {
-                ui.label(RichText::new("Select a repository").size(12.0).color(FAINT()));
+            bar(ui, None, "", tr("No selection"), |ui| {
+                ui.label(RichText::new(tr("Select a repository")).size(12.0).color(FAINT()));
             });
             natural = 40.0 + 2.0;
             return;
         } else {
-            bar(ui, None, "", "No selection", |_| {});
+            bar(ui, None, "", tr("No selection"), |_| {});
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 96.0), Sense::hover());
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "Select a repository",
+                tr("Select a repository"),
                 FontId::proportional(13.0),
                 FAINT(),
             );
@@ -1239,12 +1248,12 @@ fn details(ui: &mut Ui, p: &mut Parts, room: f32, stacked: bool) -> f32 {
                             .hline(ui.max_rect().x_range(), top, Stroke::new(1.0, ROW_LINE()));
                         ui.add_space(4.0);
                     }
-                    detail(ui, "Location", &crate::views::display_path(&repo.path), TEXT_SOFT());
-                    detail(ui, "Folder", folder.map_or("Ungrouped", |f| f.name.as_str()), TEXT());
+                    detail(ui, tr("Location"), &crate::views::display_path(&repo.path), TEXT_SOFT());
+                    detail(ui, tr("Folder"), folder.map_or(tr("Ungrouped"), |f| f.name.as_str()), TEXT());
                     if workspaces.is_empty() {
-                        detail(ui, "Workspaces", "None", MUTED());
+                        detail(ui, tr("Workspaces"), tr("None"), MUTED());
                     } else {
-                        detail(ui, "Workspaces", &workspaces.join(", "), TEXT());
+                        detail(ui, tr("Workspaces"), &workspaces.join(", "), TEXT());
                     }
                     // The status read's note, or why the last Open failed.
                     if let Some((color, text)) = note.or_else(|| p.s.unavailable.get(&repo.id).map(|e| (AMBER(), e.clone()))) {
@@ -1265,28 +1274,28 @@ fn details(ui: &mut Ui, p: &mut Parts, room: f32, stacked: bool) -> f32 {
                 let ready = library
                     .workspace_members(w.id, p.s.include_nested)
                     .is_ok_and(|ids| !ids.is_empty());
-                (ready, "Open workspace", FormKind::Workspace(Some(w.id)), FormKind::RemoveWorkspace(w.id))
+                (ready, tr("Open workspace"), FormKind::Workspace(Some(w.id)), FormKind::RemoveWorkspace(w.id))
             } else {
                 let id = repository.map_or(0, |r| r.id);
-                (!missing, "Open", FormKind::Repository(Some(id)), FormKind::RemoveRepository(id))
+                (!missing, tr("Open"), FormKind::Repository(Some(id)), FormKind::RemoveRepository(id))
             };
             let r = pages::primary(ui, open && !p.busy, label);
             pages::control(p.widgets, "manager-open", &r, ui.clip_rect());
             p.asked.open |= r.clicked();
-            let r = ui.add_enabled(editable, Button::new("Edit"));
+            let r = ui.add_enabled(editable, Button::new(tr("Edit")));
             pages::control(p.widgets, "manager-edit", &r, ui.clip_rect());
             if r.clicked() {
                 p.asked.form = Some(edit);
             }
             if let Some(w) = workspace {
-                let r = pages::tool(ui, Icon::Plus, "New child", editable);
+                let r = pages::tool(ui, Icon::Plus, tr("New child"), editable);
                 pages::control(p.widgets, "manager-workspace-child", &r, ui.clip_rect());
                 if r.clicked() {
                     p.asked.workspace = Some(Some(w.id));
                 }
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let r = pages::danger_ghost(ui, editable, "Remove");
+                let r = pages::danger_ghost(ui, editable, tr("Remove"));
                 pages::control(p.widgets, "manager-remove", &r, ui.clip_rect());
                 if r.clicked() {
                     p.asked.form = Some(remove);
@@ -1318,8 +1327,8 @@ fn workspace_rows(ui: &mut Ui, p: &mut Parts, w: &Workspace) {
         own.to_string()
     } else {
         match library.workspace_members(w.id, true) {
-            Ok(ids) => format!("{own} here · {} with nested", ids.len()),
-            Err(_) => format!("{own} here · more than {MAX_WORKSPACE_REPOSITORIES} with nested"),
+            Ok(ids) => trf!("{own} here · {total} with nested", total = ids.len(), own),
+            Err(_) => trf!("{own} here · more than {MAX_WORKSPACE_REPOSITORIES} with nested", own, MAX_WORKSPACE_REPOSITORIES),
         }
     };
     let members = library.workspace_members(w.id, p.s.include_nested);
@@ -1329,16 +1338,16 @@ fn workspace_rows(ui: &mut Ui, p: &mut Parts, w: &Workspace) {
         .or_else(|| members.as_ref().ok().and_then(|ids| ids.first().copied()))
         .and_then(|id| library.repositories.iter().find(|r| r.id == id));
     let rows = [
-        ("Parent", parent.unwrap_or_else(|| "Top level".into()), TEXT()),
-        ("Repositories", repositories, TEXT()),
+        (tr("Parent"), parent.unwrap_or_else(|| tr("Top level").into()), TEXT()),
+        (tr("Repositories"), repositories, TEXT()),
         if children.is_empty() {
-            ("Nested", "None".into(), MUTED())
+            (tr("Nested"), tr("None").into(), MUTED())
         } else {
-            ("Nested", children.join(", "), TEXT())
+            (tr("Nested"), children.join(", "), TEXT())
         },
         match active {
-            Some(repo) => ("Active tab", repo.name.clone(), TEXT()),
-            None => ("Active tab", "None".into(), MUTED()),
+            Some(repo) => (tr("Active tab"), repo.name.clone(), TEXT()),
+            None => (tr("Active tab"), tr("None").into(), MUTED()),
         },
     ];
     // Stacked under the list, the card is wide but short: two rows to a line keep the switch
@@ -1368,11 +1377,11 @@ fn workspace_rows(ui: &mut Ui, p: &mut Parts, w: &Workspace) {
     Frame::new().inner_margin(Margin::symmetric(14, 9)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Include nested workspaces").size(13.0));
+            ui.label(RichText::new(tr("Include nested workspaces")).size(13.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let enabled = !p.busy && descendants > 0;
                 let r = ui
-                    .add_enabled_ui(enabled, |ui| switch(ui, &mut p.s.include_nested, "Include nested workspaces"))
+                    .add_enabled_ui(enabled, |ui| switch(ui, &mut p.s.include_nested, tr("Include nested workspaces")))
                     .inner;
                 pages::control(p.widgets, "manager-include-nested", &r, ui.clip_rect());
                 // The list above already showed this frame's members.
@@ -1387,9 +1396,7 @@ fn workspace_rows(ui: &mut Ui, p: &mut Parts, w: &Workspace) {
 fn labelled(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui)) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(LABEL, CONTROL), Sense::hover());
-        ui.painter()
-            .text(rect.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.0), MUTED());
+        column_label(ui, label, CONTROL, MUTED());
         content(ui);
     });
 }
@@ -1398,7 +1405,7 @@ impl Rocket {
         if let Selection::Workspace(id) = self.manager.selection {
             self.library.workspace_members(id, self.manager.include_nested)?.iter()
                 .map(|id| self.library.repositories.iter().find(|r| r.id == *id)
-                    .map(|r| r.path.clone()).ok_or("A workspace repository no longer exists. Review its membership."))
+                    .map(|r| r.path.clone()).ok_or(tr("A workspace repository no longer exists. Review its membership.")))
                 .collect()
         } else {
             Ok(self.manager
@@ -1493,7 +1500,7 @@ impl Rocket {
             return;
         };
         if f.baseline != self.library {
-            f.error = Some("Saved selections changed. Close this form and review again.".into());
+            f.error = Some(tr("Saved selections changed. Close this form and review again.").into());
             return;
         }
         let mut draft = f.draft.clone();
@@ -1605,7 +1612,7 @@ impl Rocket {
             Err(error) => { self.manager.error = Some(error.into()); return; }
         };
         if paths.is_empty() {
-            self.manager.error = Some("Nothing to open.".into());
+            self.manager.error = Some(tr("Nothing to open.").into());
             return;
         }
         let active = if let Selection::Workspace(id) = self.manager.selection {
@@ -1682,8 +1689,8 @@ impl Rocket {
                     Err(e) => {
                         let error = check_error(&e);
                         let saved = self.library.repositories.iter().find(|r| r.id == id);
-                        let name = saved.map_or("A saved repository", |r| r.name.as_str());
-                        self.manager.error = Some(format!("Couldn't open {name}: {error}"));
+                        let name = saved.map_or(tr("A saved repository"), |r| r.name.as_str());
+                        self.manager.error = Some(trf!("Couldn't open {name}: {error}", name, error));
                         // The row says so too: Folder missing, or Couldn't check.
                         if let Some(path) = saved.map(|r| r.path.clone()) {
                             self.manager.status.record_failure(id, &path, &error);
@@ -1743,9 +1750,9 @@ impl Rocket {
                     self.active = index;
                 }
                 self.manager.notice = Some(if o.failed == 0 {
-                    format!("Opened {}", o.opened)
+                    trf!("Opened {count}", count = o.opened)
                 } else {
-                    format!("Opened {} · {} unavailable", o.opened, o.failed)
+                    trf!("Opened {count} · {failed} unavailable", count = o.opened, failed = o.failed)
                 });
                 self.manager.outcome = if o.failed == 0 { Outcome::Opened } else { Outcome::Partial };
             }
@@ -1789,13 +1796,13 @@ impl Rocket {
         let library = p.library;
         let summary = format!(
             "{} · {} · {}",
-            count(library.repositories.len(), "repository", "repositories"),
-            count(library.folders.len(), "folder", "folders"),
-            count(library.workspaces.len(), "workspace", "workspaces"),
+            repository_count(library.repositories.len()),
+            folder_count(library.folders.len()),
+            trn!(library.workspaces.len(), "{n} workspace", "{n} workspaces"),
         );
         let compact = main.width() < 1000.0;
-        pages::header(&mut body, Icon::Database, "Repository manager", &summary, |ui| {
-            let r = pages::ghost(ui, !busy, "Close");
+        pages::header(&mut body, Icon::Database, tr("Repository manager"), &summary, |ui| {
+            let r = pages::ghost(ui, !busy, tr("Close"));
             pages::control(p.widgets, "manager-close", &r, ui.clip_rect());
             p.asked.close = r.clicked();
             if !compact { add_actions(ui, &mut p); }
@@ -1909,15 +1916,15 @@ impl Rocket {
             return;
         };
         let (image, title) = match f.kind {
-            FormKind::Repository(None) => (Icon::Branch, "Add repository".to_owned()),
-            FormKind::Repository(Some(_)) => (Icon::Branch, "Edit repository".to_owned()),
-            FormKind::Folder(None) => (Icon::Folder, "New folder".to_owned()),
-            FormKind::Folder(Some(_)) => (Icon::Folder, "Rename folder".to_owned()),
-            FormKind::Workspace(None) => (Icon::Modules, "New workspace".to_owned()),
-            FormKind::Workspace(Some(_)) => (Icon::Modules, "Edit workspace".to_owned()),
-            FormKind::RemoveRepository(_) => (Icon::Trash, format!("Remove {} from Rocket", f.name)),
-            FormKind::RemoveFolder(_) => (Icon::Trash, format!("Remove folder {}", f.name)),
-            FormKind::RemoveWorkspace(_) => (Icon::Trash, format!("Remove workspace {}", f.name)),
+            FormKind::Repository(None) => (Icon::Branch, tr("Add repository").to_owned()),
+            FormKind::Repository(Some(_)) => (Icon::Branch, tr("Edit repository").to_owned()),
+            FormKind::Folder(None) => (Icon::Folder, tr("New folder").to_owned()),
+            FormKind::Folder(Some(_)) => (Icon::Folder, tr("Rename folder").to_owned()),
+            FormKind::Workspace(None) => (Icon::Modules, tr("New workspace").to_owned()),
+            FormKind::Workspace(Some(_)) => (Icon::Modules, tr("Edit workspace").to_owned()),
+            FormKind::RemoveRepository(_) => (Icon::Trash, trf!("Remove {name} from Rocket", name = f.name)),
+            FormKind::RemoveFolder(_) => (Icon::Trash, trf!("Remove folder {name}", name = f.name)),
+            FormKind::RemoveWorkspace(_) => (Icon::Trash, trf!("Remove workspace {name}", name = f.name)),
         };
         let removal = f.kind.removal();
         let response = pages::review(
@@ -1939,8 +1946,9 @@ impl Rocket {
                             removal_rows(ui, f);
                         }
                         FormKind::Repository(_) => {
-                            labelled(ui, "Location", |ui| {
-                                let width = (ui.available_width() - 76.0 - ui.spacing().item_spacing.x).max(80.0);
+                            labelled(ui, tr("Location"), |ui| {
+                                let browse_width = pages::button_width(ui, tr("Browse"), 76.0);
+                                let width = (ui.available_width() - browse_width - ui.spacing().item_spacing.x).max(80.0);
                                 let r = ui.add_sized(
                                     [width, CONTROL],
                                     TextEdit::singleline(&mut f.path)
@@ -1948,16 +1956,16 @@ impl Rocket {
                                         .align(Align2::LEFT_CENTER),
                                 );
                                 pages::control(widgets, "manager-path", &r, ui.clip_rect());
-                                let r = ui.add_sized([76.0, CONTROL], Button::new("Browse"));
+                                let r = ui.add_sized([browse_width, CONTROL], Button::new(tr("Browse")));
                                 pages::control(widgets, "manager-browse", &r, ui.clip_rect());
                                 browse = r.clicked();
                             });
                             name_row(ui, widgets, &mut f.name);
-                            labelled(ui, "Folder", |ui| {
+                            labelled(ui, tr("Folder"), |ui| {
                                 let selected = f
                                     .folder
                                     .and_then(|id| f.draft.folders.iter().find(|x| x.id == id))
-                                    .map_or_else(|| "Ungrouped".to_owned(), |x| x.name.clone());
+                                    .map_or_else(|| tr("Ungrouped").to_owned(), |x| x.name.clone());
                                 let width = ui.available_width().min(320.0);
                                 let layer = ui.layer_id();
                                 let r = ComboBox::from_id_salt("manager-folder")
@@ -1968,7 +1976,7 @@ impl Rocket {
                                         // Keep popup painting and pointer input above the modal review.
                                         ui.ctx().set_sublayer(layer, ui.layer_id());
                                         ui.set_max_width(width);
-                                        let r = ui.selectable_value(&mut f.folder, None, "Ungrouped");
+                                        let r = ui.selectable_value(&mut f.folder, None, tr("Ungrouped"));
                                         if r.clicked() {
                                             ui.close();
                                         }
@@ -1988,15 +1996,15 @@ impl Rocket {
                         FormKind::Folder(_) => name_row(ui, widgets, &mut f.name),
                         FormKind::Workspace(current) => {
                             name_row(ui, widgets, &mut f.name);
-                            labelled(ui, "Parent", |ui| {
-                                let parent = f.parent.and_then(|id| f.draft.workspace_path(id)).unwrap_or_else(|| "Top level".into());
+                            labelled(ui, tr("Parent"), |ui| {
+                                let parent = f.parent.and_then(|id| f.draft.workspace_path(id)).unwrap_or_else(|| tr("Top level").into());
                                 let parent_width = ui.available_width().min(320.0);
                                 let dialog_layer = ui.layer_id();
                                 let r = ComboBox::from_id_salt("manager-parent").selected_text(parent).truncate().width(parent_width).show_ui(ui, |ui| {
                                     // Keep popup painting and pointer input above the modal review.
                                     ui.ctx().set_sublayer(dialog_layer, ui.layer_id());
                                     ui.set_max_width(parent_width);
-                                    let r = ui.selectable_value(&mut f.parent, None, "Top level");
+                                    let r = ui.selectable_value(&mut f.parent, None, tr("Top level"));
                                     if r.clicked() { ui.close(); }
                                     pages::control(widgets, "manager-parent-none", &r, ui.clip_rect());
                                     for (id, _) in f.draft.workspace_tree() {
@@ -2011,7 +2019,7 @@ impl Rocket {
                                 }).response;
                                 pages::control(widgets, "manager-parent", &r, ui.clip_rect());
                             });
-                            labelled(ui, "Repositories", |ui| member_list(ui, widgets, f));
+                            labelled(ui, tr("Repositories"), |ui| member_list(ui, widgets, f));
                         }
                     });
                     if let Some(error) = &f.error {
@@ -2020,10 +2028,10 @@ impl Rocket {
                 }
                 Part::Footer => {
                     let label = match f.kind {
-                        FormKind::Repository(None) => "Add",
-                        FormKind::Folder(None) | FormKind::Workspace(None) => "Create",
-                        kind if kind.removal() => "Remove",
-                        _ => "Save",
+                        FormKind::Repository(None) => tr("Add"),
+                        FormKind::Folder(None) | FormKind::Workspace(None) => tr("Create"),
+                        kind if kind.removal() => tr("Remove"),
+                        _ => tr("Save"),
                     };
                     let r = if removal {
                         pages::danger(ui, !busy, label)
@@ -2033,7 +2041,7 @@ impl Rocket {
                     pages::control(widgets, "manager-save", &r, ui.clip_rect());
                     submit = r.clicked();
                     if busy {
-                        pages::footer_status(ui, true, "Checking the folder");
+                        pages::footer_status(ui, true, tr("Checking the folder"));
                     }
                 }
             },
@@ -2074,7 +2082,7 @@ impl Rocket {
 }
 /// The Name row of every form that names something.
 fn name_row(ui: &mut Ui, widgets: &mut HashMap<String, UiControl>, name: &mut String) {
-    labelled(ui, "Name", |ui| {
+    labelled(ui, tr("Name"), |ui| {
         let r = ui.add_sized(
             [ui.available_width(), CONTROL],
             TextEdit::singleline(name)
@@ -2104,14 +2112,14 @@ fn member_list(ui: &mut Ui, widgets: &mut HashMap<String, UiControl>, f: &mut Fo
                 ui.painter().text(
                     pos2(rect.left() + 12.0, rect.center().y),
                     Align2::LEFT_CENTER,
-                    format!("{} of {}", f.members.len(), f.draft.repositories.len()),
+                    trf!("{count} of {total}", count = f.members.len(), total = f.draft.repositories.len()),
                     FontId::proportional(12.0),
                     HINT(),
                 );
                 ui.painter().text(
                     pos2(rect.right() - ACTIVE / 2.0, rect.center().y),
                     Align2::CENTER_CENTER,
-                    "Active tab",
+                    tr("Active tab"),
                     FontId::proportional(12.0),
                     HINT(),
                 );
@@ -2178,7 +2186,7 @@ fn member_list(ui: &mut Ui, widgets: &mut HashMap<String, UiControl>, f: &mut Fo
                     ui.painter().text(
                         pos2(rect.left() + 12.0, rect.center().y),
                         Align2::LEFT_CENTER,
-                        "No saved repositories",
+                        tr("No saved repositories"),
                         FontId::proportional(12.5),
                         FAINT(),
                     );
@@ -2198,25 +2206,25 @@ fn removal_rows(ui: &mut Ui, f: &Form) {
                 .map(|w| w.name.as_str())
                 .collect();
             vec![
-                ("Removed", format!("{} from the library", f.name)),
+                (tr("Removed"), trf!("{name} from the library", name = f.name)),
                 (
-                    "Workspaces",
-                    if workspaces.is_empty() { "None".into() } else { format!("Leaves {}", workspaces.join(", ")) },
+                    tr("Workspaces"),
+                    if workspaces.is_empty() { tr("None").into() } else { trf!("Leaves {names}", names = workspaces.join(", ")) },
                 ),
-                ("Location", f.path.clone()),
-                ("Files and tabs", "Unchanged".into()),
+                (tr("Location"), f.path.clone()),
+                (tr("Files and tabs"), tr("Unchanged").into()),
             ]
         }
         FormKind::RemoveFolder(id) => {
             let n = draft.repositories.iter().filter(|r| r.folder == Some(id)).count();
             vec![
-                ("Removed", format!("The folder {}", f.name)),
+                (tr("Removed"), trf!("The folder {name}", name = f.name)),
                 (
-                    "Repositories",
-                    if n == 0 { "None in it".into() } else { format!("{} stay saved, Ungrouped", count(n, "repository", "repositories")) },
+                    tr("Repositories"),
+                    if n == 0 { tr("None in it").into() } else { trf!("{repositories} stay saved, Ungrouped", repositories = repository_count(n)) },
                 ),
-                ("Workspaces", "Unchanged".into()),
-                ("Files and tabs", "Unchanged".into()),
+                (tr("Workspaces"), tr("Unchanged").into()),
+                (tr("Files and tabs"), tr("Unchanged").into()),
             ]
         }
         FormKind::RemoveWorkspace(id) => {
@@ -2229,17 +2237,17 @@ fn removal_rows(ui: &mut Ui, f: &Form) {
             let parent = f
                 .parent
                 .and_then(|id| draft.workspace_path(id))
-                .unwrap_or_else(|| "the top level".into());
+                .unwrap_or_else(|| tr("the top level").into());
             let moved = match children.len() {
-                0 => "None".to_owned(),
-                1 => format!("{} moves to {parent}", children[0]),
-                _ => format!("{} move to {parent}", children.join(", ")),
+                0 => tr("None").to_owned(),
+                1 => trf!("{name} moves to {parent}", name = children[0], parent),
+                _ => trf!("{names} move to {parent}", names = children.join(", "), parent),
             };
             vec![
-                ("Removed", format!("The workspace {}", f.name)),
-                ("Child workspaces", moved),
-                ("Repositories", "Stay saved".into()),
-                ("Files and tabs", "Unchanged".into()),
+                (tr("Removed"), trf!("The workspace {name}", name = f.name)),
+                (tr("Child workspaces"), moved),
+                (tr("Repositories"), tr("Stay saved").into()),
+                (tr("Files and tabs"), tr("Unchanged").into()),
             ]
         }
         _ => Vec::new(),
@@ -2262,10 +2270,30 @@ mod tests {
     };
 
     #[test]
+    fn selection_localizes_only_built_in_names_and_counts() {
+        use crate::i18n::{Language, scoped};
+        let mut library = Library::default();
+        let folder = library.add_folder("Ungrouped".into()).unwrap();
+        for language in Language::ALL.into_iter().skip(1) {
+            scoped(language, || {
+                assert_ne!(selection_title(&library, Selection::Ungrouped), "Ungrouped");
+                assert_eq!(selection_title(&library, Selection::Folder(folder)), "Ungrouped");
+                assert_ne!(folder_count(2), "2 folders");
+                assert!(!folder_count(2).contains("{n}"));
+            });
+        }
+        scoped(Language::Ukrainian, || {
+            assert_eq!(folder_count(1), "1 папка");
+            assert_eq!(folder_count(2), "2 папки");
+            assert_eq!(folder_count(5), "5 папок");
+        });
+    }
+
+    #[test]
     fn counts_and_check_errors_read_plainly() {
-        assert_eq!(count(1, "repository", "repositories"), "1 repository");
-        assert_eq!(count(3, "repository", "repositories"), "3 repositories");
-        assert_eq!(count(0, "folder", "folders"), "0 folders");
+        assert_eq!(repository_count(1), "1 repository");
+        assert_eq!(repository_count(3), "3 repositories");
+        assert_eq!(folder_count(0), "0 folders");
         let git = |code| rocket_git::Error::Git { operation: "discovery", code, stdout: vec![], stderr: vec![] };
         assert_eq!(check_error(&git(Some(128))), "No Git repository at this location (Git discovery, exit 128).");
         assert_eq!(check_error(&git(Some(1))), user_error(&git(Some(1))));

@@ -3,6 +3,7 @@
 //! Reads are local only. Fetch all follows automatic fetch's rules and Pull all is
 //! fast-forward only; neither asks for a sign-in, so a remote that needs one fails.
 use crate::{
+    i18n::{mark, tr, trf, trn},
     app::*,
     backend::{Backend, user_error},
     pages,
@@ -53,14 +54,14 @@ pub enum BatchKind {
 impl BatchKind {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Fetch => "Fetch all",
-            Self::Pull => "Pull all",
+            Self::Fetch => tr("Fetch all"),
+            Self::Pull => tr("Pull all"),
         }
     }
     fn verb(self) -> &'static str {
         match self {
-            Self::Fetch => "Fetching",
-            Self::Pull => "Pulling",
+            Self::Fetch => tr("Fetching"),
+            Self::Pull => tr("Pulling"),
         }
     }
     pub fn code(self) -> &'static str {
@@ -99,12 +100,12 @@ impl Outcome {
     }
     pub fn detail(&self) -> String {
         match self {
-            Self::Fetched { changed } => if *changed { "Updated" } else { "Nothing new" }.into(),
-            Self::Pulled { commits: Some(n), head } => format!("{} · now at {head}", plural(*n as usize, "commit", "commits")),
-            Self::Pulled { commits: None, head } => format!("Now at {head}"),
-            Self::UpToDate => "Up to date".into(),
+            Self::Fetched { changed } => if *changed { tr("Updated") } else { tr("Nothing new") }.into(),
+            Self::Pulled { commits: Some(n), head } => trf!("{commits} · now at {head}", commits = trn!(*n, "{n} commit", "{n} commits"), head),
+            Self::Pulled { commits: None, head } => trf!("Now at {head}", head),
+            Self::UpToDate => tr("Up to date").into(),
             Self::Skipped(why) | Self::Failed(why) => why.clone(),
-            Self::Stopped => "Stopped".into(),
+            Self::Stopped => tr("Stopped").into(),
         }
     }
 }
@@ -138,9 +139,9 @@ impl Batch {
     }
     pub fn progress(&self) -> String {
         if self.stopping {
-            format!("Stopping · {} left", self.running.len())
+            trf!("Stopping · {count} left", count = self.running.len())
         } else {
-            format!("{} · {} of {} done", self.kind.verb(), self.done(), self.total)
+            trf!("{action} · {done} of {total} done", action = self.kind.verb(), done = self.done(), total = self.total)
         }
     }
 }
@@ -190,11 +191,11 @@ impl BatchResult {
         } else {
             Tone::Good
         };
-        let parts = |items: &[(usize, &str)]| {
+        let parts = |items: &[(usize, &'static str)]| {
             items
                 .iter()
                 .filter(|(n, _)| *n > 0)
-                .map(|(n, label)| format!("{n} {label}"))
+                .map(|(n, label)| crate::i18n::fill(tr(label), &[("n", n)]))
                 .collect::<Vec<_>>()
                 .join(" · ")
         };
@@ -202,34 +203,34 @@ impl BatchResult {
             BatchKind::Fetch => {
                 let fetched = self.count("fetched");
                 let short = if self.stopped {
-                    format!("Stopped · {fetched} of {} fetched", self.total)
+                    trf!("Stopped · {fetched} of {total} fetched", total = self.total, fetched)
                 } else {
-                    [format!("Fetched {fetched}"), parts(&[(failed, "failed"), (skipped, "skipped")])]
+                    [trf!("Fetched {fetched}", fetched), parts(&[(failed, mark("{n} failed")), (skipped, mark("{n} skipped"))])]
                         .into_iter()
                         .filter(|s| !s.is_empty())
                         .collect::<Vec<_>>()
                         .join(" · ")
                 };
-                let long = parts(&[(fetched, "fetched"), (failed, "failed"), (skipped, "skipped"), (self.count("stopped"), "stopped")]);
+                let long = parts(&[(fetched, mark("{n} fetched")), (failed, mark("{n} failed")), (skipped, mark("{n} skipped")), (self.count("stopped"), mark("{n} stopped"))]);
                 (short, long, tone)
             }
             BatchKind::Pull => {
                 let (pulled, current) = (self.count("pulled"), self.count("up_to_date"));
                 let short = if self.stopped {
-                    format!("Stopped · {pulled} of {} pulled", self.total)
+                    trf!("Stopped · {pulled} of {total} pulled", total = self.total, pulled)
                 } else if failed + skipped > 0 {
-                    format!("Pulled {pulled} · {}", parts(&[(skipped, "skipped"), (failed, "failed")]))
+                    trf!("Pulled {pulled} · {details}", details = parts(&[(skipped, mark("{n} skipped")), (failed, mark("{n} failed"))]), pulled)
                 } else if current > 0 {
-                    format!("Pulled {pulled} · {current} nothing to pull")
+                    trf!("Pulled {pulled} · {current} nothing to pull", pulled, current)
                 } else {
-                    format!("Pulled {pulled}")
+                    trf!("Pulled {pulled}", pulled)
                 };
                 let long = parts(&[
-                    (pulled, "pulled"),
-                    (skipped, "skipped"),
-                    (failed, "failed"),
-                    (current, "nothing to pull"),
-                    (self.count("stopped"), "stopped"),
+                    (pulled, mark("{n} pulled")),
+                    (skipped, mark("{n} skipped")),
+                    (failed, mark("{n} failed")),
+                    (current, mark("{n} nothing to pull")),
+                    (self.count("stopped"), mark("{n} stopped")),
                 ]);
                 (short, long, tone)
             }
@@ -313,7 +314,7 @@ impl Status {
     /// "Checking 3 of 9" while a pass runs.
     pub fn progress(&self) -> Option<String> {
         self.checking()
-            .then(|| format!("Checking {} of {}", (self.pass.1 + 1).min(self.pass.0.max(1)), self.pass.0.max(1)))
+            .then(|| trf!("Checking {checked} of {total}", checked = (self.pass.1 + 1).min(self.pass.0.max(1)), total = self.pass.0.max(1)))
     }
     /// Changes, commits to push or pull, an operation in progress, a failed fetch, or a
     /// folder that is gone or can't be read.
@@ -402,29 +403,29 @@ impl Status {
                 branch: None,
                 changes: None,
                 upstream: Some(if self.reading(id) {
-                    Cell::Busy("Checking".into())
+                    Cell::Busy(tr("Checking").into())
                 } else {
-                    Cell::Italic("Not checked yet".into())
+                    Cell::Italic(tr("Not checked yet").into())
                 }),
                 problem: false,
             },
             Some(Entry { known: Known::Missing, .. }) => Row {
                 branch: None,
                 changes: None,
-                upstream: Some(Cell::Pill("Folder missing".into(), RED())),
+                upstream: Some(Cell::Pill(tr("Folder missing").into(), RED())),
                 problem: true,
             },
             Some(Entry { known: Known::Failed(_), .. }) => Row {
                 branch: None,
                 changes: None,
-                upstream: Some(Cell::Pill("Couldn't check".into(), RED())),
+                upstream: Some(Cell::Pill(tr("Couldn't check").into(), RED())),
                 problem: true,
             },
             Some(Entry { known: Known::Ready(s), .. }) => Row {
                 branch: Some(branch_text(&s.head)),
                 changes: changes_cell(s),
                 upstream: Some(if self.fetch_error(id, path).is_some() {
-                    Cell::Pill("Fetch failed".into(), RED())
+                    Cell::Pill(tr("Fetch failed").into(), RED())
                 } else {
                     upstream_cell(s)
                 }),
@@ -435,7 +436,7 @@ impl Status {
             if batch.running.iter().any(|r| r.id == id) {
                 row.upstream = Some(Cell::Busy(batch.kind.verb().into()));
             } else if batch.pending.iter().any(|(p, _)| *p == id) {
-                row.upstream = Some(Cell::Pill("Waiting".into(), pages::NEUTRAL()));
+                row.upstream = Some(Cell::Pill(tr("Waiting").into(), pages::NEUTRAL()));
             }
         }
         row
@@ -444,14 +445,14 @@ impl Status {
     /// The details card's status rows, and the one note that matters most.
     pub(crate) fn details(&self, id: u64, path: &Path) -> (Vec<DetailRow>, Option<Note>) {
         let Some(entry) = self.entry(id, path) else {
-            let text = if self.reading(id) { "Checking" } else { "Not checked yet" };
-            return (vec![("Status", text.into(), HINT())], None);
+            let text = if self.reading(id) { tr("Checking") } else { tr("Not checked yet") };
+            return (vec![(tr("Status"), text.into(), HINT())], None);
         };
         let s = match &entry.known {
             Known::Missing => {
-                return (vec![], Some((RED(), "This folder is gone. Edit its location, or remove it from the library.".into())));
+                return (vec![], Some((RED(), tr("This folder is gone. Edit its location, or remove it from the library.").into())));
             }
-            Known::Failed(why) => return (vec![("Status", "Couldn't check".into(), RED())], Some((RED(), why.clone()))),
+            Known::Failed(why) => return (vec![(tr("Status"), tr("Couldn't check").into(), RED())], Some((RED(), why.clone()))),
             Known::Ready(s) => s,
         };
         let fetch_error = self.fetch_error(id, path);
@@ -459,49 +460,49 @@ impl Status {
             (Head::Branch { name, .. }, Some(upstream)) => format!("{} → {}", display(name), display(upstream)),
             (head, _) => branch_text(head),
         };
-        let at_fetch = if fetch_error.is_some() { " at the last fetch" } else { "" };
+        let at_fetch = if fetch_error.is_some() { tr(" at the last fetch") } else { "" };
         let (upstream, upstream_color) = match (&s.head, &s.upstream, s.ahead_behind) {
-            (Head::Detached { .. }, ..) | (_, None, _) => ("None".into(), MUTED()),
-            (_, Some(_), None) => ("Gone from its remote".into(), MUTED()),
-            (_, Some(_), Some((0, 0))) => (format!("Up to date{at_fetch}"), TEXT()),
-            (_, Some(_), Some((a, 0))) => (format!("↑{a} ahead{at_fetch}"), BLUE()),
-            (_, Some(_), Some((0, b))) => (format!("↓{b} behind{at_fetch}"), BLUE()),
-            (_, Some(_), Some((a, b))) => (format!("↑{a} ahead · ↓{b} behind{at_fetch}"), AMBER()),
+            (Head::Detached { .. }, ..) | (_, None, _) => (tr("None").into(), MUTED()),
+            (_, Some(_), None) => (tr("Gone from its remote").into(), MUTED()),
+            (_, Some(_), Some((0, 0))) => (trf!("Up to date{at_fetch}", at_fetch), TEXT()),
+            (_, Some(_), Some((a, 0))) => (trf!("↑{a} ahead{at_fetch}", a, at_fetch), BLUE()),
+            (_, Some(_), Some((0, b))) => (trf!("↓{b} behind{at_fetch}", b, at_fetch), BLUE()),
+            (_, Some(_), Some((a, b))) => (trf!("↑{a} ahead · ↓{b} behind{at_fetch}", a, b, at_fetch), AMBER()),
         };
         let changes = s.changes.unwrap_or_default();
         let (changed, changed_color) = if let Some(label) = operation_label(&s.operation) {
-            (format!("{label} in progress"), AMBER())
+            (trf!("{label} in progress", label = tr(label)), AMBER())
         } else if changes.total() > 0 {
             let mut parts = Vec::new();
             if changes.tracked > 0 {
-                parts.push(format!("{} changed", changes.tracked));
+                parts.push(trn!(changes.tracked, "{n} changed", "{n} changed"));
             }
             if changes.new > 0 {
-                parts.push(format!("{} new", changes.new));
+                parts.push(trf!("{n} new", n = changes.new));
             }
-            (format!("{} uncommitted: {}", changes.total(), parts.join(", ")), AMBER())
+            (trf!("{total} uncommitted: {details}", total = changes.total(), details = parts.join(", ")), AMBER())
         } else {
-            ("None".into(), MUTED())
+            (tr("None").into(), MUTED())
         };
         let fetched = match s.last_fetch {
             Some(time) => (since(time), TEXT()),
-            None => ("Never".into(), MUTED()),
+            None => (tr("Never").into(), MUTED()),
         };
         let rows = vec![
-            ("Branch", branch, TEXT()),
-            ("Upstream", upstream, upstream_color),
-            ("Changes", changed, changed_color),
-            ("Last fetch", fetched.0, fetched.1),
+            (tr("Branch"), branch, TEXT()),
+            (tr("Upstream"), upstream, upstream_color),
+            (tr("Changes"), changed, changed_color),
+            (tr("Last fetch"), fetched.0, fetched.1),
         ];
         let behind = s.ahead_behind.map_or(0, |(_, b)| b);
         let note = if let Some(error) = fetch_error {
-            Some((RED(), format!("Fetch failed: {error}")))
+            Some((RED(), trf!("Fetch failed: {error}", error)))
         } else if s.ahead_behind.is_some_and(|(a, b)| a > 0 && b > 0) {
-            Some((AMBER(), "Diverged. Pull all leaves it for you to merge or rebase.".into()))
+            Some((AMBER(), tr("Diverged. Pull all leaves it for you to merge or rebase.").into()))
         } else if let Some(label) = operation_label(&s.operation) {
-            Some((AMBER(), format!("{label} is in progress. Pull all skips it.")))
+            Some((AMBER(), trf!("{label} is in progress. Pull all skips it.", label = tr(label))))
         } else if changes.tracked > 0 && behind > 0 {
-            Some((AMBER(), "Pull all skips it while it has local changes.".into()))
+            Some((AMBER(), tr("Pull all skips it while it has local changes.").into()))
         } else {
             None
         };
@@ -518,7 +519,7 @@ impl Status {
                 known(&read.path, result)
             } else if now.duration_since(read.started) >= READ_LIMIT {
                 read.task.cancel();
-                Known::Failed(format!("Took longer than {} s.", READ_LIMIT.as_secs()))
+                Known::Failed(trf!("Took longer than {seconds} s.", seconds = READ_LIMIT.as_secs()))
             } else {
                 return true;
             };
@@ -619,11 +620,11 @@ impl Status {
             };
             if matches!(path.try_exists(), Ok(false)) {
                 self.entries.insert(id, Entry { path, known: Known::Missing });
-                batch.outcomes.push((id, Outcome::Skipped("Folder missing".into())));
+                batch.outcomes.push((id, Outcome::Skipped(tr("Folder missing").into())));
                 continue;
             }
             if busy.iter().any(|p| same_path(p, &path)) {
-                batch.outcomes.push((id, Outcome::Skipped("Busy in its tab".into())));
+                batch.outcomes.push((id, Outcome::Skipped(tr("Busy in its tab").into())));
                 continue;
             }
             let (worker, target, wake) = (backend.clone(), path.clone(), ctx.clone());
@@ -718,9 +719,6 @@ fn known(path: &Path, result: Result<RepositorySummary>) -> Known {
     }
 }
 
-pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
 fn short(id: &ObjectId) -> String {
     id.as_str().chars().take(7).collect()
 }
@@ -728,8 +726,8 @@ fn short(id: &ObjectId) -> String {
 pub(crate) fn branch_text(head: &Head) -> String {
     match head {
         Head::Branch { name, .. } => display(name),
-        Head::Detached { target } => format!("Detached at {}", short(target)),
-        Head::Unborn { branch } => format!("{}, no commits yet", display(branch)),
+        Head::Detached { target } => trf!("Detached at {id}", id = short(target)),
+        Head::Unborn { branch } => trf!("{branch}, no commits yet", branch = display(branch)),
     }
 }
 /// The operation in progress, as a row's pill says it.
@@ -737,34 +735,34 @@ pub(crate) fn operation_label(operation: &OperationState) -> Option<&'static str
     if operation.is_idle() {
         None
     } else if operation.rebase {
-        Some("Rebasing")
+        Some(mark("Rebasing"))
     } else if !operation.merge_heads.is_empty() || operation.merge_autostash.is_some() {
-        Some("Merging")
+        Some(mark("Merging"))
     } else if operation.cherry_pick {
-        Some("Cherry-picking")
+        Some(mark("Cherry-picking"))
     } else if operation.revert {
-        Some("Reverting")
+        Some(mark("Reverting"))
     } else if operation.mail_import {
-        Some("Importing")
+        Some(mark("Importing"))
     } else if operation.bisect {
-        Some("Bisecting")
+        Some(mark("Bisecting"))
     } else {
-        Some("In progress")
+        Some(mark("In progress"))
     }
 }
 fn changes_cell(s: &RepositorySummary) -> Option<Cell> {
     if let Some(label) = operation_label(&s.operation) {
-        return Some(Cell::Pill(label.into(), AMBER()));
+        return Some(Cell::Pill(tr(label).into(), AMBER()));
     }
     let n = s.changes.map_or(0, SummaryChanges::total);
-    (n > 0).then(|| Cell::Pill(plural(n, "change", "changes"), AMBER()))
+    (n > 0).then(|| Cell::Pill(trn!(n, "{n} change", "{n} changes"), AMBER()))
 }
 fn upstream_cell(s: &RepositorySummary) -> Cell {
     match (&s.head, &s.upstream, s.ahead_behind) {
-        (Head::Detached { .. }, ..) => Cell::Pill("No branch".into(), pages::NEUTRAL()),
-        (_, None, _) => Cell::Pill("No upstream".into(), pages::NEUTRAL()),
-        (_, Some(_), None) => Cell::Pill("Upstream gone".into(), pages::NEUTRAL()),
-        (_, Some(_), Some((0, 0))) => Cell::Quiet("Up to date".into()),
+        (Head::Detached { .. }, ..) => Cell::Pill(tr("No branch").into(), pages::NEUTRAL()),
+        (_, None, _) => Cell::Pill(tr("No upstream").into(), pages::NEUTRAL()),
+        (_, Some(_), None) => Cell::Pill(tr("Upstream gone").into(), pages::NEUTRAL()),
+        (_, Some(_), Some((0, 0))) => Cell::Quiet(tr("Up to date").into()),
         (_, Some(_), Some((a, 0))) => Cell::Pill(format!("↑{a}"), BLUE()),
         (_, Some(_), Some((0, b))) => Cell::Pill(format!("↓{b}"), BLUE()),
         (_, Some(_), Some((a, b))) => Cell::Pill(format!("↑{a} ↓{b}"), AMBER()),
@@ -778,7 +776,7 @@ pub(crate) fn since(time: SystemTime) -> String {
 }
 /// "Checked just now", "Checked 4 min ago".
 pub(crate) fn checked_text(at: Instant) -> String {
-    format!("Checked {}", since(SystemTime::now() - at.elapsed()))
+    trf!("Checked {time}", time = since(SystemTime::now() - at.elapsed()))
 }
 
 /// A short reason for a failed fetch: sign-in, access and connection problems in a
@@ -789,20 +787,20 @@ fn fetch_reason(error: &Error) -> String {
         return user_error(error);
     };
     match failure {
-        CredentialsUnavailable | SshKeyUnavailable | SshKeyUnlockFailed | SshAgentFailure => "Needs a sign-in".into(),
-        AuthenticationRejected | SshAuthenticationRejected | SsoRequired => "Sign-in was refused".into(),
-        AccessDenied => "Access denied".into(),
-        RepositoryUnavailable => "No repository at that address".into(),
-        ProxyAuthenticationRequired => "The proxy needs a sign-in".into(),
-        TlsVerificationFailed => "Certificate check failed".into(),
-        SshHostKeyChanged | SshHostVerificationFailed => "Host key check failed".into(),
-        NameResolutionFailed | ConnectionFailed | ConnectionTimedOut | ConnectionInterrupted => "Couldn't connect".into(),
+        CredentialsUnavailable | SshKeyUnavailable | SshKeyUnlockFailed | SshAgentFailure => tr("Needs a sign-in").into(),
+        AuthenticationRejected | SshAuthenticationRejected | SsoRequired => tr("Sign-in was refused").into(),
+        AccessDenied => tr("Access denied").into(),
+        RepositoryUnavailable => tr("No repository at that address").into(),
+        ProxyAuthenticationRequired => tr("The proxy needs a sign-in").into(),
+        TlsVerificationFailed => tr("Certificate check failed").into(),
+        SshHostKeyChanged | SshHostVerificationFailed => tr("Host key check failed").into(),
+        NameResolutionFailed | ConnectionFailed | ConnectionTimedOut | ConnectionInterrupted => tr("Couldn't connect").into(),
         _ => failure.summary().trim_end_matches('.').into(),
     }
 }
 fn fetch_outcome(result: Result<QuietFetchReport>) -> Outcome {
     match result {
-        Ok(report) if report.results.is_empty() => Outcome::Skipped("No remotes".into()),
+        Ok(report) if report.results.is_empty() => Outcome::Skipped(tr("No remotes").into()),
         Ok(report) => {
             let failed: Vec<String> = report
                 .results
@@ -826,14 +824,14 @@ fn pull_outcome(result: Result<(PullReport, Option<u64>)>, tracked: Option<usize
         Err(Error::Pull(failure)) => {
             return match failure {
                 PullFailure::DirtyWorktree => Outcome::Skipped(match tracked {
-                    Some(n) if n > 0 => format!("{} uncommitted", plural(n, "change", "changes")),
-                    _ => "Uncommitted changes".into(),
+                    Some(n) if n > 0 => trf!("{changes} uncommitted", changes = trn!(n, "{n} change", "{n} changes")),
+                    _ => tr("Uncommitted changes").into(),
                 }),
-                PullFailure::OperationInProgress => Outcome::Skipped("A merge or rebase is in progress".into()),
-                PullFailure::DetachedHead => Outcome::Skipped("No branch checked out".into()),
-                PullFailure::UnbornHead => Outcome::Skipped("No commits yet".into()),
-                PullFailure::MissingUpstream => Outcome::Skipped("No upstream".into()),
-                PullFailure::UnsupportedUpstream => Outcome::Skipped("Its upstream isn't a remote branch".into()),
+                PullFailure::OperationInProgress => Outcome::Skipped(tr("A merge or rebase is in progress").into()),
+                PullFailure::DetachedHead => Outcome::Skipped(tr("No branch checked out").into()),
+                PullFailure::UnbornHead => Outcome::Skipped(tr("No commits yet").into()),
+                PullFailure::MissingUpstream => Outcome::Skipped(tr("No upstream").into()),
+                PullFailure::UnsupportedUpstream => Outcome::Skipped(tr("Its upstream isn't a remote branch").into()),
                 other => Outcome::Failed(user_error(&Error::Pull(other))),
             };
         }
@@ -843,13 +841,13 @@ fn pull_outcome(result: Result<(PullReport, Option<u64>)>, tracked: Option<usize
     match (&report.fetch, report.update) {
         (Err(Error::Cancelled), _) => Outcome::Stopped,
         (Err(error), _) => Outcome::Failed(fetch_reason(error)),
-        (Ok(_), None) => Outcome::Failed("Couldn't read what the fetch brought".into()),
+        (Ok(_), None) => Outcome::Failed(tr("Couldn't read what the fetch brought").into()),
         (Ok(_), Some(Ok(update))) => match update.kind {
             PullUpdateKind::UpToDate => Outcome::UpToDate,
             PullUpdateKind::FastForward if update.verification.is_ok() => {
                 Outcome::Pulled { commits, head: short(&update.fetched) }
             }
-            PullUpdateKind::FastForward => Outcome::Failed("Pulled, but the new commit couldn't be confirmed".into()),
+            PullUpdateKind::FastForward => Outcome::Failed(tr("Pulled, but the new commit couldn't be confirmed").into()),
         },
         (Ok(_), Some(Err(Error::Pull(PullFailure::Diverged)))) => Outcome::Skipped("Diverged".into()),
         (Ok(_), Some(Err(error))) => Outcome::Failed(user_error(&error)),
@@ -1072,6 +1070,23 @@ mod tests {
     }
     fn path(id: u64) -> PathBuf {
         PathBuf::from(format!("C:\\repo-{id}"))
+    }
+
+    #[test]
+    fn switching_language_renders_cached_status_without_changing_git_names() {
+        use crate::i18n::{Language, scoped};
+        let mut status = Status::default();
+        ready(&mut status, 1, summary(Some((1, 3)), SummaryChanges { tracked: 2, new: 1 }));
+        for language in Language::ALL.into_iter().skip(1) {
+            scoped(language, || {
+                let (rows, _) = status.details(1, &path(1));
+                assert_eq!(rows[0].1, "main → origin/main");
+                assert_ne!(rows[1].1, "↑1 ahead · ↓3 behind");
+                assert!(rows[1].1.contains("↑1") && rows[1].1.contains("↓3"));
+                assert_ne!(rows[2].1, "3 uncommitted: 2 changed, 1 new");
+                assert!(!rows[2].1.contains('{'));
+            });
+        }
     }
 
     // Each state reads as the mock shows it, and only real problems need attention.

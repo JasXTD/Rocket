@@ -1,7 +1,7 @@
 //! Issue-tracker links in commit messages, and their editor in Repository
 //! Settings. Rules come from Git config (see `rocket_git::IssueLinkSettings`);
 //! a link opens only after Rocket validated its https URL again.
-use crate::{app::UiControl, backend::{Backend, Snapshot}, pages, style::*};
+use crate::{app::UiControl, backend::{Backend, Snapshot}, i18n::{tr, trf}, pages, style::*};
 use eframe::egui::{
     text::{CCursor, LayoutJob},
     text_selection::LabelSelectionState,
@@ -208,7 +208,7 @@ pub(crate) fn pages(
     };
     let tabs = pages::segments(
         ui,
-        &[("Identity", !editor.shown), ("Issue links", editor.shown)],
+        &[(tr("Identity"), !editor.shown), (tr("Issue links"), editor.shown)],
     );
     pages::control(
         widgets,
@@ -261,7 +261,7 @@ impl Editor {
                     Err(error) => editor.error = Some(crate::backend::user_error(&error)),
                 }
             }
-            _ => editor.error = Some("Open a repository first".into()),
+            _ => editor.error = Some(tr("Open a repository first").into()),
         }
         editor
     }
@@ -290,7 +290,7 @@ impl Editor {
     /// The first problem that prevents saving, if any.
     pub fn problem(&self) -> Option<String> {
         if self.rules.len() > MAX_ISSUE_LINK_RULES {
-            return Some(format!("At most {MAX_ISSUE_LINK_RULES} rules"));
+            return Some(trf!("At most {limit} rules", limit = MAX_ISSUE_LINK_RULES));
         }
         for (i, rule) in self.rules.iter().enumerate() {
             if let Err(error) = rule.validate() {
@@ -300,7 +300,7 @@ impl Editor {
                 .iter()
                 .any(|r| r.name.eq_ignore_ascii_case(&rule.name))
             {
-                return Some(format!("Two rules are named {}", rule.name));
+                return Some(trf!("Two rules are named {name}", name = rule.name));
             }
         }
         None
@@ -314,7 +314,7 @@ impl Editor {
 
     pub(crate) fn ui(&mut self, ui: &mut Ui, widgets: &mut HashMap<String, UiControl>) {
         if self.task.is_some() {
-            pages::waiting(ui, "Loading issue link rules…");
+            pages::waiting(ui, tr("Loading issue link rules…"));
             return;
         }
         let Some(settings) = &self.settings else {
@@ -324,7 +324,7 @@ impl Editor {
         for (i, rule) in self.rules.iter_mut().enumerate() {
             pages::well(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Name").size(12.0).color(FAINT()));
+                    ui.label(RichText::new(tr("Name")).size(12.0).color(FAINT()));
                     let name = ui.add(
                         TextEdit::singleline(&mut rule.name)
                             .char_limit(32)
@@ -338,7 +338,7 @@ impl Editor {
                         ui.clip_rect(),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let r = ui.button("Remove");
+                        let r = ui.button(tr("Remove"));
                         pages::control(
                             widgets,
                             format!("dialog-issue-remove-{i}"),
@@ -350,7 +350,7 @@ impl Editor {
                         }
                     });
                 });
-                ui.label(RichText::new("ID pattern").size(12.0).color(FAINT()));
+                ui.label(RichText::new(tr("ID pattern")).size(12.0).color(FAINT()));
                 let pattern = ui.add(
                     TextEdit::singleline(&mut rule.pattern)
                         .font(TextStyle::Monospace)
@@ -364,7 +364,7 @@ impl Editor {
                     &pattern,
                     ui.clip_rect(),
                 );
-                ui.label(RichText::new("Link").size(12.0).color(FAINT()));
+                ui.label(RichText::new(tr("Link")).size(12.0).color(FAINT()));
                 let url = ui.add(
                     TextEdit::singleline(&mut rule.url)
                         .font(TextStyle::Monospace)
@@ -392,7 +392,7 @@ impl Editor {
         }
         let add = ui.add_enabled(
             self.rules.len() < MAX_ISSUE_LINK_RULES,
-            Button::new("Add rule"),
+            Button::new(tr("Add rule")),
         );
         pages::control(widgets, "dialog-issue-add", &add, ui.clip_rect());
         if add.clicked() {
@@ -404,17 +404,17 @@ impl Editor {
         }
         pages::note(
             ui,
-            "Pattern: a regular-expression subset; (?i) ignores case. Link: an https URL with {id} or {1}…{9}.",
+            tr("Pattern: a regular-expression subset; (?i) ignores case. Link: an https URL with {id} or {1}…{9}."),
         );
         if !settings.inherited.is_empty() {
-            pages::caption(ui, "Also applied · from other Git config");
+            pages::caption(ui, tr("Also applied · from other Git config"));
             pages::well(ui, |ui| {
                 for (scope, rule) in &settings.inherited {
                     let from = match scope {
-                        IssueLinkScope::Repository => "included file",
-                        IssueLinkScope::Worktree => "worktree config",
-                        IssueLinkScope::Global => "global config",
-                        IssueLinkScope::System => "system config",
+                        IssueLinkScope::Repository => tr("included file"),
+                        IssueLinkScope::Worktree => tr("worktree config"),
+                        IssueLinkScope::Global => tr("global config"),
+                        IssueLinkScope::System => tr("system config"),
                     };
                     pages::field(
                         ui,
@@ -426,7 +426,7 @@ impl Editor {
             });
             pages::note(
                 ui,
-                "A rule here with the same name replaces an inherited one.",
+                tr("A rule here with the same name replaces an inherited one."),
             );
         }
         for problem in settings.problems.iter().filter(|p| {
@@ -437,10 +437,10 @@ impl Editor {
         }) {
             pages::callout(ui, AMBER(), problem);
         }
-        pages::caption(ui, "Try it");
+        pages::caption(ui, tr("Try it"));
         let sample = ui.add(
             TextEdit::singleline(&mut self.sample)
-                .hint_text("Paste a commit message, e.g. PROJ-12: fix #7")
+                .hint_text(tr("Paste a commit message, e.g. PROJ-12: fix #7"))
                 .desired_width(f32::INFINITY),
         );
         pages::control(widgets, "dialog-issue-sample", &sample, ui.clip_rect());
@@ -452,7 +452,7 @@ impl Editor {
             );
             let found = links.find(&self.sample);
             if found.is_empty() {
-                pages::note(ui, "No issue IDs found.");
+                pages::note(ui, tr("No issue IDs found."));
             }
             for link in found {
                 pages::field(ui, &self.sample[link.range.clone()], &link.url, true);

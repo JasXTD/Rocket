@@ -1,4 +1,5 @@
 //! Per-profile scanner choice. Validation and durable writes run off the UI thread.
+use crate::i18n::tr;
 use super::{Rocket, scan};
 use eframe::egui::Context;
 use rocket_git::{CancellationToken, Error, ReadTask, Result, verify_osv_scanner};
@@ -63,7 +64,7 @@ fn read(directory: &Path) -> Result<Option<Vec<u8>>> {
     };
     if !meta.is_file() || linked(&meta) || meta.len() > LIMIT {
         return Err(invalid(
-            "The saved scanner selection is not a normal, bounded settings file. Preserve it and check file access.",
+            tr("The saved scanner selection is not a normal, bounded settings file. Preserve it and check file access."),
         ));
     }
     let mut bytes = Vec::new();
@@ -71,20 +72,20 @@ fn read(directory: &Path) -> Result<Option<Vec<u8>>> {
         .and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes))
         .map_err(|e| io("read scanner selection", e))?;
     if bytes.len() as u64 > LIMIT {
-        return Err(invalid("The saved scanner selection is too large."));
+        return Err(invalid(tr("The saved scanner selection is too large.")));
     }
     Ok(Some(bytes))
 }
 fn encode(path: &Path) -> Result<Vec<u8>> {
     let text = path
         .to_str()
-        .ok_or_else(|| invalid("The scanner path must be valid Unicode."))?;
+        .ok_or_else(|| invalid(tr("The scanner path must be valid Unicode.")))?;
     if !path.is_absolute()
         || text.chars().any(char::is_control)
         || (MAGIC.len() + text.len()) as u64 > LIMIT
     {
         return Err(invalid(
-            "Choose an absolute path to the OSV-Scanner executable.",
+            tr("Choose an absolute path to the OSV-Scanner executable."),
         ));
     }
     Ok(format!("{MAGIC}{text}").into_bytes())
@@ -95,7 +96,7 @@ fn decode(bytes: Option<&[u8]>) -> Result<Option<PathBuf>> {
         .ok()
         .and_then(|s| s.strip_prefix(MAGIC))
         .ok_or_else(|| {
-            invalid("The saved scanner selection is invalid. Choose the scanner again.")
+            invalid(tr("The saved scanner selection is invalid. Choose the scanner again."))
         })?;
     let path = PathBuf::from(text);
     encode(&path)?;
@@ -104,8 +105,8 @@ fn decode(bytes: Option<&[u8]>) -> Result<Option<PathBuf>> {
 fn message(error: &Error) -> String {
     match error {
         Error::InvalidInput(message) => message.clone(),
-        Error::Cancelled => "Scanner setup cancelled. Choose a scanner or reload setup to try again.".into(),
-        _ => "Could not read or save the scanner selection. Check file access, then choose a scanner or reload setup. Your previous selection was kept.".into(),
+        Error::Cancelled => tr("Scanner setup cancelled. Choose a scanner or reload setup to try again.").into(),
+        _ => tr("Could not read or save the scanner selection. Check file access, then choose a scanner or reload setup. Your previous selection was kept.").into(),
     }
 }
 fn load(
@@ -167,7 +168,7 @@ fn publish(
         fs::symlink_metadata(directory).map_err(|e| io("check scanner settings folder", e))?;
     if !meta.is_dir() || linked(&meta) {
         return Err(invalid(
-            "Scanner settings must use a normal profile folder.",
+            tr("Scanner settings must use a normal profile folder."),
         ));
     }
     let lock = directory.join("scanner-selection.lock");
@@ -179,7 +180,7 @@ fn publish(
     let result = (|| {
         if read(directory)?.as_deref() != expected {
             return Err(invalid(
-                "Scanner selection changed in another window. Reload setup before choosing again.",
+                tr("Scanner selection changed in another window. Reload setup before choosing again."),
             ));
         }
         file.write_all(bytes)
@@ -189,7 +190,7 @@ fn publish(
         cancel.check()?;
         if read(directory)?.as_deref() != expected {
             return Err(invalid(
-                "Scanner selection changed in another window. Reload setup before choosing again.",
+                tr("Scanner selection changed in another window. Reload setup before choosing again."),
             ));
         }
         fs::rename(&lock, directory.join(FILE)).map_err(|e| io("publish scanner selection", e))

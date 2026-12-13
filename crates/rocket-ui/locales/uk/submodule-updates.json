@@ -1,0 +1,30 @@
+{
+  "needs attention": "потребує уваги",
+  "local changes": "локальні зміни",
+  "not initialized": "не ініціалізовано",
+  "{n} submodules updated": {
+    "one": "Оновлено {n} підмодуль",
+    "few": "Оновлено {n} підмодулі",
+    "many": "Оновлено {n} підмодулів"
+  },
+  "Submodules are up to date": "Усі підмодулі актуальні",
+  "{path} left alone, {why}": "{path} без змін, {why}",
+  "{moved} · {count} left alone": "{moved} · без змін: {count}",
+  "{n} submodules left alone": {
+    "one": "Без змін {n} підмодуль",
+    "few": "Без змін {n} підмодулі",
+    "many": "Без змін {n} підмодулів"
+  },
+  "{path}: updated; previous commit kept at {reference}": "{path}: оновлено, попередній коміт збережено в {reference}",
+  "{path}: updated": "{path}: оновлено",
+  "{n} updates were not started.": {
+    "one": "Не розпочато {n} оновлення.",
+    "few": "Не розпочато {n} оновлення.",
+    "many": "Не розпочато {n} оновлень."
+  },
+  "{path}: left alone, {why}": "{path}: без змін, {why}",
+  "Submodule update stopped. Inspect the checkout before retrying.": "Оновлення підмодулів зупинено. Перевірте робочу копію перед повторною спробою.",
+  "Nothing is staged and no commit changes. Other clones aren't affected.": "До індексу нічого не додається, коміти не змінюються. Інші клони не зачіпаються.",
+  "new message": "нове повідомлення",
+  "unchanged": "без змін"
+}

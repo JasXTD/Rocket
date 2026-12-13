@@ -32,7 +32,7 @@ pub(super) fn compare(
         .max()
         .unwrap_or(1);
     if width as u64 * height as u64 > MAX_PIXELS {
-        return Err(Error::Unsupported("The combined image canvas exceeds 8 megapixels. Side by side, overlay and swipe remain available.".into()));
+        return Err(Error::Unsupported(tr("The combined image canvas exceeds 8 megapixels. Side by side, overlay and swipe remain available.").into()));
     }
     let pixel = |raw: Option<&Raw>, x: usize, y: usize| -> Option<[u8; 4]> {
         let raw = raw?;

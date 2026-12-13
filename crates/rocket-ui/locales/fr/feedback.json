@@ -1,0 +1,26 @@
+{
+  "{branch} · rebasing": "{branch} · rebasage en cours",
+  "Startup settings could not be read: {error}. Existing state is preserved.": "Impossible de lire les paramètres de démarrage : {error}. L’état existant est conservé.",
+  "Could not open the browser link: {error}": "Impossible d’ouvrir le lien dans le navigateur : {error}",
+  "Rocket stayed open because an extension draft could not be saved: {error}": "Rocket reste ouvert, car un brouillon d’extension n’a pas pu être enregistré : {error}",
+  "Drafts/settings could not be loaded or saved: {error}. Existing state is preserved.": "Impossible de charger ou d’enregistrer les brouillons ou les paramètres : {error}. L’état existant est conservé.",
+  "{operation} did not complete": "Opération inachevée : {operation}",
+  "Automatic refresh stopped: {error}. Use F5.": "Actualisation automatique arrêtée : {error}. Appuyez sur F5.",
+  "Drafts/settings could not be saved: {error}. Keep Rocket open or copy your draft before exiting.": "Impossible d’enregistrer les brouillons ou les paramètres : {error}. Laissez Rocket ouvert ou copiez votre brouillon avant de quitter.",
+  "Binary file. Use Stage file to include it.": "Fichier binaire. Indexez le fichier pour l’inclure.",
+  "Untracked file preview. Stage the whole file to include it.": "Aperçu d’un fichier non suivi. Indexez le fichier entier pour l’inclure.",
+  "File: {file}": "Fichier : {file}",
+  "Binary content differs.": "Le contenu binaire diffère.",
+  "Git is unavailable. Choose a Git that works, then restart Rocket.": "Git est indisponible. Choisissez une installation de Git fonctionnelle, puis redémarrez Rocket.",
+  "Rocket cannot start": "Impossible de démarrer Rocket",
+  "[Display limited to 16 KiB]": "[Affichage limité à 16 Kio]",
+  "[Local display limited to 32,000 characters]": "[Affichage local limité à 32 000 caractères]",
+  "Configure and start Rocket's localhost server in {settings} → {mcp}, then share again.": "Configurez et démarrez le serveur local de Rocket dans {settings} → {mcp}, puis relancez le partage.",
+  "{n} conflicts": {
+    "one": "{n} conflit",
+    "other": "{n} conflits"
+  },
+  "… [display limited]": "… [affichage limité]",
+  "… [subject display limited]": "… [objet abrégé]",
+  "… [truncated]": "… [tronqué]"
+}

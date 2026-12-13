@@ -2,6 +2,7 @@
 pub mod discovery;
 mod view;
 use crate::{
+    i18n::{tr, trf, trn},
     app::*,
     backend::{Backend, user_error},
     folder_browser::PickTarget,
@@ -56,7 +57,7 @@ impl Row {
 }
 fn relative(path: &Path, root: &Path) -> String {
     match path.strip_prefix(root) {
-        Ok(p) if p.as_os_str().is_empty() => "Selected folder".into(),
+        Ok(p) if p.as_os_str().is_empty() => tr("Selected folder").into(),
         Ok(p) => p.to_string_lossy().into_owned(),
         Err(_) => crate::views::display_path(path),
     }
@@ -81,7 +82,7 @@ fn meta(found: &Found) -> String {
     let branch = tip
         .branch
         .as_ref()
-        .map_or_else(|| "detached".into(), |b| String::from_utf8_lossy(b).into_owned());
+        .map_or_else(|| tr("detached").into(), |b| String::from_utf8_lossy(b).into_owned());
     format!("{branch} · {}", crate::activity_history::short_date(tip.time, now))
 }
 #[derive(Default)]
@@ -308,7 +309,7 @@ fn addition(
     found: Vec<(Found, Placement)>,
 ) -> std::result::Result<(Library, usize), String> {
     if current != baseline {
-        return Err("Saved repositories changed. Close this scan and review again.".into());
+        return Err(tr("Saved repositories changed. Close this scan and review again.").into());
     }
     let mut draft = current.clone();
     for (item, placement) in found {
@@ -426,7 +427,7 @@ impl Rocket {
             return;
         };
         if self.library != s.baseline {
-            s.error = Some("Saved repositories changed. Close this scan and review again.".into());
+            s.error = Some(tr("Saved repositories changed. Close this scan and review again.").into());
             return;
         }
         let scope = self.browse_root.clone();
@@ -478,15 +479,15 @@ impl Rocket {
         };
         s.task = None;
         if s.stopped {
-            s.notice = Some("Stopped. No repositories were added.".into());
+            s.notice = Some(tr("Stopped. No repositories were added.").into());
             return;
         }
         match result {
             Err(Error::Cancelled) => {
                 s.stopped = true;
-                s.notice = Some("Stopped. No repositories were added.".into());
+                s.notice = Some(tr("Stopped. No repositories were added.").into());
             }
-            Err(e) => s.error = Some(format!("Nothing was added. {}", user_error(&e))),
+            Err(e) => s.error = Some(trf!("Nothing was added. {error}", error = user_error(&e))),
             Ok(Completion::Scanned(report)) => {
                 s.completed = true;
                 s.scanned_root = Some(report.root.clone());
@@ -506,16 +507,12 @@ impl Rocket {
                 if !s.save_in_chosen {
                     s.match_disk = s.has_groups();
                 }
-                s.notice = Some(format!(
-                    "{} found · {} skipped entries (links or unreadable) · {} invalid repositories{}",
-                    s.rows.len(),
-                    report.skipped,
-                    report.invalid,
-                    if report.limited {
-                        " · Scan limit reached; choose a narrower folder to find the rest."
-                    } else {
-                        ""
-                    }
+                s.notice = Some(trf!(
+                    "{found} found · {skipped} skipped entries (links or unreadable) · {invalid} invalid repositories{limit}",
+                    found = s.rows.len(),
+                    skipped = report.skipped,
+                    invalid = report.invalid,
+                    limit = if report.limited { tr(" · Scan limit reached; choose a narrower folder to find the rest.") } else { "" },
                 ));
                 s.summary = Summary {
                     skipped: report.skipped,
@@ -539,11 +536,7 @@ impl Rocket {
                 match addition(&self.library, &s.baseline, found) {
                     Ok((library, count)) => {
                         self.library = library;
-                        self.manager.notice = Some(if count == 1 {
-                            "Added 1 repository · no tabs opened".into()
-                        } else {
-                            format!("Added {count} repositories · no tabs opened")
-                        });
+                        self.manager.notice = Some(trn!(count, "Added {n} repository · no tabs opened", "Added {n} repositories · no tabs opened"));
                         self.manager.error = None;
                         self.manager.selection = Selection::All;
                         self.manager.scan = None;

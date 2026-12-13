@@ -1,6 +1,7 @@
 //! Test connection in the Add remote, Edit remote URL and Clone dialogs: a
 //! cancellable, time-limited `git ls-remote` that never asks for credentials.
 use crate::{
+    i18n::{tr, trf, trn},
     app::{Dialog, DialogKind, UiControl},
     backend::{Backend, user_error},
     pages,
@@ -91,26 +92,26 @@ impl ConnectionTest {
 
 fn failure(error: &Error) -> Failure {
     let (code, message) = match error {
-        Error::Cancelled => ("cancelled", "Test stopped. Nothing was changed.".to_owned()),
+        Error::Cancelled => ("cancelled", tr("Test stopped. Nothing was changed.").to_owned()),
         Error::TimedOut => (
             "timed_out",
-            format!(
-                "No answer within {} seconds. Check the URL, network, VPN and proxy; the server may be unreachable.",
-                REMOTE_CHECK_LIMIT.as_secs()
+            trf!(
+                "No answer within {seconds} seconds. Check the URL, network, VPN and proxy; the server may be unreachable.",
+                seconds = REMOTE_CHECK_LIMIT.as_secs(),
             ),
         ),
         Error::InvalidInput(message) => ("invalid_input", message.clone()),
         _ => match (error.fetch_failure(), error.clone_failure()) {
             (Some(f), _) => (
                 f.code(),
-                format!("Could not connect: {}\nNext: {}", f.summary(), f.guidance()),
+                trf!("Could not connect: {reason}\nNext: {next}", reason = f.summary(), next = f.guidance()),
             ),
             (_, Some(f)) => (
                 f.code(),
-                format!(
-                    "Could not use this source: {}\nNext: {}",
-                    f.summary(),
-                    f.guidance()
+                trf!(
+                    "Could not use this source: {reason}\nNext: {next}",
+                    reason = f.summary(),
+                    next = f.guidance(),
                 ),
             ),
             _ => ("failed", user_error(error)),
@@ -157,9 +158,9 @@ fn refresh(test: &mut Option<ConnectionTest>, target: Option<&str>) {
 fn running(ui: &mut Ui, t: &ConnectionTest) {
     ui.spinner();
     ui.label(
-        RichText::new(format!(
-            "Testing connection… {} s",
-            t.started.elapsed().as_secs()
+        RichText::new(trf!(
+            "Testing connection… {seconds} s",
+            seconds = t.started.elapsed().as_secs(),
         ))
         .color(MUTED()),
     );
@@ -168,7 +169,7 @@ fn running(ui: &mut Ui, t: &ConnectionTest) {
 }
 
 fn stop_button(ui: &mut Ui, t: &ConnectionTest, widgets: &mut HashMap<String, UiControl>) {
-    let stop = ui.button("Stop");
+    let stop = ui.button(tr("Stop"));
     pages::control(widgets, "dialog-test-connection-stop", &stop, ui.clip_rect());
     if stop.clicked()
         && let Some(task) = &t.task
@@ -187,10 +188,10 @@ fn start_button(
 ) {
     let enabled = target.is_some() && backend.is_some();
     let button = ui
-        .add_enabled(enabled, Button::new("Test connection"))
-        .on_hover_text(format!(
-            "Lists the remote's branches with git ls-remote, without asking for credentials. Stops after {} seconds; nothing is saved or downloaded.",
-            REMOTE_CHECK_LIMIT.as_secs()
+        .add_enabled(enabled, Button::new(tr("Test connection")))
+        .on_hover_text(trf!(
+            "Lists the remote's branches with git ls-remote, without asking for credentials. Stops after {seconds} seconds; nothing is saved or downloaded.",
+            seconds = REMOTE_CHECK_LIMIT.as_secs(),
         ));
     pages::control(widgets, "dialog-test-connection", &button, ui.clip_rect());
     if button.clicked()
@@ -205,22 +206,23 @@ fn result(ui: &mut Ui, test: &Option<ConnectionTest>) {
     match test.as_ref().and_then(|t| t.result.as_ref()) {
         Some(Ok(check)) => {
             let branches = match check.branches {
-                0 => "the repository has no branches yet".to_owned(),
-                1 => "1 branch".to_owned(),
-                n => format!("{n} branches"),
+                0 => tr("the repository has no branches yet").to_owned(),
+                n => trn!(n, "{n} branch", "{n} branches"),
             };
             let default = check
                 .default_branch
                 .as_ref()
                 .filter(|_| check.branches > 0)
-                .map(|b| format!("; default branch {}", display(b)))
+                .map(|b| trf!("; default branch {name}", name = display(b)))
                 .unwrap_or_default();
             pages::callout(
                 ui,
                 GREEN(),
-                &format!(
-                    "Connected in {:.1} s: {branches}{default}.",
-                    check.elapsed.as_secs_f32()
+                &trf!(
+                    "Connected in {elapsed} s: {branches}{default}.",
+                    elapsed = format!("{:.1}", check.elapsed.as_secs_f32()),
+                    branches,
+                    default,
                 ),
             );
         }

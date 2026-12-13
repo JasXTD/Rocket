@@ -1,5 +1,6 @@
 //! Bounded, cancellable discovery. Never walks Git metadata or directory links.
 use crate::{
+    i18n::{mark, tr},
     folder_browser::scope::pin_directory,
     repository_library::{MAX_REPOSITORIES, same_path},
 };
@@ -74,7 +75,7 @@ fn normal(path: &Path, directory: bool) -> bool {
 pub fn check_root(path: &Path, scope: Option<&Path>) -> Result<PathBuf> {
     if !path.is_absolute() || !normal(path, true) {
         return Err(Error::InvalidInput(
-            "Choose an existing, absolute folder, not a folder link.".into(),
+            tr("Choose an existing, absolute folder, not a folder link.").into(),
         ));
     }
     let root = path.canonicalize().map_err(|source| Error::Io {
@@ -110,7 +111,7 @@ pub fn verify(
     if !ordinary && !bare && !normal(&dotgit, false) {
         // In particular, don't let a removed .git make Git search a parent checkout.
         return Err(Error::InvalidInput(
-            "Repository metadata is missing or invalid. Scan again before adding it.".into(),
+            tr("Repository metadata is missing or invalid. Scan again before adding it.").into(),
         ));
     }
     // Validate Git-file/commondir targets before Git can read them in an MCP window.
@@ -120,7 +121,7 @@ pub fn verify(
         let read = |path: &Path| {
             crate::folder_browser::scope::read_small(path, scope, 4096).ok_or_else(|| {
                 Error::InvalidInput(
-                    "Repository metadata is unreadable or outside the scan boundary.".into(),
+                    tr("Repository metadata is unreadable or outside the scan boundary.").into(),
                 )
             })
         };
@@ -130,7 +131,7 @@ pub fn verify(
                 .trim_end_matches(['\r', '\n'])
                 .strip_prefix("gitdir: ")
                 .ok_or_else(|| {
-                    Error::InvalidInput("Invalid repository Git directory file.".into())
+                    Error::InvalidInput(tr("Invalid repository Git directory file.").into())
                 })?;
             root.join(target)
                 .canonicalize()
@@ -161,7 +162,7 @@ pub fn verify(
     let actual = info.worktree.as_ref().unwrap_or(&info.git_dir);
     if !same_path(&root, actual) {
         return Err(Error::InvalidInput(
-            "A discovered repository moved or is no longer at this location. Scan again.".into(),
+            tr("A discovered repository moved or is no longer at this location. Scan again.").into(),
         ));
     }
     if let Some(scope) = scope {
@@ -244,11 +245,11 @@ fn scan_limited(
         let _pins = match pins {
             Ok(p) => p,
             Err(_) if depth == 0 => {
-                return Err(Error::InvalidInput("Cannot read the selected folder. Check its location and permissions, then try again.".into()));
+                return Err(Error::InvalidInput(tr("Cannot read the selected folder. Check its location and permissions, then try again.").into()));
             }
             Err(_) => {
                 report.skipped += 1;
-                report.issue(&folder, "Folder became unavailable or could not be read");
+                report.issue(&folder, mark("Folder became unavailable or could not be read"));
                 continue;
             }
         };
@@ -281,7 +282,7 @@ fn scan_limited(
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(_) => {
                     report.invalid += 1;
-                    report.issue(&folder, "Not a readable Git repository");
+                    report.issue(&folder, mark("Not a readable Git repository"));
                 }
             }
         }
@@ -291,7 +292,7 @@ fn scan_limited(
         }
         if depth >= 64 {
             report.limited = true;
-            report.issue(&folder, "Depth limit reached");
+            report.issue(&folder, mark("Depth limit reached"));
             continue;
         }
         let children = match fs::read_dir(&folder) {
@@ -304,7 +305,7 @@ fn scan_limited(
             }
             Err(_) => {
                 report.skipped += 1;
-                report.issue(&folder, "Could not read this folder");
+                report.issue(&folder, mark("Could not read this folder"));
                 continue;
             }
         };
@@ -319,7 +320,7 @@ fn scan_limited(
                 Ok(c) => c,
                 Err(_) => {
                     report.skipped += 1;
-                    report.issue(&folder, "Could not read a directory entry");
+                    report.issue(&folder, mark("Could not read a directory entry"));
                     continue;
                 }
             };
@@ -332,14 +333,14 @@ fn scan_limited(
                     report.skipped += 1;
                     report.issue(
                         &child.path(),
-                        "Entry became unavailable or could not be read",
+                        mark("Entry became unavailable or could not be read"),
                     );
                     continue;
                 }
             };
             if linked(&meta) {
                 report.skipped += 1;
-                report.issue(&child.path(), "Link skipped");
+                report.issue(&child.path(), mark("Link skipped"));
                 continue;
             }
             if meta.is_dir() {

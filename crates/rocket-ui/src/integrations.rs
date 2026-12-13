@@ -12,6 +12,7 @@ pub(crate) use panel::{Panel, PanelEvent, render_node};
 use crate::{
     app::{DialogKind, Intent, Rocket, UiControl},
     backend::{Backend, user_error as backend_user_error},
+    i18n::{mark, tr},
     pages, preferences,
     style::*,
 };
@@ -455,7 +456,7 @@ impl State {
         self.loaded = true;
         self.list_error = None;
         let directory = self.directory.clone();
-        self.start("Reload packages", move |cancel| {
+        self.start(mark("Reload packages"), move |cancel| {
             backend.integration("integration-discover", |_| {
                 cancel.check()?;
                 if let Some(example) = example {
@@ -484,7 +485,7 @@ impl State {
             return;
         };
         if self.uncertain() {
-            self.error=Some("integration_recovery: Inspect and acknowledge the previous remote outcome before changing this connection.".into());
+            self.error = Some(format!("integration_recovery: {}", tr("Inspect and acknowledge the previous remote outcome before changing this connection.")));
             return;
         }
         let mut value = self.store.clone();
@@ -526,7 +527,7 @@ impl State {
         // Commit the in-memory credential only alongside its successfully saved
         // origin/account. A failed save must keep the previous pair intact.
         let token = Some((self.token_key(), self.draft.token.clone()));
-        self.start("Save settings", move |cancel| {
+        self.start(mark("Save settings"), move |cancel| {
             backend.integration("integration-save", |_| {
                 cancel.check()?;
                 if current {
@@ -554,7 +555,7 @@ impl State {
         }
         let directory = self.directory.clone();
         let expected = self.raw.clone();
-        self.start("Save settings", move |cancel| {
+        self.start(mark("Save settings"), move |cancel| {
             backend.integration("integration-save", |_| {
                 cancel.check()?;
                 if on {
@@ -571,7 +572,7 @@ impl State {
             return;
         }
         if !self.enabled() {
-            self.error=Some("integration_disabled: Enable this extension and review its current files in Preferences first.".into());
+            self.error = Some(format!("integration_disabled: {}", tr("Enable this extension and review its current files in Preferences first.")));
             return;
         }
         if self.preview.is_some() {
@@ -584,14 +585,14 @@ impl State {
             // The files may have changed since the row was drawn.
             let declared = package.commands.iter().find(|c| c.id == run.command).map(|c| c.target);
             if declared != Some(run.target.as_ref().map(CommandTarget::kind)) {
-                self.error = Some("integration_command: This command is no longer part of the extension.".into());
+                self.error = Some(format!("integration_command: {}", tr("This command is no longer part of the extension.")));
                 return;
             }
         }
         let profile = self.profile().clone();
         let Some(worker) = worker_path() else {
             self.error =
-                Some("integration_worker: Cannot find Rocket's installation folder.".into());
+                Some(format!("integration_worker: {}", tr("Cannot find Rocket's installation folder.")));
             return;
         };
         let mut draft = Draft {
@@ -624,7 +625,7 @@ impl State {
             context["command"] = json!(run.command);
             if let Some(target) = &run.target {
                 if !shares {
-                    self.error = Some("integration_permission: Share repository details with this extension first.".into());
+                    self.error = Some(format!("integration_permission: {}", tr("Share repository details with this extension first.")));
                     return;
                 }
                 context["target"] = target.context();
@@ -636,7 +637,7 @@ impl State {
         }
         let writes = profile["writes"].as_bool().unwrap_or(false) && !self.uncertain();
         let working = command.map(|run| run.label);
-        let operation = if working.is_some() { "Run command" } else { "Run callback" };
+        let operation = if working.is_some() { mark("Run command") } else { mark("Run callback") };
         self.start(operation, move |cancel| {
             backend.integration("integration-run", |client| {
                 if let Some((path, selected)) = repository {
@@ -691,14 +692,21 @@ impl State {
         let expected = self.raw.clone();
         let directory = self.directory.clone();
         let connection_id = self.connection_id.clone();
-        self.start("Send reviewed request", move|cancel|backend.integration("integration-submit",|client|{
+        self.start(mark("Send reviewed request"), move|cancel|backend.integration("integration-submit",|client|{
             cancel.check()?;package.verify()?;profiles::connection_mut(&mut value,&package.id,&connection_id)["uncertain"]=json!(true);
             let raw=storage::save(&directory,&value,expected.as_deref())?;
             let result=backend.log.request("integration-submit-result", |_| rocket_integrations::submit(client,&package,&conn,&request,&cancel));
             let unknown=result.as_ref().is_err_and(|e|matches!(e,Error::InvalidInput(s)if s.starts_with("integration_outcome_unknown:")));
             let error=result.err().map(|e|user_error(&e));if unknown{return Ok(Done::Submitted(value,raw,error));}
             profiles::connection_mut(&mut value,&package.id,&connection_id)["uncertain"]=json!(false);
-            match storage::save(&directory,&value,Some(&raw)){Ok(next)=>Ok(Done::Submitted(value,next,error)),Err(_)=>{profiles::connection_mut(&mut value,&package.id,&connection_id)["uncertain"]=json!(true);Ok(Done::Submitted(value,raw,Some("integration_recovery: The request finished, but its recovery guard could not be cleared. Reload and inspect the service before retrying.".into())))}}
+            match storage::save(&directory, &value, Some(&raw)) {
+                Ok(next) => Ok(Done::Submitted(value, next, error)),
+                Err(_) => {
+                    profiles::connection_mut(&mut value, &package.id, &connection_id)["uncertain"] = json!(true);
+                    let detail = tr("The request finished, but its recovery guard could not be cleared. Reload and inspect the service before retrying.");
+                    Ok(Done::Submitted(value, raw, Some(format!("integration_recovery: {detail}"))))
+                }
+            }
         }));
     }
     fn acknowledge(&mut self, backend: Backend) {
@@ -710,7 +718,7 @@ impl State {
             json!(false);
         let directory = self.directory.clone();
         let expected = self.raw.clone();
-        self.start("Acknowledge outcome", move |cancel| {
+        self.start(mark("Acknowledge outcome"), move |cancel| {
             backend.integration("integration-save", |_| {
                 cancel.check()?;
                 let raw = storage::save(&directory, &value, expected.as_deref())?;
@@ -780,7 +788,7 @@ impl State {
         let generation = self.generation;
         self.pending = Some(next);
         self.draft_error = None;
-        self.start("Save draft", move |cancel| {
+        self.start(mark("Save draft"), move |cancel| {
             backend.integration("integration-draft-save", |_| {
                 cancel.check()?;
                 // Persisting old text is safe if source changed; restore/run checks
@@ -806,7 +814,7 @@ impl State {
             return;
         }
         if remove && self.uncertain() {
-            self.error = Some("integration_recovery: Inspect and acknowledge this connection's uncertain request before removing it.".into());
+            self.error = Some(format!("integration_recovery: {}", tr("Inspect and acknowledge this connection's uncertain request before removing it.")));
             return;
         }
         let mut value = self.store.clone();
@@ -841,7 +849,7 @@ impl State {
         } else {
             if connections.len() >= 16 {
                 self.error =
-                    Some("integration_profile: Use at most 16 connections per extension.".into());
+                    Some(format!("integration_profile: {}", tr("Use at most 16 connections per extension.")));
                 return;
             }
             let id = unique_id();
@@ -861,7 +869,7 @@ impl State {
         entry["selected"] = json!(id);
         let directory = self.directory.clone();
         let expected = self.raw.clone();
-        self.start("Change connection", move |cancel| {
+        self.start(mark("Change connection"), move |cancel| {
             backend.integration("integration-profile-save", |_| {
                 cancel.check()?;
                 let raw = storage::save(&directory, &value, expected.as_deref())?;
@@ -874,7 +882,7 @@ impl State {
         let directory = package.directory.clone();
         let Some(worker) = worker_path() else { return; };
         self.validation = None;
-        self.start("Validate Lua", move |cancel| {
+        self.start(mark("Validate Lua"), move |cancel| {
             backend.integration("integration-validate", |client| {
                 let validation = rocket_integrations::validate_package(client, &worker, &directory, &cancel)?;
                 if !validation.syntax_valid {
@@ -1057,7 +1065,7 @@ impl State {
                 Err(Error::Cancelled) => {
                     self.pending = None;
                     if saving {
-                        self.draft_error = Some("integration_draft_cancelled: Draft save stopped. Your unsaved text is still here; retry before closing.".into());
+                        self.draft_error = Some(format!("integration_draft_cancelled: {}", tr("Draft save stopped. Your unsaved text is still here; retry before closing.")));
                     }
                     self.notice = Some(crate::i18n::tr("Cancelled. The previous panel is preserved.").into())
                 }
@@ -1144,16 +1152,14 @@ fn connection(
     if !network {
         return Ok(None);
     }
-    let invalid = |s: &str| Error::InvalidInput(s.into());
+    let invalid = |message: &str| Error::InvalidInput(format!("integration_auth: {message}"));
     if !rocket_integrations::text(&draft.username, 320)
         || draft.username.contains(':')
         || draft.username.chars().any(char::is_control)
         || draft.token.len() > 4096
         || draft.token.chars().any(char::is_control)
     {
-        return Err(invalid(
-            "integration_auth: Invalid account identifier or token.",
-        ));
+        return Err(invalid(tr("Invalid account identifier or token.")));
     }
     let authorization = match draft.auth.as_str() {
         "none" => String::new(),
@@ -1163,9 +1169,7 @@ fn connection(
             basic(&format!("{}:{}", draft.username, draft.token))
         ),
         _ => {
-            return Err(invalid(
-                "integration_auth: Choose authentication and enter its required credentials.",
-            ));
+            return Err(invalid(tr("Choose authentication and enter its required credentials.")));
         }
     };
     // Validate the user's visible origin even when a fixture replaces transport.
@@ -1175,6 +1179,19 @@ fn connection(
     } else {
         normal
     }))
+}
+#[test]
+fn localized_connection_validation_keeps_the_error_code() {
+    let draft = Draft { username: "invalid:name".into(), ..Draft::default() };
+    for language in crate::i18n::Language::ALL.into_iter().skip(1) {
+        crate::i18n::scoped(language, || {
+            let Err(error) = connection(&draft, None, true) else { panic!("invalid account accepted") };
+            let message = user_error(&error);
+            assert!(message.starts_with("integration_auth: "));
+            assert_ne!(shown(&message), "Invalid account identifier or token.", "{language:?}");
+            assert!(!shown(&message).contains("invalid:name"));
+        });
+    }
 }
 fn button(
     ui: &mut Ui,
@@ -1548,7 +1565,7 @@ fn developer_panel(ui: &mut Ui, s: &mut State, widgets: &mut HashMap<String, UiC
                     if package == &s.selected && connection == &s.connection_id {
                         none = false;
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(*operation).size(12.5));
+                            ui.label(RichText::new(tr(operation)).size(12.5));
                             ui.label(RichText::new(code).monospace().size(12.0).color(MUTED()));
                             ui.label(RichText::new(format!("{ms} ms")).size(12.0).color(HINT()));
                         });

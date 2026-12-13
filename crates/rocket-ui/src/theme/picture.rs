@@ -3,6 +3,7 @@
 //! lifted) where text over the see-through panes would lose contrast, and painted
 //! behind the main window's panes.
 use super::{Base, Custom, Picture, Position, Size, linear, luminance};
+use crate::i18n::{tr, trf};
 use eframe::egui::*;
 use image::ImageDecoder;
 use std::{
@@ -79,7 +80,7 @@ pub(crate) fn own_name(name: &str) -> bool {
 pub fn import(source: &Path, storage: &Path) -> Result<String, String> {
     let image = decode(&read(source)?)?;
     let folder = folder(storage);
-    std::fs::create_dir_all(&folder).map_err(|e| format!("Rocket could not keep the picture: {e}."))?;
+    std::fs::create_dir_all(&folder).map_err(|e| trf!("Rocket could not keep the picture: {error}.", error = e))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (image.width(), image.height(), image.as_raw()).hash(&mut hasher);
     let name = format!("picture-{:016x}.png", hasher.finish());
@@ -90,7 +91,7 @@ pub fn import(source: &Path, storage: &Path) -> Result<String, String> {
         .and_then(|()| std::fs::rename(&temporary, folder.join(&name)).map_err(|e| e.to_string()));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&temporary);
-        return Err(format!("Rocket could not keep the picture: {e}."));
+        return Err(trf!("Rocket could not keep the picture: {error}.", error = e));
     }
     if let Ok(entries) = std::fs::read_dir(&folder) {
         for entry in entries.flatten() {
@@ -109,15 +110,15 @@ pub fn import(source: &Path, storage: &Path) -> Result<String, String> {
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => "The picture is missing. Choose it again.".to_owned(),
-        _ => format!("The picture could not be read: {e}."),
+        std::io::ErrorKind::NotFound => tr("The picture is missing. Choose it again.").to_owned(),
+        _ => trf!("The picture could not be read: {error}.", error = e),
     })?;
     let mut bytes = Vec::new();
     file.take(FILE_LIMIT + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("The picture could not be read: {e}."))?;
+        .map_err(|e| trf!("The picture could not be read: {error}.", error = e))?;
     if bytes.len() as u64 > FILE_LIMIT {
-        return Err("The picture is larger than 32 MB.".into());
+        return Err(tr("The picture is larger than 32 MB.").into());
     }
     Ok(bytes)
 }
@@ -126,10 +127,10 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
 fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     let format = match image::guess_format(bytes) {
         Ok(format @ (image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP)) => format,
-        _ => return Err("Choose a PNG, JPG or WebP picture.".into()),
+        _ => return Err(tr("Choose a PNG, JPG or WebP picture.").into()),
     };
-    let too_large = || format!("The picture is too large; Rocket reads pictures up to {DECODE_SIDE} pixels on a side.");
-    let unreadable = || "The picture could not be read.".to_owned();
+    let too_large = || trf!("The picture is too large; Rocket reads pictures up to {side} pixels on a side.", side = DECODE_SIDE);
+    let unreadable = || tr("The picture could not be read.").to_owned();
     let failed = |e: image::ImageError| match e {
         image::ImageError::Limits(_) => too_large(),
         _ => unreadable(),
@@ -156,7 +157,7 @@ fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
 
 fn load(picture: &Picture, storage: &Path) -> Result<image::RgbaImage, String> {
     match picture {
-        Picture::None => Err("No picture is chosen.".into()),
+        Picture::None => Err(tr("No picture is chosen.").into()),
         Picture::Own(name) => decode(&read(&folder(storage).join(name))?),
         other => decode(built_in(other).expect("a built-in picture").picture),
     }
@@ -329,7 +330,7 @@ impl Backdrop {
             let finished = match receiver.try_recv() {
                 Ok(result) => Some(result),
                 Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err("The picture could not be prepared.".into())),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(tr("The picture could not be prepared.").into())),
             };
             if let Some(result) = finished {
                 let (want, _) = self.job.take().expect("a job");
@@ -364,7 +365,7 @@ impl Backdrop {
         });
         match spawned {
             Ok(_) => self.job = Some((want, receiver)),
-            Err(e) => self.failure = Some((want.picture, format!("The picture could not be prepared: {e}."))),
+            Err(e) => self.failure = Some((want.picture, trf!("The picture could not be prepared: {error}.", error = e))),
         }
     }
 

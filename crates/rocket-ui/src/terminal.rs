@@ -101,9 +101,9 @@ impl TerminalPane {
         let error = self.status.error.as_deref()?;
         let detail = error.strip_prefix("Terminal: ").unwrap_or(error).to_owned();
         Some(if self.network {
-            (format!("{} can't run in a network folder", self.name), detail, false)
+            (crate::i18n::trf!("{name} can't run in a network folder", name = self.name), detail, false)
         } else {
-            (format!("{} didn't start", self.name), detail, true)
+            (crate::i18n::trf!("{name} didn't start", name = self.name), detail, true)
         })
     }
     /// The exit code of a shell that ended with an error right after it started.
@@ -325,7 +325,7 @@ impl TerminalPane {
             if enter {
                 ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
             }
-            let send = ui.add_enabled(running, Button::new("Send").min_size(vec2(SEND, CONTROL)));
+            let send = ui.add_enabled(running, Button::new(crate::i18n::tr("Send")).min_size(vec2(SEND, CONTROL)));
             widgets.insert("terminal-send".into(), (&send).into());
             if enter || send.clicked() {
                 // Interactive agents can treat a rapid block plus Enter as one
@@ -431,7 +431,7 @@ impl TerminalPane {
         if self.starting() {
             // Over the screen, which already holds the keyboard and the session's size.
             let mut over = ui.new_child(UiBuilder::new().max_rect(output.inner_rect).layout(Layout::top_down(Align::Center)));
-            crate::pages::loading(&mut over, &format!("Starting {}", self.name));
+            crate::pages::loading(&mut over, &crate::i18n::trf!("Starting {name}", name = self.name));
         }
         if response.clicked() {
             response.request_focus();
@@ -536,13 +536,13 @@ fn failure_state(
     const BUTTONS: f32 = 240.0;
     let mut action = None;
     let mut buttons = |ui: &mut Ui| {
-        let settings = ui.button("Terminal settings");
+        let settings = ui.button(crate::i18n::tr("Terminal settings"));
         widgets.insert("terminal-settings".into(), (&settings).into());
         if settings.clicked() {
             action = Some(PaneAction::Settings);
         }
         if retry {
-            let again = ui.button("Try again");
+            let again = ui.button(crate::i18n::tr("Try again"));
             widgets.insert("terminal-try-again".into(), (&again).into());
             if again.clicked() {
                 action = Some(PaneAction::TryAgain);
@@ -595,13 +595,13 @@ fn early_exit_line(ui: &mut Ui, widgets: &mut HashMap<String, UiControl>, name: 
                 let (rect, _) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
                 icon(ui.painter(), rect, Icon::Info, RED());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let settings = ui.button("Terminal settings");
+                    let settings = ui.button(crate::i18n::tr("Terminal settings"));
                     widgets.insert("terminal-settings".into(), (&settings).into());
                     if settings.clicked() {
                         action = Some(PaneAction::Settings);
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(Label::new(RichText::new(format!("{name} stopped right after it started. Exit code {code}.")).size(12.5).color(RED())).truncate());
+                        ui.add(Label::new(RichText::new(crate::i18n::trf!("{name} stopped right after it started. Exit code {code}.", name, code)).size(12.5).color(RED())).truncate());
                     });
                 });
             });
@@ -702,7 +702,7 @@ impl Rocket {
                 self.context
                     .memory_mut(|m| m.request_focus(command_id(tab.id)));
             }
-            Err(error) => self.notice = Some(format!("Cannot start {name}: {error}")),
+            Err(error) => self.notice = Some(crate::i18n::trf!("Cannot start {name}: {error}", name, error)),
         }
     }
     /// A collapsed drawer does not draw the screen, so it cannot hold the keyboard.
@@ -737,17 +737,17 @@ impl Rocket {
         let terminal = self.tab()?.terminal.as_ref()?;
         let status = &terminal.status;
         Some(if status.closed && status.pid.is_none() {
-            (false, "didn't start".to_owned())
+            (false, crate::i18n::tr("didn't start").to_owned())
         } else if status.closed {
             let code = status.exit_code.map_or(String::new(), |c| format!(" ({c})"));
-            (false, format!("exited{code}"))
+            (false, crate::i18n::trf!("exited{code}", code))
         } else if terminal.starting() {
             // Interrupt and End session stay on: a shell can hang while it starts.
-            (status.running, "starting".to_owned())
+            (status.running, crate::i18n::tr("starting").to_owned())
         } else if status.running {
-            (true, "running".to_owned())
+            (true, crate::i18n::tr("running").to_owned())
         } else {
-            (false, "starting".to_owned())
+            (false, crate::i18n::tr("starting").to_owned())
         })
     }
     /// Interrupt, clear or end the active repository's shell, from the drawer strip or
@@ -781,15 +781,15 @@ impl Rocket {
         let ran = self.tab().and_then(|tab| tab.terminal.as_ref()).is_some_and(|t| t.status.pid.is_some());
         let mut chosen = None;
         for (key, image, label, enabled, action) in [
-            ("terminal-end", Icon::Stop, "End session", running, TerminalAction::End),
+            ("terminal-end", Icon::Stop, crate::i18n::tr("End session"), running, TerminalAction::End),
             (
                 "terminal-clear-scrollback",
                 Icon::Trash,
-                "Clear scrollback",
+                crate::i18n::tr("Clear scrollback"),
                 ran,
                 TerminalAction::ClearScrollback,
             ),
-            ("terminal-interrupt", Icon::Interrupt, "Interrupt", running, TerminalAction::Interrupt),
+            ("terminal-interrupt", Icon::Interrupt, crate::i18n::tr("Interrupt"), running, TerminalAction::Interrupt),
         ] {
             let mut response = crate::pages::tool(ui, image, label, enabled);
             if action == TerminalAction::Interrupt {
@@ -824,7 +824,7 @@ impl Rocket {
         {
             action = terminal.show(ui, tab.id, &mut self.frame_widgets, self.quitting);
         } else {
-            ui.label(format!("Open Terminal → New Terminal to start {} in this repository.", self.terminal_name()));
+            ui.label(crate::i18n::trf!("Open Terminal → New Terminal to start {name} in this repository.", name = self.terminal_name()));
         }
         match action {
             Some(PaneAction::Settings) => self.show_preferences(Page::Terminal),

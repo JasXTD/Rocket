@@ -2,6 +2,7 @@
 use crate::{
     app::*,
     backend::{Action, Outcome, user_error},
+    i18n::{mark, tr},
     pages::{self, control},
     style::*,
 };
@@ -125,14 +126,14 @@ impl Rocket {
         let head = pages::ReviewHeader {
             image: Icon::Tag,
             title: if target.is_some() {
-                "Signature details"
+                tr("Signature details")
             } else {
-                "Repository signing"
+                tr("Repository signing")
             },
             subtitle: if target.is_some() {
-                "Check one exact object with Git and your configured trust policy."
+                tr("Check one exact object with Git and your configured trust policy.")
             } else {
-                "Local overrides for this repository. Blank values use inherited settings."
+                tr("Local overrides for this repository. Blank values use inherited settings.")
             },
             danger: false,
         };
@@ -146,8 +147,8 @@ impl Rocket {
             |ui, part, widgets| match part {
                 pages::Part::Body => {
                     if let Some(target) = &target {
-                        pages::field(ui, "Object", target.id().as_str(), true);
-                        pages::field(ui, "Kind", target.kind(), false);
+                        pages::field(ui, tr("Object"), target.id().as_str(), true);
+                        pages::field(ui, tr("Kind"), tr(target.kind()), false);
                         if let Some(v) = &s.verification {
                             pages::callout(
                                 ui,
@@ -156,54 +157,59 @@ impl Rocket {
                                     SignatureStatus::Invalid | SignatureStatus::Revoked => RED(),
                                     _ => AMBER(),
                                 },
-                                v.status.label(),
+                                tr(v.status.label()),
                             );
-                            pages::field(ui, "Format", v.format, false);
+                            let format = match v.format {
+                                "none" => tr("none"),
+                                "unknown" => tr("unknown"),
+                                format => format,
+                            };
+                            pages::field(ui, tr("Format"), format, false);
                             if let Some(signer) = &v.signer {
-                                pages::field(ui, "Signer", signer, false);
+                                pages::field(ui, tr("Signer"), signer, false);
                             }
                             if let Some(fingerprint) = &v.fingerprint {
-                                pages::field(ui, "Fingerprint", fingerprint, true);
+                                pages::field(ui, tr("Fingerprint"), fingerprint, true);
                             }
-                            pages::field(ui, "Trust", &v.trust, false);
-                            pages::note(ui, v.status.guidance());
+                            pages::field(ui, tr("Trust"), trust_label(&v.trust), false);
+                            pages::note(ui, tr(v.status.guidance()));
                         }
                     } else if let Some(settings) = &s.settings {
                         if s.reviewed {
-                            pages::caption(ui, "Review local overrides");
+                            pages::caption(ui, tr("Review local overrides"));
                             pages::field(
                                 ui,
-                                "Format",
-                                s.options.format.as_deref().unwrap_or("Inherited"),
+                                tr("Format"),
+                                s.options.format.as_deref().unwrap_or(tr("Inherited")),
                                 false,
                             );
                             pages::field(
                                 ui,
-                                "Signing key",
-                                s.options.key.as_deref().unwrap_or("Inherited"),
+                                tr("Signing key"),
+                                s.options.key.as_deref().unwrap_or(tr("Inherited")),
                                 false,
                             );
                             pages::field(
                                 ui,
-                                "SSH trust file",
-                                s.options.allowed_signers.as_deref().unwrap_or("Inherited"),
+                                tr("SSH trust file"),
+                                s.options.allowed_signers.as_deref().unwrap_or(tr("Inherited")),
                                 false,
                             );
                             pages::field(
                                 ui,
-                                "Sign commits",
+                                tr("Sign commits"),
                                 match s.options.sign_commits {
-                                    Some(true) => "Enabled",
-                                    Some(false) => "Disabled",
-                                    None => "Inherited",
+                                    Some(true) => tr("Enabled"),
+                                    Some(false) => tr("Disabled"),
+                                    None => tr("Inherited"),
                                 },
                                 false,
                             );
                         } else {
-                            ui.label("Signing format");
+                            ui.label(tr("Signing format"));
                             ui.horizontal_wrapped(|ui| {
                                 for (value, label, id) in [
-                                    (None, "Inherited", "dialog-sign-format-inherit"),
+                                    (None, tr("Inherited"), "dialog-sign-format-inherit"),
                                     (Some("ssh"), "SSH", "dialog-sign-format-ssh"),
                                     (Some("openpgp"), "OpenPGP", "dialog-sign-format-gpg"),
                                 ] {
@@ -217,21 +223,21 @@ impl Rocket {
                                     }
                                 }
                             });
-                            ui.label("Signing key · existing file, public key or fingerprint");
+                            ui.label(tr("Signing key · existing file, public key or fingerprint"));
                             let r = ui
                                 .add(TextEdit::singleline(&mut s.key).desired_width(f32::INFINITY));
                             control(widgets, "dialog-sign-key", &r, ui.clip_rect());
-                            ui.label("SSH allowed signers file");
+                            ui.label(tr("SSH allowed signers file"));
                             let r = ui.add(
                                 TextEdit::singleline(&mut s.allowed).desired_width(f32::INFINITY),
                             );
                             control(widgets, "dialog-sign-allowed", &r, ui.clip_rect());
-                            ui.label("Sign new commits");
+                            ui.label(tr("Sign new commits"));
                             ui.horizontal_wrapped(|ui| {
                                 for (value, label, id) in [
-                                    (None, "Inherited", "dialog-sign-commit-inherit"),
-                                    (Some(true), "Enabled", "dialog-sign-commit-on"),
-                                    (Some(false), "Disabled", "dialog-sign-commit-off"),
+                                    (None, tr("Inherited"), "dialog-sign-commit-inherit"),
+                                    (Some(true), tr("Enabled"), "dialog-sign-commit-on"),
+                                    (Some(false), tr("Disabled"), "dialog-sign-commit-off"),
                                 ] {
                                     let r =
                                         ui.selectable_label(s.options.sign_commits == value, label);
@@ -244,32 +250,32 @@ impl Rocket {
                             s.options.key = (!s.key.is_empty()).then(|| s.key.clone());
                             s.options.allowed_signers =
                                 (!s.allowed.is_empty()).then(|| s.allowed.clone());
-                            pages::caption(ui, "Effective settings · before saving");
-                            pages::field(ui, "Format", settings.format(), false);
-                            pages::field(ui, "Signer program", settings.program(), false);
+                            pages::caption(ui, tr("Effective settings · before saving"));
+                            pages::field(ui, tr("Format"), settings.format(), false);
+                            pages::field(ui, tr("Signer program"), settings.program(), false);
                             pages::field(
                                 ui,
-                                "SSH trust file",
+                                tr("SSH trust file"),
                                 settings
                                     .effective
                                     .allowed_signers
                                     .as_deref()
-                                    .unwrap_or("Not configured"),
+                                    .unwrap_or(tr("Not configured")),
                                 false,
                             );
                             pages::field(
                                 ui,
-                                "Key",
-                                settings.effective.key.as_deref().unwrap_or("Git default"),
+                                tr("Key"),
+                                settings.effective.key.as_deref().unwrap_or(tr("Git default")),
                                 false,
                             );
                             pages::field(
                                 ui,
-                                "Sign commits",
+                                tr("Sign commits"),
                                 if settings.effective.sign_commits.unwrap_or(false) {
-                                    "Enabled"
+                                    tr("Enabled")
                                 } else {
-                                    "Disabled"
+                                    tr("Disabled")
                                 },
                                 false,
                             );
@@ -280,9 +286,9 @@ impl Rocket {
                         pages::waiting(
                             ui,
                             if target.is_some() {
-                                "Verifying with Git…"
+                                tr("Verifying with Git…")
                             } else {
-                                "Reading signing settings…"
+                                tr("Reading signing settings…")
                             },
                         );
                     }
@@ -302,9 +308,9 @@ impl Rocket {
                             ui,
                             !busy && writable && s.settings.is_some(),
                             if s.reviewed {
-                                "Save settings"
+                                tr("Save settings")
                             } else {
-                                "Review settings"
+                                tr("Review settings")
                             },
                         );
                         control(widgets, "dialog-submit", &r, ui.clip_rect());
@@ -319,7 +325,7 @@ impl Rocket {
                             }
                         }
                         if s.reviewed {
-                            let r = ui.add_enabled(!busy, Button::new("Edit"));
+                            let r = ui.add_enabled(!busy, Button::new(tr("Edit")));
                             control(widgets, "dialog-sign-edit", &r, ui.clip_rect());
                             if r.clicked() {
                                 s.reviewed = false;
@@ -329,15 +335,15 @@ impl Rocket {
                     let r = ui.add_enabled(
                         !busy,
                         Button::new(if target.is_some() {
-                            "Verify again"
+                            tr("Verify again")
                         } else {
-                            "Reload"
+                            tr("Reload")
                         }),
                     );
                     control(widgets, "dialog-sign-reload", &r, ui.clip_rect());
                     refresh = r.clicked();
                     if busy {
-                        let r = ui.button("Stop");
+                        let r = ui.button(tr("Stop"));
                         control(widgets, "dialog-sign-stop", &r, ui.clip_rect());
                         cancel = r.clicked();
                     }
@@ -354,7 +360,7 @@ impl Rocket {
             } else {
                 s.settings_task = None;
                 s.verify_task = None;
-                s.notice = Some("Cancelled. No new verification result or settings write.".into());
+                s.notice = Some(tr("Cancelled. No new verification result or settings write.").into());
             }
         }
         let action = if save {
@@ -381,10 +387,71 @@ impl Rocket {
             {
                 s.applying = false;
                 d.error = Some(
-                    "Could not start. Wait for repository tasks to finish, then review again."
+                    tr("Could not start. Wait for repository tasks to finish, then review again.")
                         .into(),
                 );
             }
+        }
+    }
+}
+
+/// Keep raw trust codes reported by Git, translating only Rocket’s descriptions.
+fn trust_label(value: &str) -> &str {
+    match value {
+        "Not applicable" => tr("Not applicable"),
+        "Not established" => tr("Not established"),
+        "Allowed signer matched" => tr("Allowed signer matched"),
+        "No accepted principal" => tr("No accepted principal"),
+        "SSH trust file unreadable or invalid" => tr("SSH trust file unreadable or invalid"),
+        _ => value,
+    }
+}
+
+// Display strings supplied by rocket-git. Protocol codes and raw Git data stay unchanged.
+const _: &[&str] = &[
+    mark("Unsigned"),
+    mark("Valid signature · trust policy accepted"),
+    mark("Valid signature · trust unknown or rejected"),
+    mark("Invalid signature"),
+    mark("Expired signature or key"),
+    mark("Revoked signing key"),
+    mark("Unable to verify"),
+    mark("This object has no signature. Unsigned does not mean invalid."),
+    mark("The signature matches this object and Git accepted the configured trust policy. Check the signer and fingerprint before relying on its identity."),
+    mark("The signature does not validate for this object. Inspect the object and obtain a trusted copy."),
+    mark("The signature is cryptographically valid, but your trust policy did not accept the signer. Check the fingerprint independently before changing trust settings."),
+    mark("The signature or signing key has expired. Check its validity period and your verification policy."),
+    mark("The signing key has been revoked. Do not treat this signature as trusted."),
+    mark("Verification could not establish a result. Check the verification tool, public key and trust configuration (SSH requires an allowed signers file)."),
+    mark("commit"),
+    mark("tag"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{Language, scoped};
+
+    #[test]
+    fn signature_results_translate_rocket_guidance_but_preserve_git_trust_codes() {
+        for language in Language::ALL.into_iter().skip(1) {
+            scoped(language, || {
+                for status in [
+                    SignatureStatus::Unsigned,
+                    SignatureStatus::Valid,
+                    SignatureStatus::Untrusted,
+                    SignatureStatus::Invalid,
+                    SignatureStatus::Expired,
+                    SignatureStatus::Revoked,
+                    SignatureStatus::Unavailable,
+                ] {
+                    for key in [status.label(), status.guidance()] {
+                        assert_ne!(tr(key), key, "{language:?} {status:?}");
+                    }
+                }
+                assert_ne!(trust_label("Allowed signer matched"), "Allowed signer matched");
+                assert_eq!(trust_label("TRUST_FULLY"), "TRUST_FULLY");
+            });
         }
     }
 }

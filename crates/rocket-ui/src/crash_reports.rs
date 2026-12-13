@@ -1,8 +1,9 @@
 //! Local report review; all I/O runs outside the frame and export never overwrites.
 use crate::{
-    activity_history::{clock, day, local, started, timestamp},
+    activity_history::{clock, day_unless_today, local, started, timestamp},
     app::{Rocket, UiControl},
     folder_browser::PickTarget,
+    i18n::{tr, trf, trn},
     pages::{self, Part, ReviewHeader, Row},
     style::*,
 };
@@ -57,12 +58,12 @@ pub struct State {
 }
 fn message(error: &Error) -> String {
     match error {
-        Error::Io{source,..} if source.kind()==std::io::ErrorKind::AlreadyExists=>"That file already exists. Choose a new filename; nothing was replaced.".into(),
-        Error::Io{source,..} if source.kind()==std::io::ErrorKind::PermissionDenied=>"The report folder or file cannot be accessed. Check its permissions and try again.".into(),
-        Error::Io{source,..} if source.kind()==std::io::ErrorKind::InvalidInput=>"Choose an absolute path to a new JSON file in an existing folder without redirected directories.".into(),
-        Error::Cancelled=>"Stopped before saving. No destination file was created.".into(),
+        Error::Io{source,..} if source.kind()==std::io::ErrorKind::AlreadyExists=>tr("That file already exists. Choose a new filename; nothing was replaced.").into(),
+        Error::Io{source,..} if source.kind()==std::io::ErrorKind::PermissionDenied=>tr("The report folder or file cannot be accessed. Check its permissions and try again.").into(),
+        Error::Io{source,..} if source.kind()==std::io::ErrorKind::InvalidInput=>tr("Choose an absolute path to a new JSON file in an existing folder without redirected directories.").into(),
+        Error::Cancelled=>tr("Stopped before saving. No destination file was created.").into(),
         Error::InvalidInput(s)|Error::Unsupported(s)=>s.clone(),
-        _=>"The report operation could not complete. Check local storage and try again.".into(),
+        _=>tr("The report operation could not complete. Check local storage and try again.").into(),
     }
 }
 fn now_ms() -> u64 {
@@ -158,7 +159,7 @@ impl State {
                         .is_none_or(|e| !e.eq_ignore_ascii_case("json"))
                 {
                     return Err(Error::InvalidInput(
-                        "Choose an absolute path to a new .json file in an existing folder.".into(),
+                        tr("Choose an absolute path to a new .json file in an existing folder.").into(),
                     ));
                 }
                 let _held = scope
@@ -190,7 +191,7 @@ impl State {
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("json"))
         {
-            self.error = Some("Use a file name ending in .json.".into());
+            self.error = Some(tr("Use a file name ending in .json.").into());
             self.feedback_reveal = true;
             return;
         }
@@ -242,7 +243,7 @@ impl State {
                 }
                 Err(_) if startup => {}
                 Err(Error::Cancelled) => {
-                    self.notice = Some("Read stopped. Previous reports retained.".into())
+                    self.notice = Some(tr("Read stopped. Previous reports retained.").into())
                 }
                 Err(e) => {
                     self.error = Some(message(&e));
@@ -256,12 +257,12 @@ impl State {
             self.feedback_reveal = true;
             match result {
                 Ok(()) => {
-                    self.notice = Some("Report saved. Nothing was uploaded.".into());
+                    self.notice = Some(tr("Report saved. Nothing was uploaded.").into());
                     self.export_open = false;
                 }
                 Err(Error::Cancelled) => {
                     self.notice = Some(
-                        "Export stopped before publication. No destination file was created."
+                        tr("Export stopped before publication. No destination file was created.")
                             .into(),
                     )
                 }
@@ -275,49 +276,47 @@ fn app_name(component: Component) -> &'static str {
     match component {
         Component::Desktop => "Rocket",
         Component::Cli => "Rocket CLI",
-        Component::Mcp => "MCP server",
+        Component::Mcp => tr("MCP server"),
     }
 }
 fn title(r: &Report) -> String {
     match r.kind {
-        Kind::WindowsException => format!("{} stopped", app_name(r.component)),
-        Kind::RustPanic => format!("{} internal error", app_name(r.component)),
+        Kind::WindowsException => trf!("{app} stopped", app = app_name(r.component)),
+        Kind::RustPanic => trf!("{app} internal error", app = app_name(r.component)),
     }
 }
 fn kind_label(r: &Report) -> &'static str {
     match r.kind {
-        Kind::WindowsException => "Windows exception",
-        Kind::RustPanic => "Panic",
+        Kind::WindowsException => tr("Windows exception"),
+        Kind::RustPanic => tr("Panic"),
     }
 }
 /// Names for common Windows exception codes; others show only the number.
 fn exception_name(code: u32) -> Option<&'static str> {
     Some(match code {
-        0xC000_0005 => "Access violation",
-        0xC000_00FD => "Stack overflow",
-        0xC000_0409 => "Stack buffer overrun",
-        0xC000_0374 => "Heap corruption",
-        0xC000_001D => "Illegal instruction",
-        0xC000_0096 => "Privileged instruction",
-        0xC000_0094 => "Integer division by zero",
-        0xE06D_7363 => "C++ exception",
-        0x8000_0003 => "Breakpoint",
+        0xC000_0005 => tr("Access violation"),
+        0xC000_00FD => tr("Stack overflow"),
+        0xC000_0409 => tr("Stack buffer overrun"),
+        0xC000_0374 => tr("Heap corruption"),
+        0xC000_001D => tr("Illegal instruction"),
+        0xC000_0096 => tr("Privileged instruction"),
+        0xC000_0094 => tr("Integer division by zero"),
+        0xE06D_7363 => tr("C++ exception"),
+        0x8000_0003 => tr("Breakpoint"),
         _ => return None,
     })
 }
 /// "22:49" today, "Monday, 15:12" this week, else the date and time.
 fn when(ms: u64, now: u64) -> String {
-    let d = day(ms, now);
-    if d == "Today" {
-        clock(ms)
-    } else {
-        format!("{d}, {}", clock(ms))
+    match day_unless_today(ms, now) {
+        Some(d) => format!("{d}, {}", clock(ms)),
+        None => clock(ms),
     }
 }
 fn detail_line(r: &Report, now: u64) -> String {
     let what = match r.kind {
-        Kind::WindowsException => exception_name(r.exception_code).unwrap_or("Windows exception"),
-        Kind::RustPanic => "Panic",
+        Kind::WindowsException => exception_name(r.exception_code).unwrap_or(tr("Windows exception")),
+        Kind::RustPanic => tr("Panic"),
     };
     format!("{what} · {}", when(r.time_ms, now))
 }
@@ -400,8 +399,8 @@ impl Rocket {
             940.0,
             ReviewHeader {
                 image: Icon::Warning,
-                title: "Crash reports",
-                subtitle: "Saved on this PC · never uploaded",
+                title: tr("Crash reports"),
+                subtitle: tr("Saved on this PC · never uploaded"),
                 danger: false,
             },
             &mut self.frame_widgets,
@@ -419,7 +418,7 @@ impl Rocket {
         let scope = self.submodule_fixture_root.clone();
         if act.copy && let Some(report) = s.selected() {
             ctx.copy_text(report.json());
-            s.notice = Some("Report copied. Review it before sharing.".into());
+            s.notice = Some(tr("Report copied. Review it before sharing.").into());
             s.error = None;
         }
         if act.export {
@@ -442,7 +441,7 @@ impl Rocket {
         }
         if act.stop_read {
             s.read = None;
-            s.notice = Some("Read stopped. Previous reports retained.".into());
+            s.notice = Some(tr("Read stopped. Previous reports retained.").into());
         }
         if act.open_folder {
             let folder = s.directory.clone();
@@ -483,13 +482,12 @@ fn recent_notice(ctx: &Context, s: &mut State, widgets: &mut Widgets) -> Option<
     };
     let minutes = s.started_ms.saturating_sub(report.time_ms) / 60_000;
     let ago = match minutes {
-        0 => "moments ago".to_owned(),
-        1 => "1 minute ago".to_owned(),
-        n => format!("{n} minutes ago"),
+        0 => tr("moments ago").to_owned(),
+        n => trn!(n, "{n} minute ago", "{n} minutes ago"),
     };
     let text = match report.kind {
-        Kind::WindowsException => format!("{} closed unexpectedly {ago}.", app_name(report.component)),
-        Kind::RustPanic => format!("{} recorded an internal error {ago}.", app_name(report.component)),
+        Kind::WindowsException => trf!("{app} closed unexpectedly {ago}.", ago, app = app_name(report.component)),
+        Kind::RustPanic => trf!("{app} recorded an internal error {ago}.", ago, app = app_name(report.component)),
     };
     let image = if report.kind == Kind::WindowsException { Icon::Blocked } else { Icon::Warning };
     let color = if report.kind == Kind::WindowsException { RED() } else { AMBER() };
@@ -512,13 +510,13 @@ fn recent_notice(ctx: &Context, s: &mut State, widgets: &mut Widgets) -> Option<
                         let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                         icon(ui.painter(), rect, image, color);
                         ui.add(Label::new(RichText::new(text).color(TEXT())).wrap());
-                        let r = ui.button("View report");
+                        let r = ui.button(tr("View report"));
                         pages::control(widgets, "crash-toast-view", &r, ui.clip_rect());
                         if r.clicked() {
                             open = Some(id.clone());
                         }
                         let r = crate::chrome::icon_button(ui, Icon::Close, true, false, 24.0)
-                            .on_hover_text("Dismiss");
+                            .on_hover_text(tr("Dismiss"));
                         pages::control(widgets, "crash-toast-dismiss", &r, ui.clip_rect());
                         if r.clicked() {
                             s.recent = None;
@@ -546,7 +544,7 @@ fn feedback(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, color: Color32, t
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if retry {
-                        let r = ui.button("Retry");
+                        let r = ui.button(tr("Retry"));
                         pages::control(widgets, "crash-retry", &r, ui.clip_rect());
                         clicked = r.clicked();
                     }
@@ -575,7 +573,7 @@ fn body(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, act: &mut Actions, no
         pages::callout(
             ui,
             AMBER(),
-            "Crash recording is off for this session. Check that Rocket can write to its data folder.",
+            tr("Crash recording is off for this session. Check that Rocket can write to its data folder."),
         );
     }
     if s.snapshot.damaged > 0 {
@@ -583,10 +581,7 @@ fn body(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, act: &mut Actions, no
         pages::callout(
             ui,
             AMBER(),
-            &format!(
-                "{n} damaged {} skipped. The others are shown.",
-                if n == 1 { "record was" } else { "records were" }
-            ),
+            &trn!(n, "{n} damaged record was skipped. The others are shown.", "{n} damaged records were skipped. The others are shown."),
         );
     }
     let loading = s.read.is_some() || s.refresh_requested;
@@ -600,12 +595,12 @@ fn body(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, act: &mut Actions, no
         empty.add_space(46.0);
         if loading {
             empty.add(Spinner::new().size(18.0));
-            empty.label(RichText::new("Reading local reports").color(MUTED()));
+            empty.label(RichText::new(tr("Reading local reports")).color(MUTED()));
         } else if s.error.is_none() {
             let (mark, _) = empty.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
             icon(empty.painter(), mark, Icon::Check, GREEN());
-            empty.label(RichText::new("No crash reports").font(semibold(14.0)));
-            empty.label(RichText::new("Rocket hasn't recorded a crash on this PC").color(MUTED()));
+            empty.label(RichText::new(tr("No crash reports")).font(semibold(14.0)));
+            empty.label(RichText::new(tr("Rocket hasn't recorded a crash on this PC")).color(MUTED()));
         }
         return;
     }
@@ -654,19 +649,19 @@ fn list_head(ui: &mut Ui, s: &State, widgets: &mut Widgets, act: &mut Actions, l
         Layout::right_to_left(Align::Center),
         |ui| {
             if loading {
-                let r = ui.button("Stop");
+                let r = ui.button(tr("Stop"));
                 pages::control(widgets, "crash-stop-read", &r, ui.clip_rect());
                 act.stop_read |= r.clicked() && s.read.is_some();
                 ui.add(Spinner::new().size(14.0));
             } else {
                 let r = crate::chrome::icon_button(ui, Icon::Refresh, !s.exporting(), false, 26.0)
-                    .on_hover_text("Read again");
+                    .on_hover_text(tr("Read again"));
                 pages::control(widgets, "crash-refresh", &r, ui.clip_rect());
                 act.refresh |= r.clicked();
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new("REPORTS").size(11.0).color(HINT()).strong());
+                ui.label(RichText::new(tr("REPORTS")).size(11.0).color(HINT()).strong());
                 ui.label(
                     RichText::new(s.snapshot.reports.len().to_string())
                         .size(12.0)
@@ -688,8 +683,8 @@ fn list(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, act: &mut Actions, no
             ui.spacing_mut().item_spacing.y = 2.0;
             let mut group = "";
             for (i, r) in s.snapshot.reports.iter().enumerate() {
-                let today = day(r.time_ms, now) == "Today";
-                let label = if today { "TODAY" } else { "EARLIER" };
+                let today = day_unless_today(r.time_ms, now).is_none();
+                let label = if today { tr("TODAY") } else { tr("EARLIER") };
                 if label != group {
                     group = label;
                     ui.add_space(if i == 0 { 2.0 } else { 8.0 });
@@ -732,7 +727,7 @@ fn picker(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, act: &mut Actions, 
         .and_then(|id| s.snapshot.reports.iter().position(|r| &r.id == id))
         .unwrap_or(0);
     let current = s.snapshot.reports.get(index).map_or_else(String::new, |r| {
-        format!("{} · {} · {} of {count}", title(r), when(r.time_ms, now), index + 1)
+        format!("{} · {} · {}", title(r), when(r.time_ms, now), trf!("{number} of {total}", number = index + 1, total = count))
     });
     let layer = ui.layer_id();
     let response = ComboBox::from_id_salt("crash-picker")
@@ -770,7 +765,7 @@ fn fact(ui: &mut Ui, key: &str, value: impl FnOnce(&mut Ui)) {
 
 fn details(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, now: u64) {
     let Some(r) = s.selected().cloned() else {
-        ui.label(RichText::new("Select a report").color(MUTED()));
+        ui.label(RichText::new(tr("Select a report")).color(MUTED()));
         return;
     };
     ui.spacing_mut().item_spacing.y = 9.0;
@@ -791,12 +786,9 @@ fn details(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, now: u64) {
     ui.add(
         Label::new(
             RichText::new(match r.kind {
-                Kind::WindowsException => format!(
-                    "Windows ended {} after an error it could not handle.",
-                    app_name(r.component)
-                ),
+                Kind::WindowsException => trf!("Windows ended {app} after an error it could not handle.", app = app_name(r.component)),
                 Kind::RustPanic => {
-                    "A Rocket thread stopped with an internal error. Rocket may have kept running."
+                    tr("A Rocket thread stopped with an internal error. Rocket may have kept running.")
                         .to_owned()
                 }
             })
@@ -808,7 +800,7 @@ fn details(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, now: u64) {
         pages::callout(
             ui,
             AMBER(),
-            "It failed in OpenGL (opengl32), which draws Rocket's window. Check for a graphics driver update.",
+            tr("It failed in OpenGL (opengl32), which draws Rocket's window. Check for a graphics driver update."),
         );
     }
     ui.painter().hline(
@@ -817,7 +809,7 @@ fn details(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, now: u64) {
         Stroke::new(1.0, HAIRLINE()),
     );
     ui.add_space(2.0);
-    fact(ui, "When", |ui| {
+    fact(ui, tr("When"), |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(started(r.time_ms, now));
             if r.time_ms <= 253_402_300_799_999 {
@@ -828,50 +820,50 @@ fn details(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, now: u64) {
             }
         });
     });
-    fact(ui, "App", |ui| {
+    fact(ui, tr("App"), |ui| {
         ui.label(format!("{} ({})", app_name(r.component), r.component.code()));
     });
-    fact(ui, "Version", |ui| {
+    fact(ui, tr("Version"), |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(&r.version);
             if r.version != env!("CARGO_PKG_VERSION") {
                 ui.label(
-                    RichText::new(format!("· you now run {}", env!("CARGO_PKG_VERSION")))
+                    RichText::new(trf!("· you now run {version}", version = env!("CARGO_PKG_VERSION")))
                         .color(FAINT()),
                 );
             }
         });
     });
-    fact(ui, "System", |ui| {
+    fact(ui, tr("System"), |ui| {
         ui.label(system(&r));
     });
     if r.kind == Kind::WindowsException {
-        fact(ui, "Error", |ui| {
+        fact(ui, tr("Error"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(format!("0x{:08X}", r.exception_code)).monospace());
-                ui.label(exception_name(r.exception_code).unwrap_or("Not a standard Windows code"));
+                ui.label(exception_name(r.exception_code).unwrap_or(tr("Not a standard Windows code")));
             });
         });
-        fact(ui, "Failed in", |ui| {
+        fact(ui, tr("Failed in"), |ui| {
             ui.label(
                 RichText::new(format!("{} + 0x{:x}", r.fault.module_name(), r.fault.offset))
                     .monospace(),
             );
         });
     }
-    fact(ui, "In code", |ui| {
+    fact(ui, tr("In code"), |ui| {
         if r.source_file == "-" {
-            ui.label(RichText::new("Not recorded").color(MUTED()));
+            ui.label(RichText::new(tr("Not recorded")).color(MUTED()));
         } else {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.label(RichText::new(&r.source_file).monospace());
-                ui.label(format!(", line {}", r.line));
+                ui.label(trf!(", line {line}", line = r.line));
             });
         }
     });
-    fact(ui, "Process", |ui| {
-        ui.label(format!("{} · thread {}", r.pid, r.thread));
+    fact(ui, tr("Process"), |ui| {
+        ui.label(trf!("{pid} · thread {thread}", pid = r.pid, thread = r.thread));
     });
     let lines = offsets(&r);
     if lines.is_empty() {
@@ -886,18 +878,18 @@ fn details(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, now: u64) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let r = pages::disclosure(ui, s.offsets_open, &format!("Code offsets · {}", lines.len()));
+                let r = pages::disclosure(ui, s.offsets_open, &trf!("Code offsets · {count}", count = lines.len()));
                 pages::control(widgets, "crash-offsets", &r, ui.clip_rect());
                 if r.clicked() {
                     s.offsets_open = !s.offsets_open;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let r = crate::chrome::icon_button(ui, Icon::Copy, true, false, 26.0)
-                        .on_hover_text("Copy offsets");
+                        .on_hover_text(tr("Copy offsets"));
                     pages::control(widgets, "crash-copy-offsets", &r, ui.clip_rect());
                     if r.clicked() {
                         ui.ctx().copy_text(lines.join("\n"));
-                        s.notice = Some("Code offsets copied.".into());
+                        s.notice = Some(tr("Code offsets copied.").into());
                     }
                 });
             });
@@ -920,13 +912,13 @@ fn footer(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, act: &mut Actions) 
     if s.export_open {
         let busy = s.exporting();
         let ready = !busy && !s.export_dir.trim().is_empty() && !s.export_name.trim().is_empty();
-        let r = pages::primary(ui, ready, if busy { "Saving" } else { "Save" });
+        let r = pages::primary(ui, ready, if busy { tr("Saving") } else { tr("Save") });
         pages::control(widgets, "crash-export-save", &r, ui.clip_rect());
         act.save |= r.clicked();
         let r = if busy {
-            ui.add_enabled(!s.stopping, Button::new(if s.stopping { "Stopping" } else { "Stop" }))
+            ui.add_enabled(!s.stopping, Button::new(if s.stopping { tr("Stopping") } else { tr("Stop") }))
         } else {
-            crate::chrome::icon_button(ui, Icon::Close, true, false, 28.0).on_hover_text("Don't save")
+            crate::chrome::icon_button(ui, Icon::Close, true, false, 28.0).on_hover_text(tr("Don't save"))
         };
         pages::control(widgets, "crash-export-cancel", &r, ui.clip_rect());
         act.cancel_export |= r.clicked();
@@ -936,10 +928,10 @@ fn footer(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, act: &mut Actions) 
             TextEdit::singleline(&mut s.export_name)
                 .id_salt("crash-export-name")
                 .desired_width(width)
-                .hint_text("File name.json"),
+                .hint_text(tr("File name.json")),
         );
         pages::control(widgets, "crash-export-name", &r, ui.clip_rect());
-        let r = ui.add_enabled(!busy, Button::new("Browse"));
+        let r = ui.add_enabled(!busy, Button::new(tr("Browse")));
         pages::control(widgets, "crash-export-browse", &r, ui.clip_rect());
         act.browse |= r.clicked();
         let r = ui.add_enabled(
@@ -947,26 +939,26 @@ fn footer(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, act: &mut Actions) 
             TextEdit::singleline(&mut s.export_dir)
                 .id_salt("crash-export-folder")
                 .desired_width(width)
-                .hint_text("Folder"),
+                .hint_text(tr("Folder")),
         );
         pages::control(widgets, "crash-export-folder", &r, ui.clip_rect());
         if busy {
             ui.add(Spinner::new().size(14.0));
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.add(Label::new(RichText::new("Save a copy").font(semibold(13.0))).truncate());
+            ui.add(Label::new(RichText::new(tr("Save a copy")).font(semibold(13.0))).truncate());
         });
         return;
     }
     let ready = s.selected().is_some() && !s.exporting() && s.read.is_none();
-    let r = pages::primary(ui, ready, "Copy report");
+    let r = pages::primary(ui, ready, tr("Copy report"));
     pages::control(widgets, "crash-copy", &r, ui.clip_rect());
     act.copy |= r.clicked();
-    let r = ui.add_enabled(ready, Button::new("Save as"));
+    let r = ui.add_enabled(ready, Button::new(tr("Save as")));
     pages::control(widgets, "crash-export", &r, ui.clip_rect());
     act.export |= r.clicked();
-    let r = ui.button("Open folder");
+    let r = ui.button(tr("Open folder"));
     pages::control(widgets, "crash-open-folder", &r, ui.clip_rect());
     act.open_folder |= r.clicked();
-    pages::footer_status(ui, false, "No repository data, messages or memory");
+    pages::footer_status(ui, false, tr("No repository data, messages or memory"));
 }

@@ -1,6 +1,7 @@
 //! Results grouped by disk folder, one line per repository; the rows scroll alone.
 use super::{Row, State, View, relative};
 use crate::{
+    i18n::{tr, trf, trn},
     app::UiControl,
     pages::{self, Part},
     style::*,
@@ -35,9 +36,9 @@ pub(super) fn show(ctx: &Context, s: &mut State, widgets: &mut Widgets) -> Actio
     let mut actions = Actions::default();
     let name = folder_name(s);
     let title = if s.running() && !s.adding {
-        format!("Scanning {name}")
+        trf!("Scanning {name}", name)
     } else {
-        format!("Add repositories from {name}")
+        trf!("Add repositories from {name}", name)
     };
     let subtitle = s
         .scanned_root
@@ -69,11 +70,11 @@ pub(super) fn show(ctx: &Context, s: &mut State, widgets: &mut Widgets) -> Actio
 fn footer(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, actions: &mut Actions) {
     if s.running() {
         let label = if s.stopped {
-            "Stopping"
+            tr("Stopping")
         } else if s.adding {
-            "Stop adding"
+            tr("Stop adding")
         } else {
-            "Stop"
+            tr("Stop")
         };
         let r = pages::ghost(ui, !s.stopped, label);
         pages::control(widgets, "manager-scan-stop", &r, ui.clip_rect());
@@ -86,54 +87,50 @@ fn footer(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, actions: &mut Actio
                 ProgressBar::new(checked as f32 / total.max(1) as f32).desired_height(6.0),
             );
             // The bar shows the progress; the status needs no spinner of its own.
-            pages::footer_status(ui, false, &format!("Checking {checked} of {total}"));
+            pages::footer_status(ui, false, &trf!("Checking {checked} of {total}", checked, total));
         } else {
             // The body shows the scan's spinner and counts; one is enough.
-            pages::footer_status(ui, false, "Nothing is saved until you add");
+            pages::footer_status(ui, false, tr("Nothing is saved until you add"));
         }
         return;
     }
     let eligible = s.rows.iter().filter(|r| !r.saved).count();
     if !s.completed || eligible == 0 {
         let text = if !s.completed {
-            "Nothing was saved"
+            tr("Nothing was saved")
         } else if s.rows.is_empty() {
             ""
         } else {
-            "Nothing to add"
+            tr("Nothing to add")
         };
         pages::footer_status(ui, false, text);
         return;
     }
     let selection = s.selection();
-    let label = if selection.total == 1 {
-        "Add 1 repository".into()
-    } else {
-        format!("Add {} repositories", selection.total)
-    };
+    let label = trn!(selection.total, "Add {n} repository", "Add {n} repositories");
     let r = pages::primary(ui, selection.total > 0, &label);
     pages::control(widgets, "manager-scan-add", &r, ui.clip_rect());
     actions.add = r.clicked();
     save_in(ui, s, widgets);
-    ui.label(RichText::new("Save in").color(HINT()));
-    let mut status = format!("{} selected", selection.total);
+    ui.label(RichText::new(tr("Save in")).color(HINT()));
+    let mut status = trf!("{n} selected", n = selection.total);
     let left_out = s.left_out();
     if left_out > 0 {
-        status.push_str(&format!(" · {left_out} left out"));
+        status.push_str(&trf!(" · {left_out} left out", left_out));
     }
     if selection.hidden > 0 && s.view != View::Skipped {
-        status.push_str(&format!(" · {} hidden by the filter", selection.hidden));
+        status.push_str(&trf!(" · {count} hidden by the filter", count = selection.hidden));
     }
     pages::footer_status(ui, false, &status);
 }
 
 fn save_in(ui: &mut Ui, s: &mut State, widgets: &mut Widgets) {
     let selected = if s.match_disk {
-        "Match disk folders"
+        tr("Match disk folders")
     } else {
         s.folder
             .and_then(|id| s.baseline.folders.iter().find(|f| f.id == id))
-            .map_or("Ungrouped", |f| f.name.as_str())
+            .map_or(tr("Ungrouped"), |f| f.name.as_str())
     }
     .to_owned();
     let layer = ui.layer_id();
@@ -147,11 +144,11 @@ fn save_in(ui: &mut Ui, s: &mut State, widgets: &mut Widgets) {
             ui.ctx().set_sublayer(layer, ui.layer_id());
             if groups {
                 let made = s.new_folders();
-                let r = ui.selectable_label(s.match_disk, "Match disk folders");
+                let r = ui.selectable_label(s.match_disk, tr("Match disk folders"));
                 let r = if made.is_empty() {
-                    r.on_hover_text("Each repository goes in the library folder named after its disk folder")
+                    r.on_hover_text(tr("Each repository goes in the library folder named after its disk folder"))
                 } else {
-                    r.on_hover_text(format!("Makes {}", made.join(", ")))
+                    r.on_hover_text(trf!("Makes {names}", names = made.join(", ")))
                 };
                 pages::control(widgets, "manager-scan-folder-match", &r, ui.clip_rect());
                 if r.clicked() {
@@ -160,7 +157,7 @@ fn save_in(ui: &mut Ui, s: &mut State, widgets: &mut Widgets) {
                 }
                 ui.separator();
             }
-            let r = ui.selectable_label(!s.match_disk && s.folder.is_none(), "Ungrouped");
+            let r = ui.selectable_label(!s.match_disk && s.folder.is_none(), tr("Ungrouped"));
             pages::control(widgets, "manager-scan-folder-none", &r, ui.clip_rect());
             if r.clicked() {
                 chosen = Some((false, None));
@@ -195,12 +192,12 @@ fn body(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, actions: &mut Actions
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.add(Spinner::new().size(16.0));
-            ui.label(RichText::new(if s.stopped { "Stopping" } else { "Looking for repositories" }).strong());
+            ui.label(RichText::new(if s.stopped { tr("Stopping") } else { tr("Looking for repositories") }).strong());
         });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
-            count(ui, s.progress.folders.load(Ordering::Relaxed), "folders checked");
-            count(ui, s.progress.found.load(Ordering::Relaxed), "repositories found");
+            count(ui, s.progress.folders.load(Ordering::Relaxed), tr("folders checked"));
+            count(ui, s.progress.found.load(Ordering::Relaxed), tr("repositories found"));
         });
         ui.add_space(10.0);
         return;
@@ -209,13 +206,13 @@ fn body(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, actions: &mut Actions
         if let Some(error) = &s.error {
             pages::callout(ui, RED(), error);
         } else if s.stopped {
-            pages::callout(ui, HINT(), "Scan stopped. Nothing was saved.");
+            pages::callout(ui, HINT(), tr("Scan stopped. Nothing was saved."));
         }
         ui.horizontal(|ui| {
-            let r = pages::primary(ui, !s.root.trim().is_empty(), "Scan again");
+            let r = pages::primary(ui, !s.root.trim().is_empty(), tr("Scan again"));
             pages::control(widgets, "manager-scan-start", &r, ui.clip_rect());
             actions.start |= r.clicked();
-            let r = ui.button("Choose another folder");
+            let r = ui.button(tr("Choose another folder"));
             pages::control(widgets, "manager-scan-change", &r, ui.clip_rect());
             actions.change |= r.clicked();
         });
@@ -227,7 +224,7 @@ fn body(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, actions: &mut Actions
         toolbar(ui, s, widgets, actions, issues);
     }
     if let Some(error) = s.error.clone() {
-        let retry = pages::notice_strip(ui, RED(), &error, Some("Scan again"));
+        let retry = pages::notice_strip(ui, RED(), &error, Some(tr("Scan again")));
         if let Some(r) = retry {
             pages::control(widgets, "manager-scan-start", &r, ui.clip_rect());
             actions.start |= r.clicked();
@@ -237,28 +234,28 @@ fn body(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, actions: &mut Actions
         pages::callout(
             ui,
             HINT(),
-            "Adding stopped. Nothing was saved. Your selection is ready to retry.",
+            tr("Adding stopped. Nothing was saved. Your selection is ready to retry."),
         );
     }
     if s.summary.limited {
         pages::callout(
             ui,
             AMBER(),
-            "Scan limit reached. Choose a narrower folder to find the rest.",
+            tr("Scan limit reached. Choose a narrower folder to find the rest."),
         );
     }
     if s.rows.is_empty() && s.view != View::Skipped {
         empty(ui, |ui| {
-            ui.label(RichText::new(format!("No repositories in {}", folder_name(s))).font(semibold(14.0)));
+            ui.label(RichText::new(trf!("No repositories in {title}", title = folder_name(s))).font(semibold(14.0)));
             ui.label(
-                RichText::new(format!(
-                    "Rocket looked in {} folders",
-                    pages::number_text(s.progress.folders.load(Ordering::Relaxed))
+                RichText::new(trf!(
+                    "Rocket looked in {count} folders",
+                    count = pages::number_text(s.progress.folders.load(Ordering::Relaxed)),
                 ))
                 .color(MUTED()),
             );
             ui.add_space(4.0);
-            let r = pages::primary(ui, true, "Choose another folder");
+            let r = pages::primary(ui, true, tr("Choose another folder"));
             pages::control(widgets, "manager-scan-change", &r, ui.clip_rect());
             actions.change |= r.clicked();
         });
@@ -271,13 +268,13 @@ fn body(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, actions: &mut Actions
             let n = s.rows.len();
             ui.label(
                 RichText::new(if n == 1 {
-                    "It is already in your library".to_owned()
+                    tr("It is already in your library").to_owned()
                 } else {
-                    format!("All {n} are already in your library")
+                    trf!("All {n} are already in your library", n)
                 })
                 .font(semibold(14.0)),
             );
-            ui.label(RichText::new("Names and folders stay as they are").color(MUTED()));
+            ui.label(RichText::new(tr("Names and folders stay as they are")).color(MUTED()));
         });
         return;
     }
@@ -323,17 +320,17 @@ fn toolbar(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, actions: &mut Acti
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let width = (ui.available_width() - 560.0).clamp(140.0, 230.0);
-        let r = pages::search_box(ui, &mut s.filter, "manager-scan-filter", "Filter by name or path", width);
+        let r = pages::search_box(ui, &mut s.filter, "manager-scan-filter", tr("Filter by name or path"), width);
         pages::control(widgets, "manager-scan-filter", &r, ui.clip_rect());
         if r.changed() {
             s.reset_scroll = true;
         }
         let saved = s.rows.iter().filter(|r| r.saved).count();
         let chips = [
-            (View::All, "All", s.rows.len()),
-            (View::New, "New", s.rows.len() - saved),
-            (View::Saved, "In library", saved),
-            (View::Skipped, "Skipped", issues),
+            (View::All, tr("All"), s.rows.len()),
+            (View::New, tr("New"), s.rows.len() - saved),
+            (View::Saved, tr("In library"), saved),
+            (View::Skipped, tr("Skipped"), issues),
         ];
         for (view, label, n) in chips {
             if view == View::Skipped && n == 0 {
@@ -348,21 +345,21 @@ fn toolbar(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, actions: &mut Acti
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let r = crate::chrome::icon_button(ui, Icon::Folder, true, false, 28.0)
-                .on_hover_text("Choose another folder");
+                .on_hover_text(tr("Choose another folder"));
             pages::control(widgets, "manager-scan-change", &r, ui.clip_rect());
             actions.change |= r.clicked();
             let r = crate::chrome::icon_button(ui, Icon::Refresh, true, false, 28.0)
-                .on_hover_text("Scan again");
+                .on_hover_text(tr("Scan again"));
             pages::control(widgets, "manager-scan-start", &r, ui.clip_rect());
             actions.start |= r.clicked();
             let before = s.recursive;
-            let r = switch(ui, &mut s.recursive, "Subfolders")
-                .on_hover_text("Look in subfolders too; changing it scans again");
+            let r = switch(ui, &mut s.recursive, tr("Subfolders"))
+                .on_hover_text(tr("Look in subfolders too; changing it scans again"));
             pages::control(widgets, "manager-scan-recursive", &r, ui.clip_rect());
             if s.recursive != before {
                 actions.start = true;
             }
-            ui.label(RichText::new("Subfolders").color(MUTED()));
+            ui.label(RichText::new(tr("Subfolders")).color(MUTED()));
         });
     });
 }
@@ -456,9 +453,9 @@ fn list(ui: &mut Ui, s: &mut State, widgets: &mut Widgets, height: f32, reset: b
                 .max_rect(output.inner_rect.shrink(14.0))
                 .layout(Layout::top_down(Align::Min)),
         );
-        empty.label(RichText::new("No matching repositories").strong());
-        empty.label(RichText::new("Selected repositories stay selected when hidden.").color(HINT()));
-        let r = empty.button("Show all");
+        empty.label(RichText::new(tr("No matching repositories")).strong());
+        empty.label(RichText::new(tr("Selected repositories stay selected when hidden.")).color(HINT()));
+        let r = empty.button(tr("Show all"));
         pages::control(widgets, "manager-scan-clear-filter", &r, empty.clip_rect());
         if r.clicked() {
             s.filter.clear();
@@ -493,7 +490,7 @@ fn group_header(ui: &mut Ui, s: &State, group: &Group, root: &str, index: usize,
     let detail = if new == group.rows.len() {
         group.rows.len().to_string()
     } else {
-        format!("{} · {new} new", group.rows.len())
+        trf!("{total} · {new} new", total = group.rows.len(), new)
     };
     ui.label(RichText::new(detail).size(12.0).color(FAINT()));
     r.changed().then_some(all)
@@ -522,11 +519,11 @@ fn repository_row(ui: &mut Ui, row: &mut Row, index: usize, widgets: &mut Widget
     ui.add(Label::new(name).truncate())
         .on_hover_text(&row.relative_path);
     if row.saved {
-        pages::pill(ui, "In library", HINT());
+        pages::pill(ui, tr("In library"), HINT());
     } else if row.repository.kind == "Linked worktree" {
-        pages::pill(ui, "Linked worktree", BLUE());
+        pages::pill(ui, tr("Linked worktree"), BLUE());
     } else if row.repository.kind == "Bare repository" {
-        pages::pill(ui, "Bare", BLUE());
+        pages::pill(ui, tr("Bare"), BLUE());
     }
     if !row.meta.is_empty() {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -564,7 +561,7 @@ fn skipped(ui: &mut Ui, s: &State, widgets: &mut Widgets, height: f32, reset: bo
                     ui.spacing_mut().item_spacing.y = 1.0;
                     ui.add(Label::new(RichText::new(path).font(semibold(13.0))).truncate())
                         .on_hover_text(crate::views::display_path(&issue.path));
-                    ui.label(RichText::new(issue.reason).size(12.0).color(AMBER()));
+                    ui.label(RichText::new(tr(issue.reason)).size(12.0).color(AMBER()));
                 });
             });
             let r = ui.max_rect();
@@ -576,7 +573,7 @@ fn skipped(ui: &mut Ui, s: &State, widgets: &mut Widgets, height: f32, reset: bo
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
                 ui.label(
-                    RichText::new(format!("Showing {} of {count} skipped entries", s.summary.issues.len()))
+                    RichText::new(trf!("Showing {shown} of {count} skipped entries", shown = s.summary.issues.len(), count))
                         .size(12.0)
                         .color(HINT()),
                 );

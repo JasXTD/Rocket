@@ -104,9 +104,9 @@ impl State {
 fn error_message(error: &Error) -> String {
     match error {
         Error::InvalidInput(message) => message.clone(),
-        Error::Cancelled => "Scan cancelled. No current result is available.".into(),
-        Error::TimedOut => "OSV exceeded its time limit. The scan is incomplete.".into(),
-        _ => "The dependency scan could not finish. Check file access, scanner installation and advisory data.".into(),
+        Error::Cancelled => tr("Scan cancelled. No current result is available.").into(),
+        Error::TimedOut => tr("OSV exceeded its time limit. The scan is incomplete.").into(),
+        _ => tr("The dependency scan could not finish. Check file access, scanner installation and advisory data.").into(),
     }
 }
 
@@ -226,7 +226,7 @@ impl Rocket {
                     }
                     Ok(JobResult::Updated) => {
                         self.dependencies.update_notice = Some(
-                            "Public advisory data updated. The next scan uses the new data.".into(),
+                            tr("Public advisory data updated. The next scan uses the new data.").into(),
                         );
                         for state in self.dependencies.repositories.values_mut() {
                             state.next = None;

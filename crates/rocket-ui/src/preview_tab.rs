@@ -4,6 +4,7 @@
 //! download when a view needs them. Keep turns it into a normal clone; Discard,
 //! closing the tab or quitting deletes it. Nothing from the repository runs.
 use crate::{
+    i18n::{tr, trf, trn},
     app::*,
     backend::user_error,
     pages::{self, control},
@@ -377,7 +378,7 @@ impl Rocket {
         let freed = preview.meter.status().size;
         let outcome = crate::backend::Outcome {
             command_succeeded: true,
-            summary: format!("Discarded the preview of {} · {} freed", preview.request.name, crate::explore::size(freed.max(1))),
+            summary: trf!("Discarded the preview of {name} · {size} freed", name = preview.request.name, size = crate::explore::size(freed.max(1))),
             ..Default::default()
         };
         self.activities.push(Activity {
@@ -459,9 +460,9 @@ impl Rocket {
         let id = tab.id;
         let can_clone = self.write.is_none();
         let limit_text = if preview.unlimited {
-            "No size limit".to_owned()
+            tr("No size limit").to_owned()
         } else {
-            format!("Stops at {}", crate::explore::size(self.preview_limit))
+            trf!("Stops at {limit}", limit = crate::explore::size(self.preview_limit))
         };
         let widgets = &mut self.frame_widgets;
         let mut card = Card::default();
@@ -545,7 +546,7 @@ impl Rocket {
             ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
             let width = if compact { 150.0 } else { 210.0 };
             let (rect, response) = ui.allocate_exact_size(vec2(width, 38.0), if ready { Sense::click() } else { Sense::hover() });
-            let response = response.on_hover_text("The branch whose history Commits shows");
+            let response = response.on_hover_text(tr("The branch whose history Commits shows"));
             self.frame_widgets.insert("preview-branch".into(), (&response).into());
             if response.hovered() && ready {
                 ui.painter().rect_filled(rect, 7.0, HOVER());
@@ -569,13 +570,13 @@ impl Rocket {
             painter.rect_filled(badge, 7.0, VIOLET().gamma_multiply(0.16));
             icon(painter, badge.shrink(7.0), Icon::Eye, VIOLET());
             let left = badge.right() + 10.0;
-            painter.text(pos2(left, rect.center().y - 8.0), Align2::LEFT_CENTER, "Viewing branch", FontId::proportional(11.0), FAINT());
+            painter.text(pos2(left, rect.center().y - 8.0), Align2::LEFT_CENTER, tr("Viewing branch"), FontId::proportional(11.0), FAINT());
             let mut job = text::LayoutJob::simple_singleline(branch, semibold(13.0), TEXT());
             job.wrap = text::TextWrapping::truncate_at_width(rect.right() - left - 22.0);
             painter.galley(pos2(left, rect.center().y + 1.0), painter.layout_job(job), TEXT());
             let enabled = ready && !loading;
             let refresh = crate::chrome::icon_button(ui, Icon::Refresh, enabled, false, 32.0)
-                .on_hover_text("Refresh (F5)");
+                .on_hover_text(tr("Refresh (F5)"));
             self.frame_widgets.insert("refresh".into(), (&refresh).into());
             if refresh.clicked() {
                 intents.push(Intent::Refresh);
@@ -584,7 +585,7 @@ impl Rocket {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let open = !self.drawer_collapsed;
                 let activity = crate::chrome::icon_button(ui, Icon::Activity, true, self.show_console && open, 32.0)
-                    .on_hover_text("Activity (Ctrl+`)");
+                    .on_hover_text(tr("Activity (Ctrl+`)"));
                 self.frame_widgets.insert("toolbar-console".into(), (&activity).into());
                 if activity.clicked() {
                     self.toggle_activity();
@@ -610,45 +611,43 @@ impl Rocket {
         let id = tab.id;
         let status = preview.meter.status();
         let keep_ready = self.write.is_none() && preview.ready() && !tab.loading();
-        let text = format!(
-            "Read-only copy of {}{} · {}",
-            if preview.request.host == "this computer" { String::new() } else { format!("{}/", preview.request.host) },
-            preview.request.name,
-            crate::explore::size(status.size.max(1)),
+        let text = trf!(
+            "Read-only copy of {host}{name} · {size}",
+            host = if preview.request.host == "this computer" { String::new() } else { format!("{}/", preview.request.host) },
+            name = preview.request.name,
+            size = crate::explore::size(status.size.max(1)),
         );
-        let (mut back, mut discard, mut keep) = (false, false, false);
         let widgets = &mut self.frame_widgets;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
         ui.painter().rect_filled(rect, 0.0, VIOLET().gamma_multiply(0.07));
         ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, VIOLET().gamma_multiply(0.28)));
-        let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(14.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
-        child.spacing_mut().item_spacing.x = 8.0;
-        let (eye, _) = child.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-        icon(child.painter(), eye, Icon::Eye, VIOLET());
-        child.label(RichText::new("Preview").font(semibold(13.0)).color(TEXT()));
-        child.add(Label::new(RichText::new(text).color(MUTED())).truncate());
+        // Lay out translated actions first so a long repository name cannot displace them.
+        let mut row = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(14.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
+        row.spacing_mut().item_spacing.x = 8.0;
+        let keep = primary_icon(&mut row, Icon::Bookmark, tr("Keep"), keep_ready)
+            .on_hover_text(tr("Make a normal clone in a folder you choose"));
+        control(widgets, "preview-keep", &keep, row.clip_rect());
+        let discard = pages::tool(&mut row, Icon::Trash, tr("Discard"), true)
+            .on_hover_text(tr("Close this tab and delete the preview"));
+        control(widgets, "preview-discard", &discard, row.clip_rect());
+        let back = pages::tool(&mut row, Icon::Search, tr("Back to results"), true);
+        control(widgets, "preview-back", &back, row.clip_rect());
         if status.running {
-            child.spinner();
-            child.label(RichText::new(format!("Downloading {} files", status.files.max(1))).size(12.0).color(MUTED()));
+            let progress = trn!(status.files.max(1), "Downloading {n} file", "Downloading {n} files");
+            row.add(Label::new(RichText::new(progress).size(12.0).color(MUTED())).truncate());
+            row.spinner();
         }
-        child.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let r = primary_icon(ui, Icon::Bookmark, "Keep", keep_ready)
-                .on_hover_text("Make a normal clone in a folder you choose");
-            control(widgets, "preview-keep", &r, ui.clip_rect());
-            keep = r.clicked();
-            let r = pages::tool(ui, Icon::Trash, "Discard", true).on_hover_text("Close this tab and delete the preview");
-            control(widgets, "preview-discard", &r, ui.clip_rect());
-            discard = r.clicked();
-            let r = pages::tool(ui, Icon::Search, "Back to results", true);
-            control(widgets, "preview-back", &r, ui.clip_rect());
-            back = r.clicked();
+        row.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let (eye, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+            icon(ui.painter(), eye, Icon::Eye, VIOLET());
+            ui.label(RichText::new(tr("Preview")).font(semibold(13.0)).color(TEXT()));
+            ui.add(Label::new(RichText::new(text).color(MUTED())).truncate());
         });
-        if keep {
+        if keep.clicked() {
             self.show_dialog(DialogKind::KeepPreview(id));
-        } else if discard {
+        } else if discard.clicked() {
             self.dispatch(Intent::CloseTab(id));
-        } else if back {
+        } else if back.clicked() {
             self.open_explore(None);
         }
     }
@@ -680,7 +679,8 @@ impl Rocket {
                     clone_progress: rx,
                     force_push_progress: force_push_rx,
                     force_push_phase: None,
-                    progress: "Preparing…".into(),
+                    keep_stage: 0,
+                    progress: tr("Preparing…").into(),
                     fraction: None,
                     cancelling: false,
                     started: Instant::now(),
@@ -756,7 +756,7 @@ fn opening_card(
     widgets: &mut HashMap<String, UiControl>,
     card: &mut Card,
 ) {
-    title(ui, Icon::Eye, VIOLET(), &format!("Previewing {}", preview.request.name), &format!("{} · read-only copy", preview.request.host));
+    title(ui, Icon::Eye, VIOLET(), &trf!("Previewing {name}", name = preview.request.name), &trf!("{host} · read-only copy", host = host_label(&preview.request.host)));
     ui.add_space(10.0);
     let size = preview.meter.status().size;
     let seconds = opening.started.elapsed().as_secs_f32().max(0.5);
@@ -764,24 +764,33 @@ fn opening_card(
     let state = |step: Step| -> u8 {
         if opening.step > step { 2 } else if opening.step == step { 1 } else { 0 }
     };
-    step_row(ui, state(Step::Connect).max(u8::from(opening.step > Step::Connect) * 2), &format!("Connect to {}", preview.request.host), None, None);
+    step_row(ui, state(Step::Connect).max(u8::from(opening.step > Step::Connect) * 2), &trf!("Connect to {host}", host = host_label(&preview.request.host)), None, None);
     let history = opening.history.map(|(done, total)| done as f32 / total as f32);
-    step_row(ui, state(Step::History), "Download the history", (opening.step == Step::History).then(|| rate.clone()), history.filter(|_| opening.step == Step::History));
-    let branch = preview.request.branch.as_deref().unwrap_or("the default branch");
+    step_row(ui, state(Step::History), tr("Download the history"), (opening.step == Step::History).then(|| rate.clone()), history.filter(|_| opening.step == Step::History));
+    let branch = preview.request.branch.as_deref().unwrap_or(tr("the default branch"));
     let (done, total) = opening.files;
-    let files = (opening.step == Step::Files && total > 0).then(|| format!("{} of {} files · {}", crate::explore::group(done), crate::explore::group(total), crate::explore::size(size.max(1))));
+    let files = (opening.step == Step::Files && total > 0).then(|| trf!(
+        "{done} of {total} files · {size}",
+        done = crate::explore::group(done),
+        total = crate::explore::group(total),
+        size = crate::explore::size(size.max(1)),
+    ));
     let fraction = (opening.step == Step::Files && total > 0).then(|| done as f32 / total as f32);
-    step_row(ui, state(Step::Files), &format!("Download the files of {branch}"), files, fraction);
-    step_row(ui, 0, "Open", None, None);
+    step_row(ui, state(Step::Files), &trf!("Download the files of {branch}", branch), files, fraction);
+    step_row(ui, 0, tr("Open"), None, None);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new(limit_text).size(12.0).color(HINT()));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let stop = ui.add_enabled(!opening.stopping, Button::new(if opening.stopping { "Stopping" } else { "Stop" }));
+            let stop = ui.add_enabled(!opening.stopping, Button::new(if opening.stopping { tr("Stopping") } else { tr("Stop") }));
             control(widgets, "preview-stop", &stop, ui.clip_rect());
             card.stop = stop.clicked();
         });
     });
+}
+
+fn host_label(host: &str) -> &str {
+    if host == "this computer" { tr("this computer") } else { host }
 }
 
 fn failed_card(
@@ -792,30 +801,35 @@ fn failed_card(
     widgets: &mut HashMap<String, UiControl>,
     card: &mut Card,
 ) {
-    let host = &preview.request.host;
+    let host = host_label(&preview.request.host);
     let name = &preview.request.name;
     let (image, color, head, text) = match failure {
         Failure::Limit => (
             Icon::Warning,
             AMBER(),
-            preview.meter.limit().map_or_else(|| "Stopped at the preview limit".to_owned(), |limit| format!("Stopped at {}", crate::explore::size(limit))),
+            preview.meter.limit().map_or_else(|| tr("Stopped at the preview limit").to_owned(), |limit| trf!("Stopped at {limit}", limit = crate::explore::size(limit))),
             match preview.request.size_kb {
-                Some(kb) if kb > 0 => format!("{name} is about {} on {host}; its history passed the limit. Nothing was kept.", crate::explore::size(kilobytes(kb))),
-                _ => format!("{name} has more history than the preview limit. Nothing was kept."),
+                Some(kb) if kb > 0 => trf!(
+                    "{name} is about {size} on {host}; its history passed the limit. Nothing was kept.",
+                    size = crate::explore::size(kilobytes(kb)),
+                    name,
+                    host,
+                ),
+                _ => trf!("{name} has more history than the preview limit. Nothing was kept.", name),
             },
         ),
-        Failure::Refused => (Icon::Lock, AMBER(), format!("{host} refused access"), format!("{name} is private, or Git's sign-in for {host} can't read it.")),
-        Failure::NotFound => (Icon::Warning, RED(), "Repository not found".to_owned(), format!("{} doesn't exist, or you can't see it.", preview.request.url)),
-        Failure::Offline => (Icon::Remote, FAINT(), format!("Can't reach {host}"), "Check your connection, then try again.".to_owned()),
-        Failure::Stopped => (Icon::Stop, FAINT(), "Preview stopped".to_owned(), "Nothing was kept.".to_owned()),
-        Failure::Other(detail) => (Icon::Warning, RED(), "Preview failed".to_owned(), detail.clone()),
+        Failure::Refused => (Icon::Lock, AMBER(), trf!("{host} refused access", host), trf!("{name} is private, or Git's sign-in for {host} can't read it.", name, host)),
+        Failure::NotFound => (Icon::Warning, RED(), tr("Repository not found").to_owned(), trf!("{url} doesn't exist, or you can't see it.", url = preview.request.url)),
+        Failure::Offline => (Icon::Remote, FAINT(), trf!("Can't reach {host}", host), tr("Check your connection, then try again.").to_owned()),
+        Failure::Stopped => (Icon::Stop, FAINT(), tr("Preview stopped").to_owned(), tr("Nothing was kept.").to_owned()),
+        Failure::Other(detail) => (Icon::Warning, RED(), tr("Preview failed").to_owned(), detail.clone()),
     };
     title(ui, image, color, &head, "");
     ui.add_space(4.0);
     ui.label(RichText::new(text).color(TEXT()));
     if let (Failure::Refused, Some(error)) = (failure, &preview.sign_in_error) {
         ui.add_space(4.0);
-        ui.label(RichText::new(format!("Sign-in didn't finish: {error}")).size(12.5).color(RED()));
+        ui.label(RichText::new(trf!("Sign-in didn't finish: {error}", error)).size(12.5).color(RED()));
     }
     ui.add_space(12.0);
     ui.horizontal_wrapped(|ui| {
@@ -827,8 +841,8 @@ fn failed_card(
         };
         match failure {
             Failure::Limit => {
-                card.clone = button(ui, "preview-clone-instead", "Clone instead", true, can_clone);
-                if button(ui, "preview-unlimited", "Continue without a limit", false, true) {
+                card.clone = button(ui, "preview-clone-instead", tr("Clone instead"), true, can_clone);
+                if button(ui, "preview-unlimited", tr("Continue without a limit"), false, true) {
                     card.retry = Some(true);
                 }
             }
@@ -836,25 +850,25 @@ fn failed_card(
                 // Git's own sign-in for an https host; SSH addresses use keys instead.
                 if preview.request.url.starts_with("https://") {
                     let signing = preview.signing.is_some();
-                    card.sign_in = button(ui, "preview-sign-in", if signing { "Signing in" } else { "Sign in" }, true, !signing);
-                } else if button(ui, "preview-retry", "Try again", true, true) {
+                    card.sign_in = button(ui, "preview-sign-in", if signing { tr("Signing in") } else { tr("Sign in") }, true, !signing);
+                } else if button(ui, "preview-retry", tr("Try again"), true, true) {
                     card.retry = Some(false);
                 }
                 if preview.request.web.is_some() {
-                    let r = pages::tool(ui, Icon::External, &format!("Open on {}", preview.request.site), true);
+                    let r = pages::tool(ui, Icon::External, &trf!("Open on {site}", site = preview.request.site), true);
                     control(widgets, "preview-open-github", &r, ui.clip_rect());
                     card.open = r.clicked();
                 }
             }
             Failure::NotFound => {
-                card.edit = button(ui, "preview-edit", "Edit address", true, true);
-                card.close = button(ui, "preview-close", "Close tab", false, true);
+                card.edit = button(ui, "preview-edit", tr("Edit address"), true, true);
+                card.close = button(ui, "preview-close", tr("Close tab"), false, true);
             }
             Failure::Offline | Failure::Stopped | Failure::Other(_) => {
-                if button(ui, "preview-retry", "Try again", true, true) {
+                if button(ui, "preview-retry", tr("Try again"), true, true) {
                     card.retry = Some(false);
                 }
-                card.close = button(ui, "preview-close", "Close tab", false, true);
+                card.close = button(ui, "preview-close", tr("Close tab"), false, true);
             }
         }
     });
@@ -907,9 +921,20 @@ pub(crate) fn downloading(
     let s = d.status;
     let arrived = s.received.min(s.files);
     let detail = match (s.files, s.downloaded) {
-        (0, _) => format!("Starting the download from {}", d.host),
-        (files, 0) => format!("{} of {} from {}", crate::explore::group(arrived), crate::explore::group(files), d.host),
-        (files, bytes) => format!("{} of {} · {} so far from {}", crate::explore::group(arrived), crate::explore::group(files), crate::explore::size(bytes), d.host),
+        (0, _) => trf!("Starting the download from {host}", host = host_label(&d.host)),
+        (files, 0) => trf!(
+            "{done} of {total} from {host}",
+            done = crate::explore::group(arrived),
+            total = crate::explore::group(files),
+            host = host_label(&d.host),
+        ),
+        (files, bytes) => trf!(
+            "{done} of {total} · {size} so far from {host}",
+            done = crate::explore::group(arrived),
+            total = crate::explore::group(files),
+            size = crate::explore::size(bytes),
+            host = host_label(&d.host),
+        ),
     };
     let mut clicked = false;
     pages::loading_with(ui, title, 72.0, |ui| {
@@ -920,7 +945,7 @@ pub(crate) fn downloading(
             ui.add(ProgressBar::new(arrived as f32 / s.files as f32).desired_width(260.0).desired_height(6.0).fill(BLUE()));
         }
         ui.add_space(6.0);
-        let r = ui.button("Stop");
+        let r = ui.button(tr("Stop"));
         pages::control(widgets, stop, &r, ui.clip_rect());
         clicked = r.clicked();
     });
@@ -942,18 +967,18 @@ pub(crate) fn not_downloaded(
         FetchFailure::NameResolutionFailed
         | FetchFailure::ConnectionFailed
         | FetchFailure::ConnectionTimedOut
-        | FetchFailure::ConnectionInterrupted => format!("{} can't be reached.", d.host),
+        | FetchFailure::ConnectionInterrupted => trf!("{host} can't be reached.", host = host_label(&d.host)),
         FetchFailure::AuthenticationRejected
         | FetchFailure::CredentialsUnavailable
         | FetchFailure::AccessDenied
         | FetchFailure::SsoRequired
         | FetchFailure::SshAuthenticationRejected
-        | FetchFailure::SshKeyUnavailable => format!("{} refused the download.", d.host),
+        | FetchFailure::SshKeyUnavailable => trf!("{host} refused the download.", host = host_label(&d.host)),
         other => other.summary().to_owned(),
     };
     let still = match &d.branch {
-        Some(branch) => format!("History and the files of {branch} still work."),
-        None => "History still works.".to_owned(),
+        Some(branch) => trf!("History and the files of {branch} still work.", branch),
+        None => tr("History still works.").to_owned(),
     };
     let width = ui.available_width();
     let height = ui.available_height();
@@ -966,11 +991,11 @@ pub(crate) fn not_downloaded(
         ui.painter().rect_filled(tile, 9.0, RAISED());
         icon(ui.painter(), tile.shrink(10.0), Icon::Remote, FAINT());
         ui.add_space(8.0);
-        ui.label(RichText::new("Not downloaded yet").font(semibold(14.0)).color(TEXT()));
+        ui.label(RichText::new(tr("Not downloaded yet")).font(semibold(14.0)).color(TEXT()));
         ui.add_space(2.0);
         ui.label(RichText::new(format!("{why} {still}")).size(12.5).color(MUTED()));
         ui.add_space(8.0);
-        let r = ui.button("Try again");
+        let r = ui.button(tr("Try again"));
         pages::control(widgets, retry, &r, ui.clip_rect());
         clicked = r.clicked();
     });
@@ -1174,6 +1199,26 @@ mod refusal_tests {
                 }));
                 app.tabs.push(tab);
                 app.active = app.tabs.len() - 1;
+                // Even a very long repository name leaves the localized actions in view.
+                let preview = app.tabs.last_mut().unwrap().preview.as_mut().unwrap();
+                preview.request.name = "fixture".repeat(50);
+                for language in crate::i18n::Language::ALL {
+                    crate::i18n::scoped(language, || {
+                        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+                        app.frame_widgets.clear();
+                        ctx.run_ui(RawInput { screen_rect: Some(bounds), ..Default::default() }, |ui| {
+                            app.preview_banner(ui);
+                        }).drop_without_applying_deltas();
+                        let mut left = 0.0;
+                        for key in ["preview-back", "preview-discard", "preview-keep"] {
+                            let rect = app.frame_widgets[key].rect;
+                            assert!(bounds.contains_rect(rect) && rect.width() > 38.0 && rect.left() >= left,
+                                "{key} / {language:?}: {rect:?}");
+                            left = rect.right();
+                        }
+                    });
+                }
+                app.tabs.last_mut().unwrap().preview.as_mut().unwrap().request.name = "fixture".into();
                 // The refused card: Sign in for an https address, Try again for others.
                 for (url, sign_in) in [("https://github.com/acme/tool.git", true), ("ssh://git@github.com/acme/tool.git", false)] {
                     let preview = app.tabs.last_mut().unwrap().preview.as_mut().unwrap();

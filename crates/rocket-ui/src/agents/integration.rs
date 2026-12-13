@@ -3,7 +3,7 @@
 //! started from a pull request is checked against that pull request's branch instead,
 //! to push back to it (section 48).
 use super::{model::Record, runtime};
-use crate::backend::{Backend, user_error};
+use crate::{backend::{Backend, user_error}, i18n::tr};
 use rocket_git::*;
 use std::sync::Arc;
 
@@ -46,21 +46,21 @@ pub(super) fn read(backend: &Backend, r: &Record, cancel: &CancellationToken) ->
         let entry=runtime::entry(&source,r,cancel)?;
         let agent=git.open(&r.destination,cancel)?;
         if !agent.operation_state(cancel)?.is_idle() || !agent.status(cancel)?.entries.is_empty() {
-            return Err(super::model::invalid("Review and commit or stash the agent worktree changes first. Integration only brings committed work into the original checkout; all local files are kept."));
+            return Err(super::model::invalid(tr("Review and commit or stash the agent worktree changes first. Integration only brings committed work into the original checkout; all local files are kept.")));
         }
         if let Some(p)=r.origin.as_ref().and_then(|o|o.push.as_ref()) {
             return push_check(&source,r,p,entry.head.as_ref(),cancel);
         }
         let status=source.status(cancel)?;
         if !matches!(status.head,Head::Branch{..}) || !status.entries.is_empty() {
-            return Err(super::model::invalid("The original checkout needs a named branch and clean working files. Commit or stash its local changes first; Rocket has left them untouched."));
+            return Err(super::model::invalid(tr("The original checkout needs a named branch and clean working files. Commit or stash its local changes first; Rocket has left them untouched.")));
         }
         let revision=format!("refs/heads/{}",r.branch);
         let merge=source.preview_merge(&revision,MergeMode::AllowFastForward,cancel)?;
-        if entry.head.as_ref()!=Some(&merge.target().id) {return Err(super::model::invalid("Agent branch changed during review. Check again."));}
+        if entry.head.as_ref()!=Some(&merge.target().id) {return Err(super::model::invalid(tr("Agent branch changed during review. Check again.")));}
         let comparison=source.compare_revisions("HEAD",merge.target().id.as_str(),cancel)?;
         // The source HEAD must be the same one described by the sealed merge preview.
-        if !matches!(merge.head(),Head::Branch{target,..} if target==&comparison.base) {return Err(super::model::invalid("Original checkout changed during review. Check again."));}
+        if !matches!(merge.head(),Head::Branch{target,..} if target==&comparison.base) {return Err(super::model::invalid(tr("Original checkout changed during review. Check again.")));}
         cancel.check()?;
         Ok(Review{owner:r.clone(),merge:Some(Arc::new(merge)),push:None,comparison})
     })
@@ -91,7 +91,7 @@ fn push_check(source: &Repository, r: &Record, p: &super::model::PushBack, head:
     let target = format!("refs/heads/{}", r.branch);
     let comparison = source.compare_revisions(&p.head, &target, cancel)?;
     if head != Some(&comparison.target) {
-        return Err(super::model::invalid("Agent branch changed during review. Check again."));
+        return Err(super::model::invalid(tr("Agent branch changed during review. Check again.")));
     }
     cancel.check()?;
     Ok(Review { owner: r.clone(), merge: None, push: Some(PushCheck { remote: p.remote.clone(), branch: p.branch.clone(), ahead: outlook.ahead }), comparison })
@@ -129,7 +129,7 @@ impl State {
             self.task = None;
             if self.stopping {
                 self.error =
-                    Some("Integration check cancelled. No files or branches changed.".into());
+                    Some(tr("Integration check cancelled. No files or branches changed.").into());
             } else {
                 match result {
                     Ok(r) => self.review = Some(r),

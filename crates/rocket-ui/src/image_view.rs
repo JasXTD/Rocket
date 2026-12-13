@@ -1,5 +1,5 @@
 //! Lazy, bounded image comparison. Only decoded pixels cross back to the UI.
-use crate::{app::UiControl, backend::user_error, diff::FilePatch, style::*};
+use crate::{app::UiControl, backend::user_error, diff::FilePatch, i18n::{tr, trf}, style::*};
 use eframe::egui::*;
 use image::ImageDecoder;
 use rocket_git::{
@@ -141,7 +141,7 @@ impl State {
     pub fn stop(&mut self) {
         if self.task.take().is_some() {
             self.cancelled = true;
-            self.error = Some("Image preview cancelled. Choose Reload to try again.".into());
+            self.error = Some(tr("Image preview cancelled. Choose Reload to try again.").into());
         }
     }
     pub fn poll(&mut self, ctx: &Context) {
@@ -157,14 +157,14 @@ impl State {
                         .chain(pair.after.iter())
                         .any(|d| d.info.width > gpu_limit || d.info.height > gpu_limit)
                     {
-                        self.error=Some("Image exceeds this graphics device's texture size limit. Use an external viewer.".into());
+                        self.error=Some(tr("Image exceeds this graphics device's texture size limit. Use an external viewer.").into());
                         return;
                     }
                     let bytes = pair.before.iter().chain(pair.after.iter())
                         .map(|d| d.pixels.pixels.len() * 4).sum::<usize>()
                         + pair.difference.as_ref().map_or(0, |d| d.image.pixels.len() * 4);
                     if !cache::admit(ctx, &self.resident, bytes) {
-                        self.error = Some("Image preview exceeds the shared memory budget. Use an external viewer.".into());
+                        self.error = Some(tr("Image preview exceeds the shared memory budget. Use an external viewer.").into());
                         return;
                     }
                     let mut resident = self.resident.lock().unwrap();
@@ -201,7 +201,7 @@ impl State {
         if self.loaded && self.resident.lock().unwrap().handles.iter().all(Option::is_none) {
             self.loaded = false;
             self.stats = None;
-            self.error = Some("Preview released to keep image memory bounded. Choose Reload to view it again.".into());
+            self.error = Some(tr("Preview released to keep image memory bounded. Choose Reload to view it again.").into());
         }
     }
     fn start(&mut self, key: u64, selection: ImageComparison, repository: Repository) {
@@ -253,7 +253,7 @@ impl State {
         let mut reload = false;
         ui.horizontal_wrapped(|ui| {
             for (id, label) in [
-                ("image-fit", "Fit"),
+                ("image-fit", tr("Fit")),
                 ("image-actual", "100%"),
                 ("image-zoom-out", "−"),
                 ("image-zoom-in", "+"),
@@ -286,7 +286,7 @@ impl State {
             }
             if !compact || !self.fit {
                 ui.label(if self.fit {
-                    "Fit".into()
+                    tr("Fit").into()
                 } else {
                     format!("{:.0}%", self.zoom * 100.0)
                 });
@@ -294,15 +294,15 @@ impl State {
             let r = ui
                 .add(checkbox(
                     &mut self.checker,
-                    if compact { "Grid" } else { "Transparency grid" },
+                    if compact { tr("Grid") } else { tr("Transparency grid") },
                 ))
-                .on_hover_text("Show a checkerboard behind transparent pixels");
+                .on_hover_text(tr("Show a checkerboard behind transparent pixels"));
             widgets.insert("image-checker".into(), (&r).into());
-            let r = ui.add_enabled(!self.running(), Button::new("Reload"));
+            let r = ui.add_enabled(!self.running(), Button::new(tr("Reload")));
             widgets.insert("image-reload".into(), (&r).into());
             reload = r.clicked();
             if self.running() {
-                let r = ui.button("Stop");
+                let r = ui.button(tr("Stop"));
                 widgets.insert("image-cancel".into(), (&r).into());
                 if r.clicked() {
                     self.stop();
@@ -312,7 +312,7 @@ impl State {
         if self.running() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Loading image comparison…");
+                ui.label(tr("Loading image comparison…"));
             });
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         } else if let Some(error) = &self.error {
@@ -320,10 +320,10 @@ impl State {
         } else if self.loaded {
             ui.horizontal_wrapped(|ui| {
                 for (mode, label) in [
-                    (Mode::Side, "Side by side"),
-                    (Mode::Overlay, "Overlay"),
-                    (Mode::Swipe, "Swipe"),
-                    (Mode::Pixels, "Pixel differences"),
+                    (Mode::Side, tr("Side by side")),
+                    (Mode::Overlay, tr("Overlay")),
+                    (Mode::Swipe, tr("Swipe")),
+                    (Mode::Pixels, tr("Pixel differences")),
                 ] {
                     let r = ui.selectable_label(self.mode == mode, label);
                     widgets.insert(format!("image-mode-{}", mode.code()), (&r).into());
@@ -401,10 +401,7 @@ impl State {
                         });
                     }
                     if !compact {
-                        ui.small(concat!(
-                            "Read-only preview · PNG, JPEG, BMP, TGA, WebP · ",
-                            "Whole-file staging uses the original bytes."
-                        ));
+                        ui.small(tr("Read-only preview · PNG, JPEG, BMP, TGA, WebP · Whole-file staging uses the original bytes."));
                     }
                 });
             let rect = scroll.inner_rect.intersect(ui.clip_rect());
@@ -440,7 +437,7 @@ impl State {
             Label::new(
                 RichText::new(format!(
                     "{} · {source}",
-                    if side == 0 { "Before" } else { "After" }
+                    if side == 0 { tr("Before") } else { tr("After") }
                 ))
                 .color(MUTED()),
             )
@@ -454,7 +451,7 @@ impl State {
                 info.width,
                 info.height,
                 info.encoded_bytes as f32 / 1024.0,
-                if info.alpha { " · alpha" } else { "" }
+                if info.alpha { tr(" · alpha") } else { "" }
             );
             ui.add(
                 Label::new(
@@ -469,7 +466,7 @@ impl State {
             )
             .on_hover_text(details);
         } else {
-            ui.small("Not present in this version");
+            ui.small(tr("Not present in this version"));
         }
         let scroll = ScrollArea::both()
             .id_salt(("image-side", self.key, side))
@@ -500,7 +497,7 @@ impl State {
                     painter.text(
                         rect.center(),
                         Align2::CENTER_CENTER,
-                        "Not present",
+                        tr("Not present"),
                         FontId::proportional(14.0),
                         MUTED(),
                     );
@@ -611,7 +608,7 @@ fn decode(bytes: Vec<u8>, tga: bool, cancel: &CancellationToken) -> Result<Raw> 
     cancel.check()?;
     if bytes.len() > rocket_git::IMAGE_FILE_LIMIT {
         return Err(Error::Unsupported(
-            "Image exceeds the 16 MiB file preview limit.".into(),
+            tr("Image exceeds the 16 MiB file preview limit.").into(),
         ));
     }
     let (format, name) = match image::guess_format(&bytes) {
@@ -621,7 +618,7 @@ fn decode(bytes: Vec<u8>, tga: bool, cancel: &CancellationToken) -> Result<Raw> 
         Ok(image::ImageFormat::WebP) => (image::ImageFormat::WebP, "WebP"),
         _ if tga => (image::ImageFormat::Tga, "TGA"),
         Ok(_) => return Err(Error::Unsupported(
-            "This format is not supported by the image viewer. PNG, JPEG, BMP, TGA and WebP are supported."
+            tr("This format is not supported by the image viewer. PNG, JPEG, BMP, TGA and WebP are supported.")
                 .into(),
         )),
         Err(_) => return Err(invalid_image()),
@@ -679,10 +676,10 @@ fn decode(bytes: Vec<u8>, tga: bool, cancel: &CancellationToken) -> Result<Raw> 
     })
 }
 fn invalid_image() -> Error {
-    Error::InvalidInput("This image is damaged or could not be decoded. Original bytes are unchanged; check it in another viewer, then reload.".into())
+    Error::InvalidInput(tr("This image is damaged or could not be decoded. Original bytes are unchanged; check it in another viewer, then reload.").into())
 }
 fn large_image() -> Error {
-    Error::Unsupported("Image exceeds the preview limit (4096 pixels per side, 8 megapixels, bounded decoder memory). Whole-file staging remains available.".into())
+    Error::Unsupported(tr("Image exceeds the preview limit (4096 pixels per side, 8 megapixels, bounded decoder memory). Whole-file staging remains available.").into())
 }
 struct CheckedReader {
     cursor: Cursor<Vec<u8>>,

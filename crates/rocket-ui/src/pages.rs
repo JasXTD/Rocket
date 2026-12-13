@@ -1194,7 +1194,7 @@ pub(crate) fn plain(
                         Layout::right_to_left(Align::Center),
                         |ui| {
                             let close = crate::chrome::icon_button(ui, Icon::Close, true, false, 28.0)
-                                .on_hover_text("Close (Esc)");
+                                .on_hover_text(crate::i18n::tr("Close (Esc)"));
                             control(widgets, "dialog-close", &close, ui.clip_rect());
                             control(widgets, "dialog-cancel", &close, ui.clip_rect());
                             closed = close.clicked();
@@ -1340,7 +1340,7 @@ fn review_dialog(
                         });
                         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                             let close = crate::chrome::icon_button(ui, Icon::Close, true, false, 28.0)
-                                .on_hover_text("Close (Esc)");
+                                .on_hover_text(crate::i18n::tr("Close (Esc)"));
                             control(widgets, "dialog-close", &close, ui.clip_rect());
                             // Automation dismissed dialogs with their footer Cancel or
                             // Close. A footer Stop or Back drawn later keeps the name.
@@ -1511,7 +1511,7 @@ fn paragraph_with_link(
         let link = show.then(|| {
             let r = ui
                 .add(
-                    Label::new(RichText::new("Learn more").size(size).color(BLUE()))
+                    Label::new(RichText::new(crate::i18n::tr("Learn more")).size(size).color(BLUE()))
                         .sense(Sense::click())
                         .wrap_mode(TextWrapMode::Extend),
                 )
@@ -1552,9 +1552,9 @@ impl Running {
                 stop: w.cancel_label(),
             },
             None => Self {
-                status: "Finishing".into(),
+                status: crate::i18n::tr("Finishing").into(),
                 can_stop: false,
-                stop: "Stop",
+                stop: crate::i18n::tr("Stop"),
             },
         }
     }
@@ -1933,7 +1933,7 @@ pub(crate) fn done_strip(
     id: &str,
 ) -> bool {
     strip_frame(ui, color, Some(Icon::Check), text, |ui| {
-        let r = crate::chrome::icon_button(ui, Icon::Close, true, false, 24.0).on_hover_text("Dismiss");
+        let r = crate::chrome::icon_button(ui, Icon::Close, true, false, 24.0).on_hover_text(crate::i18n::tr("Dismiss"));
         control(widgets, id, &r, ui.clip_rect());
         r.clicked()
     })
@@ -1960,8 +1960,8 @@ pub fn input_check(ctx: &Context, kind: &str, steps: &[&str], step: usize, stopp
                         ui.add_space(4.0);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.label(RichText::new("MCP input check").font(semibold(15.0)));
-                            ui.label(RichText::new(format!("{kind} · nothing has started")).color(MUTED()));
+                            ui.label(RichText::new(crate::i18n::tr("MCP input check")).font(semibold(15.0)));
+                            ui.label(RichText::new(crate::i18n::trf!("{kind} · nothing has started", kind)).color(MUTED()));
                         });
                     });
                     ui.add_space(8.0);
@@ -1995,8 +1995,8 @@ pub fn input_check(ctx: &Context, kind: &str, steps: &[&str], step: usize, stopp
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        stop = danger_ghost(ui, !stopping, if stopping { "Stopping" } else { "Stop" }).clicked();
-                        footer_status(ui, false, if stopping { "Stopping the check" } else { "Esc also stops it" });
+                        stop = danger_ghost(ui, !stopping, if stopping { crate::i18n::tr("Stopping") } else { crate::i18n::tr("Stop") }).clicked();
+                        footer_status(ui, false, if stopping { crate::i18n::tr("Stopping the check") } else { crate::i18n::tr("Esc also stops it") });
                     });
                 });
         });

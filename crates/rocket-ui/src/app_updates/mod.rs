@@ -69,7 +69,7 @@ impl Default for State {
             started: windows_identity != Ok(false),
             status: if windows_identity == Ok(true) { "windows_managed" } else if windows_identity.is_err() { "error" } else { "idle" },
             message: (windows_identity == Ok(true)).then(|| crate::i18n::tr("Windows manages this MSIX installation. Use Microsoft Store for Store updates, or install a newer signed MSIX package. Your repositories and settings are preserved.").into()),
-            error: windows_identity.err().map(|code| format!("Could not determine Windows package identity (error {code}); self-update is disabled.")),
+            error: windows_identity.err().map(|code| crate::i18n::trf!("Could not determine Windows package identity (error {code}); self-update is disabled.", code)),
             release: None,
             last_result: None,
             result_directory: None,
@@ -163,7 +163,7 @@ impl State {
             let exe = std::env::current_exe().map_err(package::io)?;
             let app = exe.parent().and_then(std::path::Path::parent).and_then(std::path::Path::parent)
                 .filter(|p| p.extension().is_some_and(|s| s == "app") && p.join("Contents/MacOS").join(exe.file_name().unwrap()) == exe)
-                .ok_or_else(|| package::error("Install Rocket.app in a writable folder before updating. Development executables cannot be replaced in place."))?;
+                .ok_or_else(|| package::error(crate::i18n::tr("Install Rocket.app in a writable folder before updating. Development executables cannot be replaced in place.")))?;
             return Ok(app.to_path_buf());
         }
         self.fixture_install.clone().map(Ok).unwrap_or_else(|| {
@@ -171,7 +171,7 @@ impl State {
                 .map_err(package::io)?
                 .parent()
                 .map(PathBuf::from)
-                .ok_or_else(|| package::error("Installation directory is unavailable."))
+                .ok_or_else(|| package::error(crate::i18n::tr("Installation directory is unavailable.")))
         })
     }
 }

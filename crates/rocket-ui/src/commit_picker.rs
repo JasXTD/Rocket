@@ -1,6 +1,6 @@
 //! A commit field: type an ID, branch or tag, or pick from the loaded history. A known
 //! commit shows its subject beside the ID.
-use crate::{app::UiControl, pages, style::*};
+use crate::{app::UiControl, i18n::tr, pages, style::*};
 use eframe::egui::*;
 use rocket_git::ObjectId;
 use std::collections::HashMap;
@@ -54,7 +54,7 @@ pub(crate) fn field(
             enabled,
             TextEdit::singleline(value)
                 .font(TextStyle::Monospace)
-                .hint_text("Commit, branch or tag")
+                .hint_text(tr("Commit, branch or tag"))
                 .desired_width((width - 42.0).max(80.0))
                 .min_size(vec2(0.0, 30.0))
                 .align(Align2::LEFT_CENTER),
@@ -111,7 +111,7 @@ fn list(
                     let mut filter = saved.clone().unwrap_or_default();
                     let r = ui.add(
                         TextEdit::singleline(&mut filter)
-                            .hint_text("Find a commit")
+                            .hint_text(tr("Find a commit"))
                             .desired_width(f32::INFINITY),
                     );
                     if saved.is_none() {
@@ -133,9 +133,9 @@ fn list(
                             }
                         });
                     if rows.is_empty() {
-                        ui.label(RichText::new("Nothing matches. You can still type a commit ID, branch or tag.").size(12.0).color(HINT()));
+                        ui.label(RichText::new(tr("Nothing matches. You can still type a commit ID, branch or tag.")).size(12.0).color(HINT()));
                     } else {
-                        ui.label(RichText::new("Or type a commit ID, branch or tag").size(12.0).color(HINT()));
+                        ui.label(RichText::new(tr("Or type a commit ID, branch or tag")).size(12.0).color(HINT()));
                     }
                     ui.data_mut(|d| d.insert_temp(filter_id, filter));
                     if chosen.is_some() {

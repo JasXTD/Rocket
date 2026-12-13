@@ -5,6 +5,7 @@ use crate::{
     app::*,
     backend::user_error,
     external_tools::ToolIntent,
+    i18n::{tr, trf},
     pages::{self, Part, ReviewHeader},
     preferences::Page,
     style::*,
@@ -57,9 +58,9 @@ impl Rocket {
         let kind = self.external.kind;
         let name = self.tool_name();
         let (image, title) = match kind {
-            ExternalToolKind::Editor => (Icon::Pencil, "Open in editor"),
-            ExternalToolKind::Diff => (Icon::Columns, "Open in diff tool"),
-            ExternalToolKind::Merge => (Icon::Merge, "Open in merge tool"),
+            ExternalToolKind::Editor => (Icon::Pencil, tr("Open in editor")),
+            ExternalToolKind::Diff => (Icon::Columns, tr("Open in diff tool")),
+            ExternalToolKind::Merge => (Icon::Merge, tr("Open in merge tool")),
         };
         let subtitle = self.external.label.clone();
         let idle = self.write.is_none() && !self.quitting;
@@ -95,7 +96,7 @@ impl Rocket {
                 }
                 (Part::Body, Stage::Ready) => {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Tool").color(MUTED()));
+                        ui.label(RichText::new(tr("Tool")).color(MUTED()));
                         ui.add_space(12.0);
                         let layer = ui.layer_id();
                         let group = &s.profiles.0[kind.index()];
@@ -112,7 +113,7 @@ impl Rocket {
                                 ui.ctx().set_sublayer(layer, ui.layer_id());
                                 for (index, profile) in group.entries.iter().enumerate() {
                                     let label = if index == group.default {
-                                        format!("{} · default", profile.name)
+                                        trf!("{name} · default", name = profile.name)
                                     } else {
                                         profile.name.clone()
                                     };
@@ -126,10 +127,10 @@ impl Rocket {
                             });
                         pages::control(widgets, "tools-profile-picker", &combo.response, ui.clip_rect());
                         if *selected == group.default {
-                            pages::pill(ui, "Default", BLUE());
+                            pages::pill(ui, tr("Default"), BLUE());
                         }
                         let edit = ui.add(
-                            Button::new(RichText::new("Edit profiles").size(12.5).color(BLUE())).frame(false),
+                            Button::new(RichText::new(tr("Edit profiles")).size(12.5).color(BLUE())).frame(false),
                         );
                         pages::control(widgets, "tools-edit-profiles", &edit, ui.clip_rect());
                         edit_profiles = edit.clicked();
@@ -138,19 +139,19 @@ impl Rocket {
                     let note = match kind {
                         ExternalToolKind::Editor => (
                             AMBER(),
-                            format!("{name} edits the real file. Stopping it cannot undo what it saved."),
+                            trf!("{name} edits the real file. Stopping it cannot undo what it saved.", name),
                         ),
-                        ExternalToolKind::Diff => (MUTED(), "Both versions open as read-only copies.".to_owned()),
+                        ExternalToolKind::Diff => (MUTED(), tr("Both versions open as read-only copies.").to_owned()),
                         ExternalToolKind::Merge => (
                             MUTED(),
-                            format!("{name} edits a temporary copy. You review the result before anything is saved."),
+                            trf!("{name} edits a temporary copy. You review the result before anything is saved.", name),
                         ),
                     };
                     pages::callout(ui, note.0, &note.1);
                     if unsaved {
-                        pages::callout(ui, AMBER(), "Save or discard the tool profile changes in Preferences first.");
+                        pages::callout(ui, AMBER(), tr("Save or discard the tool profile changes in Preferences first."));
                     } else if s.config().executable.trim().is_empty() {
-                        pages::callout(ui, AMBER(), "This profile has no program yet. Choose one in Edit profiles.");
+                        pages::callout(ui, AMBER(), tr("This profile has no program yet. Choose one in Edit profiles."));
                     }
                     if let Some(error) = &s.error {
                         pages::callout(ui, RED(), error);
@@ -163,11 +164,11 @@ impl Rocket {
                             ui.vertical(|ui| {
                                 let (line, hint) = match &stage {
                                     Stage::Importing => (
-                                        "Checking the original file and conflict state".to_owned(),
-                                        "The result opens in the conflict editor when the check passes.",
+                                        tr("Checking the original file and conflict state").to_owned(),
+                                        tr("The result opens in the conflict editor when the check passes."),
                                     ),
-                                    _ if s.cancelling => (format!("Stopping {name}"), "Rocket waits for it and checks what it left."),
-                                    _ => (format!("Waiting for {name} to close"), "Save your work there, then close its window."),
+                                    _ if s.cancelling => (trf!("Stopping {name}", name), tr("Rocket waits for it and checks what it left.")),
+                                    _ => (trf!("Waiting for {name} to close", name), tr("Save your work there, then close its window.")),
                                 };
                                 ui.label(RichText::new(line).font(semibold(13.0)));
                                 ui.label(RichText::new(hint).size(12.0).color(HINT()));
@@ -182,10 +183,10 @@ impl Rocket {
                             ui.horizontal(|ui| {
                                 let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
                                 icon(ui.painter(), rect, Icon::Check, GREEN());
-                                ui.label(RichText::new(format!("{name} finished")).font(semibold(13.0)));
+                                ui.label(RichText::new(trf!("{name} finished", name)).font(semibold(13.0)));
                             });
                             if let Some(text) = &report.text {
-                                pages::caption(ui, "Result preview");
+                                pages::caption(ui, tr("Result preview"));
                                 pages::well(ui, |ui| {
                                     ScrollArea::both()
                                         .id_salt("tools-result")
@@ -201,19 +202,19 @@ impl Rocket {
                                         });
                                 });
                                 if text.chars().count() > PREVIEW_LIMIT {
-                                    pages::note(ui, "Preview shortened. The review shows the whole result.");
+                                    pages::note(ui, tr("Preview shortened. The review shows the whole result."));
                                 }
                             } else if kind == ExternalToolKind::Editor {
-                                pages::note(ui, "What it saved is already in the working tree.");
+                                pages::note(ui, tr("What it saved is already in the working tree."));
                             }
                         }
                         Err(Error::Cancelled) => {
-                            pages::callout(ui, MUTED(), &format!("{name} was stopped. Nothing was imported."));
+                            pages::callout(ui, MUTED(), &trf!("{name} was stopped. Nothing was imported.", name));
                         }
                         Err(error) => pages::callout(ui, RED(), &user_error(error)),
                     }
                     if let Some(path) = &report.workspace {
-                        pages::caption(ui, "Temporary copies");
+                        pages::caption(ui, tr("Temporary copies"));
                         ui.add(
                             Label::new(RichText::new(path.display().to_string()).size(12.0).monospace().color(HINT()))
                                 .selectable(true)
@@ -230,7 +231,7 @@ impl Rocket {
                 (Part::Footer, Stage::Refused) => {}
                 (Part::Footer, Stage::Ready) => {
                     let ready = idle && !unsaved && !s.config().executable.trim().is_empty();
-                    let start = pages::primary(ui, ready, &format!("Launch {name}"));
+                    let start = pages::primary(ui, ready, &trf!("Launch {name}", name));
                     pages::control(widgets, "tools-start", &start, ui.clip_rect());
                     if start.clicked() {
                         intents.push(ToolIntent::Start);
@@ -238,29 +239,29 @@ impl Rocket {
                 }
                 (Part::Footer, Stage::Running | Stage::Importing) => {
                     let label = match &stage {
-                        Stage::Importing => "Stop the check".to_owned(),
-                        _ => format!("Stop {name}"),
+                        Stage::Importing => tr("Stop the check").to_owned(),
+                        _ => trf!("Stop {name}", name),
                     };
                     let stop = pages::danger_ghost(ui, !s.cancelling, &label);
                     pages::control(widgets, "tools-cancel", &stop, ui.clip_rect());
                     if stop.clicked() {
                         intents.push(ToolIntent::Cancel);
                     }
-                    let hide_button = ui.button("Hide").on_hover_text("Keep it running; the status bar shows it");
+                    let hide_button = ui.button(tr("Hide")).on_hover_text(tr("Keep it running; the status bar shows it"));
                     pages::control(widgets, "tools-back", &hide_button, ui.clip_rect());
                     hide = hide_button.clicked();
                 }
                 (Part::Footer, Stage::Finished) => {
                     if reviewable {
-                        let import = pages::primary(ui, idle && !s.imported, "Review in conflict editor");
+                        let import = pages::primary(ui, idle && !s.imported, tr("Review in conflict editor"));
                         pages::control(widgets, "tools-import", &import, ui.clip_rect());
                         if import.clicked() {
                             intents.push(ToolIntent::Import);
                         }
-                        let discard = ui.button("Discard result");
+                        let discard = ui.button(tr("Discard result"));
                         pages::control(widgets, "tools-dismiss", &discard, ui.clip_rect());
                         dismiss = discard.clicked();
-                        let hide_button = ui.button("Hide").on_hover_text("Keep the result; the status bar shows it");
+                        let hide_button = ui.button(tr("Hide")).on_hover_text(tr("Keep the result; the status bar shows it"));
                         pages::control(widgets, "tools-back", &hide_button, ui.clip_rect());
                         hide = hide_button.clicked();
                     }

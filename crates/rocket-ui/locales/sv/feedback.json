@@ -1,0 +1,26 @@
+{
+  "{branch} · rebasing": "{branch} · ombasering pågår",
+  "Startup settings could not be read: {error}. Existing state is preserved.": "Det gick inte att läsa startinställningarna: {error}. Befintligt tillstånd bevaras.",
+  "Could not open the browser link: {error}": "Det gick inte att öppna länken i webbläsaren: {error}",
+  "Rocket stayed open because an extension draft could not be saved: {error}": "Rocket är fortfarande öppet eftersom ett tilläggsutkast inte kunde sparas: {error}",
+  "Drafts/settings could not be loaded or saved: {error}. Existing state is preserved.": "Det gick inte att läsa in eller spara utkast eller inställningar: {error}. Befintligt tillstånd bevaras.",
+  "{operation} did not complete": "{operation} slutfördes inte",
+  "Automatic refresh stopped: {error}. Use F5.": "Automatisk uppdatering stoppades: {error}. Tryck på F5.",
+  "Drafts/settings could not be saved: {error}. Keep Rocket open or copy your draft before exiting.": "Det gick inte att spara utkast eller inställningar: {error}. Låt Rocket vara öppet eller kopiera utkastet innan du avslutar.",
+  "Binary file. Use Stage file to include it.": "Binärfil. Välj ”Köa fil” för att ta med den.",
+  "Untracked file preview. Stage the whole file to include it.": "Förhandsvisning av en ospårad fil. Lägg till hela filen i index för att ta med den.",
+  "File: {file}": "Fil: {file}",
+  "Binary content differs.": "Det binära innehållet skiljer sig.",
+  "Git is unavailable. Choose a Git that works, then restart Rocket.": "Git är inte tillgängligt. Välj en fungerande Git-installation och starta om Rocket.",
+  "Rocket cannot start": "Det går inte att starta Rocket",
+  "[Display limited to 16 KiB]": "[Visningen begränsas till 16 KiB]",
+  "[Local display limited to 32,000 characters]": "[Lokal visning begränsad till 32 000 tecken]",
+  "Configure and start Rocket's localhost server in {settings} → {mcp}, then share again.": "Konfigurera och starta Rockets lokala server under {settings} → {mcp} och dela sedan igen.",
+  "{n} conflicts": {
+    "one": "{n} konflikt",
+    "other": "{n} konflikter"
+  },
+  "… [display limited]": "… [begränsad visning]",
+  "… [subject display limited]": "… [förkortad rubrik]",
+  "… [truncated]": "… [avkortat]"
+}

@@ -1,6 +1,7 @@
 //! Guided entry points and a summary derived only from the existing snapshot.
 use crate::{
     app::*,
+    i18n::{mark, tr, trf},
     backend::{Action, user_error},
     pages::{self, Part},
     style::*,
@@ -121,6 +122,14 @@ mod tests {
         );
         s.ahead_behind = Some((2, 3));
         assert_eq!(summarize(&s, None).remote, "2 outgoing · 3 incoming");
+        crate::i18n::scoped(crate::i18n::Language::Japanese, || {
+            let shown = summary_with(&s, None, tr);
+            let api = summarize(&s, None);
+            assert_eq!(api.remote, "2 outgoing · 3 incoming");
+            assert_ne!(shown.remote, api.remote);
+            assert!(shown.remote.contains('2') && shown.remote.contains('3'));
+            assert_eq!(shown.next, tr(api.next));
+        });
     }
 }
 impl Setup {
@@ -155,7 +164,7 @@ fn preview_subject(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     let mut chars = text.chars();
     let mut shown: String = chars.by_ref().take(320).collect();
-    if chars.next().is_some() { shown.push_str("… [preview shortened]"); }
+    if chars.next().is_some() { shown.push_str(tr("… [preview shortened]")); }
     shown
 }
 /// A commit as a card: a dot (a ring for the one being undone), its title and details,
@@ -195,6 +204,11 @@ fn check_line(ui: &mut Ui, text: &str) {
     });
 }
 pub fn summarize(status: &Status, state: Option<&OperationState>) -> Summary {
+    // MCP consumes the original English descriptions regardless of UI language.
+    summary_with(status, state, std::convert::identity)
+}
+
+fn summary_with(status: &Status, state: Option<&OperationState>, translate: fn(&'static str) -> &'static str) -> Summary {
     let staged = status
         .entries
         .iter()
@@ -220,30 +234,32 @@ pub fn summarize(status: &Status, state: Option<&OperationState>) -> Summary {
         .filter(|e| e.kind == EntryKind::Unmerged)
         .count();
     let remote = match (&status.upstream, status.ahead_behind) {
-        (None, _) => "No upstream configured".into(),
-        (Some(_), None) => "Upstream comparison unavailable".into(),
-        (Some(_), Some((a, b))) => format!("{a} outgoing · {b} incoming"),
+        (None, _) => translate(mark("No upstream configured")).into(),
+        (Some(_), None) => translate(mark("Upstream comparison unavailable")).into(),
+        (Some(_), Some((a, b))) => crate::i18n::fill(
+            translate(mark("{a} outgoing · {b} incoming")), &[("a", &a), ("b", &b)],
+        ),
     };
     let next = if state.is_none() {
-        "Operation state is unavailable. Refresh before choosing a write."
+        mark("Operation state is unavailable. Refresh before choosing a write.")
     } else if conflicts > 0 {
-        "Resolve conflicts in Changes, then review Continue or Abort."
+        mark("Resolve conflicts in Changes, then review Continue or Abort.")
     } else if state.is_some_and(|s| !s.is_idle()) {
-        "A Git operation is in progress. Open Changes to review its recovery controls."
+        mark("A Git operation is in progress. Open Changes to review its recovery controls.")
     } else if matches!(status.head, Head::Detached { .. }) {
-        "You are viewing a detached commit. Create or switch to a branch before your next commit."
+        mark("You are viewing a detached commit. Create or switch to a branch before your next commit.")
     } else if staged > 0 {
-        "Review staged files, write a message and commit. This saves changes locally."
+        mark("Review staged files, write a message and commit. This saves changes locally.")
     } else if unstaged + untracked > 0 {
-        "Review the changed files and stage only what belongs in your next commit."
+        mark("Review the changed files and stage only what belongs in your next commit.")
     } else if matches!(status.head, Head::Unborn { .. }) {
-        "Add a file in your editor, then review and stage it for your first local commit."
+        mark("Add a file in your editor, then review and stage it for your first local commit.")
     } else if status.ahead_behind.is_some_and(|(_, b)| b > 0) {
-        "Fetch to check the remote, then review Pull and choose how to integrate incoming commits."
+        mark("Fetch to check the remote, then review Pull and choose how to integrate incoming commits.")
     } else if status.ahead_behind.is_some_and(|(a, _)| a > 0) {
-        "Your local commits are ready for review. Fetch before deciding to push."
+        mark("Your local commits are ready for review. Fetch before deciding to push.")
     } else {
-        "Your working copy is clean. Fetch when you want to check remote changes."
+        mark("Your working copy is clean. Fetch when you want to check remote changes.")
     };
     Summary {
         staged,
@@ -251,7 +267,7 @@ pub fn summarize(status: &Status, state: Option<&OperationState>) -> Summary {
         untracked,
         conflicts,
         remote,
-        next,
+        next: translate(next),
     }
 }
 fn button(
@@ -294,40 +310,40 @@ pub fn summary(
     let body = ScrollArea::vertical().id_salt("summary-scroll").show(ui, |ui| {
         let branch = tab.snapshot.as_ref().and_then(|s| s.status.as_ref()).map(|status| match &status.head {
             Head::Branch { name, .. } => display(name),
-            Head::Unborn { branch } => format!("{} · no commits yet", display(branch)),
-            Head::Detached { target } => format!("detached at {}", &target.as_str()[..9]),
+            Head::Unborn { branch } => trf!("{branch} · no commits yet", branch = display(branch)),
+            Head::Detached { target } => trf!("detached at {commit}", commit = &target.as_str()[..9]),
         });
         let detail = match &branch {
             Some(branch) => format!("{} · {branch}", tab.title),
             None => tab.title.clone(),
         };
-        pages::header(ui, Icon::Folder, "Summary", &detail, |ui| {
-            if button(ui, widgets, "summary-setup", "Setup Guide", idle) { intents.push(Intent::GuidedSetup); }
-            if button(ui, widgets, "summary-refresh", "Refresh", idle) { intents.push(Intent::Refresh); }
+        pages::header(ui, Icon::Folder, tr("Summary"), &detail, |ui| {
+            if button(ui, widgets, "summary-setup", tr("Setup Guide"), idle) { intents.push(Intent::GuidedSetup); }
+            if button(ui, widgets, "summary-refresh", tr("Refresh"), idle) { intents.push(Intent::Refresh); }
         });
         Frame::new().inner_margin(Margin { left: 24, right: 24, top: 4, bottom: 24 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 12.0;
             if refreshing(tab) {
-                pages::busy_line(ui, "Refreshing; the numbers below may be out of date.");
+                pages::busy_line(ui, tr("Refreshing; the numbers below may be out of date."));
             }
-            let Some(snapshot) = &tab.snapshot else { pages::callout(ui, AMBER(), "Repository information is unavailable."); return; };
+            let Some(snapshot) = &tab.snapshot else { pages::callout(ui, AMBER(), tr("Repository information is unavailable.")); return; };
             let Some(status) = &snapshot.status else {
-                pages::callout(ui, AMBER(), if snapshot.info.worktree.is_none() { "This is a bare repository; it has no working files or staging view." } else { "Status is unavailable. Refresh to retry; missing data is not a clean checkout." });
+                pages::callout(ui, AMBER(), if snapshot.info.worktree.is_none() { tr("This is a bare repository; it has no working files or staging view.") } else { tr("Status is unavailable. Refresh to retry; missing data is not a clean checkout.") });
                 return;
             };
-            let s = summarize(status, snapshot.state.as_ref());
+            let s = summary_with(status, snapshot.state.as_ref(), tr);
             // The counts, each opening Changes. A file can count as staged and unstaged.
             let width = ((ui.available_width() - 36.0) / 4.0).max(90.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
                 for (key, count, label, color) in [
-                    ("summary-tile-staged", s.staged, "Staged", BLUE()),
-                    ("summary-tile-unstaged", s.unstaged, "Unstaged", TEXT()),
-                    ("summary-tile-untracked", s.untracked, "Untracked", TEXT()),
-                    ("summary-tile-conflicts", s.conflicts, "Conflicts", RED()),
+                    ("summary-tile-staged", s.staged, tr("Staged"), BLUE()),
+                    ("summary-tile-unstaged", s.unstaged, tr("Unstaged"), TEXT()),
+                    ("summary-tile-untracked", s.untracked, tr("Untracked"), TEXT()),
+                    ("summary-tile-conflicts", s.conflicts, tr("Conflicts"), RED()),
                 ] {
-                    let r = tile(ui, width, count, label, color).on_hover_text("Open Changes");
+                    let r = tile(ui, width, count, label, color).on_hover_text(tr("Open Changes"));
                     pages::control(widgets, key, &r, ui.clip_rect());
                     if r.clicked() && idle {
                         intents.push(Intent::View(View::Changes));
@@ -343,15 +359,15 @@ pub fn summary(
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    pages::caption(ui, "Next step");
+                    pages::caption(ui, tr("Next step"));
                     ui.add(Label::new(RichText::new(s.next).size(14.0)).wrap());
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        let r = pages::primary(ui, idle, "Review changes");
+                        let r = pages::primary(ui, idle, tr("Review changes"));
                         pages::control(widgets, "summary-changes", &r, ui.clip_rect());
                         if r.clicked() { intents.push(Intent::View(View::Changes)); }
-                        if button(ui, widgets, "summary-fetch", "Fetch", idle && !snapshot.remotes.is_empty() && !tab.loading()) { intents.push(Intent::Dialog(DialogKind::Fetch)); }
-                        let r = pages::ghost(ui, idle && tab.undo_commit.is_some() && !tab.loading(), "Undo last commit");
+                        if button(ui, widgets, "summary-fetch", tr("Fetch"), idle && !snapshot.remotes.is_empty() && !tab.loading()) { intents.push(Intent::Dialog(DialogKind::Fetch)); }
+                        let r = pages::ghost(ui, idle && tab.undo_commit.is_some() && !tab.loading(), tr("Undo last commit"));
                         pages::control(widgets, "summary-undo", &r, ui.clip_rect());
                         if r.clicked() { intents.push(Intent::Dialog(DialogKind::UndoCommit)); }
                     });
@@ -375,7 +391,7 @@ pub fn summary(
                             ui.label(RichText::new(display(upstream)).size(12.5).color(HINT()));
                         }
                     });
-                    pages::note(ui, "Compared with your last fetch, not the live server.");
+                    pages::note(ui, tr("Compared with your last fetch, not the live server."));
                 });
         });
     });
@@ -464,8 +480,8 @@ impl Rocket {
         let current = done.iter().position(|d| !d).unwrap_or(3);
         let body = ScrollArea::vertical().id_salt("setup-scroll").show(ui, |ui| {
             let mut close = false;
-            pages::header(ui, Icon::Check, "Setup Guide", "Your first commit, one step at a time.", |ui| {
-                close = button(ui, &mut self.frame_widgets, "setup-close", "Close guide", true);
+            pages::header(ui, Icon::Check, tr("Setup Guide"), tr("Your first commit, one step at a time."), |ui| {
+                close = button(ui, &mut self.frame_widgets, "setup-close", tr("Close guide"), true);
             });
             if close {
                 self.setup.open = false;
@@ -474,15 +490,17 @@ impl Rocket {
             Frame::new().inner_margin(Margin { left: 24, right: 24, top: 4, bottom: 24 }).show(ui, |ui| {
                 ui.set_width(ui.available_width().min(760.0));
                 ui.spacing_mut().item_spacing.y = 0.0;
-                // Progress across the three steps that can be checked.
+                // Progress across the four steps that can be checked.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
                     let count = done.iter().filter(|d| **d).count();
-                    let width = (ui.available_width() - 90.0).max(80.0);
+                    let progress = trf!("{count} of 4 done", count);
+                    let label = ui.painter().layout_no_wrap(progress, FontId::proportional(12.0), HINT());
+                    let width = (ui.available_width() - label.size().x - ui.spacing().item_spacing.x).max(80.0);
                     let (bar, _) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
                     ui.painter().rect_filled(bar, 3.0, RAISED());
                     ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * count as f32 / 4.0, 6.0)), 3.0, BLUE());
-                    ui.label(RichText::new(format!("{count} of 4 done")).size(12.0).color(HINT()));
+                    ui.label(label);
                 });
                 ui.add_space(18.0);
                 let step = |ui: &mut Ui, n: usize, title: &str, content: &mut dyn FnMut(&mut Ui)| {
@@ -528,22 +546,22 @@ impl Rocket {
                 let startup_error = self.startup_error.clone();
                 let title = self.tabs.get(self.active).map(|t| t.title.clone());
                 let backend = self.backend.is_some();
-                step(ui, 0, "Git is ready", &mut |ui| {
-                    if let Some(version) = &version { ui.label(RichText::new(format!("{version} found")).size(12.5).color(MUTED())); }
+                step(ui, 0, tr("Git is ready"), &mut |ui| {
+                    if let Some(version) = &version { ui.label(RichText::new(trf!("{version} found", version)).size(12.5).color(MUTED())); }
                     else if let Some(error) = &startup_error { pages::callout(ui, RED(), error); }
-                    else { pages::busy_line(ui, "Finding Git"); }
-                    let r = if current == 0 { pages::primary(ui, idle, "Git preferences") } else { pages::ghost(ui, idle, "Git preferences") };
+                    else { pages::busy_line(ui, tr("Finding Git")); }
+                    let r = if current == 0 { pages::primary(ui, idle, tr("Git preferences")) } else { pages::ghost(ui, idle, tr("Git preferences")) };
                     pages::control(widgets, "setup-git", &r, ui.clip_rect());
                     if r.clicked() { intents.push(Intent::Preferences(crate::preferences::Page::Git)); }
                 });
-                step(ui, 1, "Choose a repository", &mut |ui| {
+                step(ui, 1, tr("Choose a repository"), &mut |ui| {
                     match &title {
                         Some(title) => ui.label(RichText::new(title).size(12.5).color(MUTED())),
-                        None => ui.label(RichText::new("Open a checkout, start a new repository, or clone one.").size(12.5).color(MUTED())),
+                        None => ui.label(RichText::new(tr("Open a checkout, start a new repository, or clone one.")).size(12.5).color(MUTED())),
                     };
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        for (i, (id, name, kind)) in [("setup-open", "Open repository", DialogKind::Open), ("setup-new", "New repository", DialogKind::NewRepository), ("setup-clone", "Clone", DialogKind::Clone)].into_iter().enumerate() {
+                        for (i, (id, name, kind)) in [("setup-open", tr("Open repository"), DialogKind::Open), ("setup-new", tr("New repository"), DialogKind::NewRepository), ("setup-clone", tr("Clone"), DialogKind::Clone)].into_iter().enumerate() {
                             let enabled = idle && backend;
                             let r = if current == 1 && i == 0 { pages::primary(ui, enabled, name) } else if current == 1 { ui.add_enabled(enabled, Button::new(name)) } else { pages::ghost(ui, enabled, name) };
                             pages::control(widgets, id, &r, ui.clip_rect());
@@ -551,28 +569,28 @@ impl Rocket {
                         }
                     });
                 });
-                step(ui, 2, "Check your commit identity", &mut |ui| {
-                    ui.label(RichText::new(if identity { "A name and email are set. Review them before committing." } else { "The name and email saved in each commit. Separate from your hosting sign-in." }).size(12.5).color(MUTED()));
+                step(ui, 2, tr("Check your commit identity"), &mut |ui| {
+                    ui.label(RichText::new(if identity { tr("A name and email are set. Review them before committing.") } else { tr("The name and email saved in each commit. Separate from your hosting sign-in.") }).size(12.5).color(MUTED()));
                     if let Some(error) = &setup.error { pages::callout(ui, AMBER(), error); }
-                    let r = if current == 2 { pages::primary(ui, repo && idle, "Review identity") } else { pages::ghost(ui, repo && idle, "Review identity") };
+                    let r = if current == 2 { pages::primary(ui, repo && idle, tr("Review identity")) } else { pages::ghost(ui, repo && idle, tr("Review identity")) };
                     pages::control(widgets, "setup-identity", &r, ui.clip_rect());
                     if r.clicked() {
                         setup.identity = None; setup.error = None;
                         intents.push(Intent::Dialog(DialogKind::RepositorySettings));
                     }
                 });
-                step(ui, 3, "Stage and commit", &mut |ui| {
-                    ui.label(RichText::new("Pick the changes to include in Changes, write a message, then Commit. Nothing is published.").size(12.5).color(MUTED()));
-                    let r = if current == 3 { pages::primary(ui, repo && idle, "Open Changes") } else { ui.add_enabled(repo && idle, Button::new("Open Changes")) };
+                step(ui, 3, tr("Stage and commit"), &mut |ui| {
+                    ui.label(RichText::new(tr("Pick the changes to include in Changes, write a message, then Commit. Nothing is published.")).size(12.5).color(MUTED()));
+                    let r = if current == 3 { pages::primary(ui, repo && idle, tr("Open Changes")) } else { ui.add_enabled(repo && idle, Button::new(tr("Open Changes"))) };
                     pages::control(widgets, "setup-changes", &r, ui.clip_rect());
                     if r.clicked() { setup.open = false; intents.push(Intent::View(View::Changes)); }
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let r = pages::ghost(ui, repo && idle, "Repository summary");
+                    let r = pages::ghost(ui, repo && idle, tr("Repository summary"));
                     pages::control(widgets, "setup-summary", &r, ui.clip_rect());
                     if r.clicked() { setup.open = false; intents.push(Intent::View(View::Summary)); }
-                    ui.label(RichText::new("Reopen any time from Help → Setup Guide.").size(12.0).color(HINT()));
+                    ui.label(RichText::new(trf!("Reopen any time from {help} → {guide}.", help = tr("Help"), guide = tr("Setup Guide"))).size(12.0).color(HINT()));
                 });
             });
         });
@@ -605,7 +623,7 @@ impl Rocket {
                 Err(e) => d.error = Some(user_error(&e)),
             }
         } else {
-            d.error = Some("No ordinary Rocket commit is available to undo in this session. Use Reflog & Recovery for earlier work.".into());
+            d.error = Some(tr("No ordinary Rocket commit is available to undo in this session. Use Reflog & Recovery for earlier work.").into());
         }
     }
     pub(crate) fn undo_dialog(&mut self, ctx: &Context) {
@@ -631,7 +649,7 @@ impl Rocket {
             let undone = (preview_subject(r.subject()), meta(r.commit(), history(r.commit()).as_ref().map(|h| &h.1)));
             let previous = r.previous().map(|id| {
                 let found = history(id);
-                (found.as_ref().map_or_else(|| format!("Commit {}", short(id)), |h| h.0.clone()), meta(id, found.as_ref().map(|h| &h.1)))
+                (found.as_ref().map_or_else(|| trf!("Commit {commit}", commit = short(id)), |h| h.0.clone()), meta(id, found.as_ref().map(|h| &h.1)))
             });
             (display(r.branch()), undone, previous)
         });
@@ -648,8 +666,8 @@ impl Rocket {
             "rocket-undo-commit",
             pages::ReviewHeader {
                 image: Icon::Commit,
-                title: "Undo last commit",
-                subtitle: "Its changes go back to staged. Your working files don't change.",
+                title: tr("Undo last commit"),
+                subtitle: tr("Its changes go back to staged. Your working files don't change."),
                 danger: false,
             },
             &mut self.frame_widgets,
@@ -663,23 +681,23 @@ impl Rocket {
                     if running {
                         pages::busy_line(
                             ui,
-                            self.write.as_ref().map_or("Undo in progress", |w| {
+                            self.write.as_ref().map_or(tr("Undo in progress"), |w| {
                                 if w.cancelling {
-                                    "Stopping; checking what completed"
+                                    tr("Stopping; checking what completed")
                                 } else {
-                                    "Undoing the commit and checking the result"
+                                    tr("Undoing the commit and checking the result")
                                 }
                             }),
                         );
                     }
                     let (Some(p), Some((branch, undone, previous))) = (&s.preview, &cards) else {
                         if s.task.is_some() {
-                            pages::waiting(ui, "Checking the commit, staging area and local changes");
+                            pages::waiting(ui, tr("Checking the commit, staging area and local changes"));
                         }
                         return;
                     };
-                    ui.label(RichText::new(format!("On {branch}")).size(12.0).color(HINT()));
-                    commit_card(ui, true, &undone.0, &undone.1, Some("Undone"));
+                    ui.label(RichText::new(trf!("On {branch}", branch)).size(12.0).color(HINT()));
+                    commit_card(ui, true, &undone.0, &undone.1, Some(tr("Undone")));
                     ui.horizontal(|ui| {
                         ui.add_space(16.0);
                         let (rect, _) = ui.allocate_exact_size(vec2(12.0, 14.0), Sense::hover());
@@ -688,20 +706,20 @@ impl Rocket {
                         ui.painter().line_segment([top, bottom], stroke);
                         ui.painter().line_segment([bottom, bottom + vec2(-4.0, -4.0)], stroke);
                         ui.painter().line_segment([bottom, bottom + vec2(4.0, -4.0)], stroke);
-                        ui.label(RichText::new("The branch moves back to").size(12.0).color(HINT()));
+                        ui.label(RichText::new(tr("The branch moves back to")).size(12.0).color(HINT()));
                     });
                     match previous {
                         Some((title, meta)) => commit_card(ui, false, title, meta, None),
-                        None => commit_card(ui, false, "Nothing before it", "This was the branch's first commit; afterwards it has none", None),
+                        None => commit_card(ui, false, tr("Nothing before it"), tr("This was the branch's first commit; afterwards it has none"), None),
                     }
                     ui.add_space(4.0);
-                    check_line(ui, "Staged, working and untracked files stay as they are");
-                    check_line(ui, "Not on any remote branch Rocket tracks");
+                    check_line(ui, tr("Staged, working and untracked files stay as they are"));
+                    check_line(ui, tr("Not on any remote branch Rocket tracks"));
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
                         icon(ui.painter(), rect, Icon::Check, GREEN());
-                        ui.label("You can get the commit back from Reflog & Recovery");
-                        let r = ui.add(Button::new("Copy recovery name").small().frame(false)).on_hover_text(p.recovery_reference());
+                        ui.label(tr("You can get the commit back from Reflog & Recovery"));
+                        let r = ui.add(Button::new(tr("Copy recovery name")).small().frame(false)).on_hover_text(p.recovery_reference());
                         pages::control(widgets, "dialog-undo-copy-recovery", &r, ui.clip_rect());
                         if r.clicked() {
                             ui.ctx().copy_text(p.recovery_reference().to_owned());
@@ -716,7 +734,7 @@ impl Rocket {
                             "cancel-operation",
                             self.write
                                 .as_ref()
-                                .map_or("Stop", ActiveWrite::cancel_label),
+                                .map_or(tr("Stop"), ActiveWrite::cancel_label),
                             self.write.as_ref().is_some_and(ActiveWrite::can_cancel),
                         ) {
                             stop = true;
@@ -725,19 +743,19 @@ impl Rocket {
                         let r = pages::primary(
                             ui,
                             s.preview.is_some() && s.task.is_none() && d.error.is_none() && !s.applying,
-                            "Undo commit",
+                            tr("Undo commit"),
                         );
                         pages::control(widgets, "dialog-submit", &r, ui.clip_rect());
                         submit = r.clicked();
                         pages::footer_status(
                             ui,
                             s.task.is_some(),
-                            if s.task.is_some() { "Checking" } else { "Checked · checks again by itself within 2 minutes" },
+                            if s.task.is_some() { tr("Checking") } else { tr("Checked · checks again by itself within 2 minutes") },
                         );
                     } else {
                         // After a refused Undo or a failed check there is nothing to undo
                         // until it is checked again.
-                        let r = pages::primary(ui, true, "Check again");
+                        let r = pages::primary(ui, true, tr("Check again"));
                         pages::control(widgets, "dialog-undo-refresh", &r, ui.clip_rect());
                         retry = r.clicked();
                     }

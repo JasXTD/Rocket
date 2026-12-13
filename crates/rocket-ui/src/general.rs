@@ -21,16 +21,6 @@ use std::{
 const LABEL: f32 = 172.0;
 /// Diff font sizes offered; 13 is the size diffs always had.
 pub const DIFF_FONTS: [u8; 6] = [11, 12, 13, 14, 15, 16];
-const TAGS: [(FetchTags, &str, &str); 3] = [
-    (FetchTags::None, "none", "No tags"),
-    (FetchTags::RemoteDefault, "default", "Usual tags"),
-    (FetchTags::All, "all", "All tags"),
-];
-const SPACES: [(BranchSpace, &str, &str); 3] = [
-    (BranchSpace::Keep, "none", "Not allowed"),
-    (BranchSpace::Hyphen, "hyphen", "-"),
-    (BranchSpace::Underscore, "underscore", "_"),
-];
 
 /// What a space typed into a branch name becomes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -171,22 +161,15 @@ fn field(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
 }
 
-fn language_label(language: Language) -> String {
-    match language {
-        language if language.is_preview() => format!("{} ({})", language.name(), tr("Preview")),
-        language => language.name().to_owned(),
-    }
-}
-
-/// Show the detected language until the user picks one. All options use their own
-/// names, with unfinished translations marked in the list and selected value.
+/// Show the detected language until the user picks one. Native names stay
+/// recognizable even when the current interface language is unfamiliar.
 /// MCP: `pref-language` opens the list; `pref-language-<tag>` (lower case) picks.
 pub(crate) fn language_row(ui: &mut Ui, widgets: &mut HashMap<String, UiControl>, choice: &mut Option<Language>) {
     field(ui, tr("Languages"), |ui| {
         let selected = crate::i18n::resolve(*choice);
         let dialog_layer = ui.layer_id();
         let combo = ComboBox::from_id_salt("pref-language")
-            .selected_text(language_label(selected))
+            .selected_text(selected.name())
             .width(ui.available_width().min(300.0))
             .height(360.0)
             .show_ui(ui, |ui| {
@@ -195,7 +178,7 @@ pub(crate) fn language_row(ui: &mut Ui, widgets: &mut HashMap<String, UiControl>
                 ui.ctx().set_sublayer(dialog_layer, ui.layer_id());
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for &language in crate::i18n::offered() {
-                    let row = ui.selectable_label(selected == language, language_label(language));
+                    let row = ui.selectable_label(selected == language, language.name());
                     widgets.insert(format!("pref-language-{}", language.tag().to_ascii_lowercase()), (&row).into());
                     if row.clicked() {
                         // Even picking the detected language is an explicit override.
@@ -205,10 +188,6 @@ pub(crate) fn language_row(ui: &mut Ui, widgets: &mut HashMap<String, UiControl>
                 }
             });
         widgets.insert("pref-language".into(), (&combo.response).into());
-    });
-    Frame::new().inner_margin(Margin::symmetric(14, 6)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.add(Label::new(RichText::new(tr("Preview translations are incomplete. Untranslated text uses English.")).size(12.0).color(HINT())).wrap());
     });
 }
 
@@ -277,12 +256,20 @@ impl Rocket {
             let widgets = &mut self.frame_widgets;
             let general = &mut self.general;
             field(ui, tr("Tags in fetch"), |ui| {
-                segmented(ui, widgets, "pref-fetch-tags", &mut general.fetch_tags, &TAGS);
+                segmented(ui, widgets, "pref-fetch-tags", &mut general.fetch_tags, &[
+                    (FetchTags::None, "none", tr("No tags")),
+                    (FetchTags::RemoteDefault, "default", tr("Usual tags")),
+                    (FetchTags::All, "all", tr("All tags")),
+                ]);
             });
             divider(ui);
             field(ui, tr("Space in branch names"), |ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
-                segmented(ui, widgets, "pref-branch-space", &mut general.branch_space, &SPACES);
+                segmented(ui, widgets, "pref-branch-space", &mut general.branch_space, &[
+                    (BranchSpace::Keep, "none", tr("Not allowed")),
+                    (BranchSpace::Hyphen, "hyphen", "-"),
+                    (BranchSpace::Underscore, "underscore", "_"),
+                ]);
                 let mut example = "fix login".to_owned();
                 general.branch_space.apply(&mut example);
                 if general.branch_space != BranchSpace::Keep {
@@ -433,36 +420,42 @@ impl Rocket {
 fn left_alone(entry: &SubmoduleEntry, all: &[SubmoduleEntry]) -> Option<&'static str> {
     let below = || all.iter().filter(|e| e.directory.starts_with(&entry.directory) && e.directory != entry.directory);
     if entry.target.is_none() {
-        Some("needs attention")
+        Some(crate::i18n::mark("needs attention"))
     } else if !entry.initialized {
-        Some("not initialized")
+        Some(NOT_INITIALIZED)
     } else if entry.blocked.is_some() || below().any(|e| e.blocked.is_some()) {
-        Some("needs attention")
+        Some(crate::i18n::mark("needs attention"))
     } else if entry.dirty || below().any(|e| e.dirty) {
-        Some("local changes")
+        Some(crate::i18n::mark("local changes"))
     } else {
         None
     }
 }
 
+// A deliberately uninitialized submodule is omitted from the summary in every language.
+const NOT_INITIALIZED: &str = crate::i18n::mark("not initialized");
+
 /// The result line: what moved and what stayed, naming a lone exception.
 fn update_summary(updated: usize, left: &BTreeMap<String, &'static str>) -> String {
-    let noted: Vec<_> = left.iter().filter(|(_, why)| **why != "not initialized").collect();
+    use crate::i18n::{trf, trn};
+    let noted: Vec<_> = left.iter().filter(|(_, why)| **why != NOT_INITIALIZED).collect();
     let moved = match updated {
         0 => None,
-        1 => Some("1 submodule updated".to_owned()),
-        n => Some(format!("{n} submodules updated")),
+        n => Some(trn!(n, "{n} submodule updated", "{n} submodules updated")),
     };
     match (moved, noted.as_slice()) {
         (Some(moved), []) => moved,
-        (None, []) => "Submodules are up to date".to_owned(),
-        (moved, [(path, why)]) => match moved {
-            Some(moved) => format!("{moved} · {path} left alone, {why}"),
-            None => format!("{path} left alone, {why}"),
-        },
+        (None, []) => tr("Submodules are up to date").to_owned(),
+        (moved, [(path, why)]) => {
+            let held = trf!("{path} left alone, {why}", path, why = tr(why));
+            match moved {
+                Some(moved) => format!("{moved} · {held}"),
+                None => held,
+            }
+        }
         (moved, many) => match moved {
-            Some(moved) => format!("{moved} · {} left alone", many.len()),
-            None => format!("{} submodules left alone", many.len()),
+            Some(moved) => trf!("{moved} · {count} left alone", moved, count = many.len()),
+            None => trn!(many.len(), "{n} submodule left alone", "{n} submodules left alone"),
         },
     }
 }
@@ -515,8 +508,8 @@ pub(crate) fn update_submodules(
                     Ok(recovery) => {
                         updated += 1;
                         log.push(match recovery {
-                            Some(reference) => format!("{path}: updated; previous commit kept at {reference}"),
-                            None => format!("{path}: updated"),
+                            Some(reference) => crate::i18n::trf!("{path}: updated; previous commit kept at {reference}", path, reference),
+                            None => crate::i18n::trf!("{path}: updated", path),
                         });
                     }
                     Err(error) => {
@@ -526,23 +519,23 @@ pub(crate) fn update_submodules(
                 }
             }
             if !report.skipped.is_empty() {
-                stopped = Some(format!("{} updates were not started.", report.skipped.len()));
+                stopped = Some(crate::i18n::trn!(report.skipped.len(), "{n} update was not started.", "{n} updates were not started."));
                 break 'depths;
             }
         }
     }
     for (path, why) in &left {
-        if *why == "not initialized" {
-            log.push(format!("{path}: not initialized"));
+        if *why == NOT_INITIALIZED {
+            log.push(format!("{path}: {}", tr(why)));
         } else {
-            out.details.push(format!("{path}: left alone, {why}"));
+            out.details.push(crate::i18n::trf!("{path}: left alone, {why}", path, why = tr(why)));
         }
     }
     out.raw_output = log.join("\n");
     if let Some(reason) = stopped {
         out.command_succeeded = false;
         out.recovery_pending = true;
-        out.summary = "Submodule update stopped. Inspect the checkout before retrying.".into();
+        out.summary = tr("Submodule update stopped. Inspect the checkout before retrying.").into();
         out.details.push(reason);
     } else {
         // Nothing moved and nothing needs a look: a repository with no work here shows nothing.
@@ -826,16 +819,6 @@ mod flow_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn language_labels_keep_native_names_and_preview_status() {
-        assert_eq!(language_label(Language::English), "English");
-        assert_eq!(language_label(Language::GermanSwiss), "Deutsch (Schweiz) (Preview)");
-        crate::i18n::scoped(Language::ChineseSimplified, || {
-            assert_eq!(language_label(Language::Japanese), "日本語 (预览)");
-            assert_eq!(language_label(Language::English), "English");
-        });
-    }
 
     #[test]
     fn spaces_become_the_chosen_character_as_a_name_is_typed() {

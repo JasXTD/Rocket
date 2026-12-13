@@ -1,0 +1,18 @@
+{
+  "needs attention": "확인 필요",
+  "local changes": "로컬 변경 사항",
+  "not initialized": "초기화되지 않음",
+  "{n} submodules updated": "하위 모듈 {n}개 업데이트됨",
+  "Submodules are up to date": "하위 모듈이 최신 상태입니다",
+  "{path} left alone, {why}": "{path} 유지됨, {why}",
+  "{moved} · {count} left alone": "{moved} · {count}개 유지됨",
+  "{n} submodules left alone": "하위 모듈 {n}개 유지됨",
+  "{path}: updated; previous commit kept at {reference}": "{path}: 업데이트됨. 이전 커밋은 {reference}에 유지됨",
+  "{path}: updated": "{path}: 업데이트됨",
+  "{n} updates were not started.": "업데이트 {n}개가 시작되지 않았습니다.",
+  "{path}: left alone, {why}": "{path}: 유지됨, {why}",
+  "Submodule update stopped. Inspect the checkout before retrying.": "하위 모듈 업데이트가 중지되었습니다. 다시 시도하기 전에 작업 사본을 확인하세요.",
+  "Nothing is staged and no commit changes. Other clones aren't affected.": "아무것도 스테이징되지 않고 커밋도 변경되지 않습니다. 다른 복제본에는 영향이 없습니다.",
+  "new message": "새 메시지",
+  "unchanged": "변경 없음"
+}

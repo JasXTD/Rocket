@@ -176,10 +176,12 @@ impl State {
         };
         let failed = |error: String| Prompt::Failed { file: file.clone(), error };
         if let Some(bundled) = self.bundled.iter().find(|b| b.id == package.id) {
-            let error = format!("integration_bundled: The ID {} belongs to the bundled {}. Give this package its own ID.", package.id, bundled.name);
+            let detail = crate::i18n::trf!("The ID {id} belongs to the bundled {name}. Give this package its own ID.", id = package.id, name = bundled.name);
+            let error = format!("integration_bundled: {detail}");
             self.prompt = Some(failed(error));
         } else if self.package_issues.iter().any(|i| i.duplicate.as_ref().is_some_and(|d| d.0 == package.id)) {
-            let error = format!("integration_duplicate: Folders already share the ID {}. Remove a copy first.", package.id);
+            let detail = crate::i18n::trf!("Folders already share the ID {id}. Remove a copy first.", id = package.id);
+            let error = format!("integration_duplicate: {detail}");
             self.prompt = Some(failed(error));
         } else if let Some(old) = self.packages.iter().find(|p| p.id == package.id).cloned() {
             if old.same_files(&package) {
@@ -250,7 +252,7 @@ impl State {
         let id = package.id.clone();
         let (directory, expected) = (self.directory.clone(), self.raw.clone());
         let mut value = self.store.clone();
-        self.start("Approve extension", move |cancel| {
+        self.start(mark("Approve extension"), move |cancel| {
             backend.integration("integration-install", |_| {
                 cancel.check()?;
                 let root = directory.join("integrations");
@@ -277,7 +279,7 @@ impl State {
         let (id, folder) = (removal.id.clone(), removal.directory.clone());
         let (directory, expected) = (self.directory.clone(), self.raw.clone());
         let mut value = self.store.clone();
-        self.start("Remove extension", move |cancel| {
+        self.start(mark("Remove extension"), move |cancel| {
             backend.integration("integration-remove", |_| {
                 cancel.check()?;
                 let root = directory.join("integrations");
@@ -297,7 +299,7 @@ impl State {
     /// A chosen `integration.json`: read off the UI thread; nothing is copied yet.
     pub(crate) fn pick_file(&mut self, backend: Backend, file: PathBuf) {
         self.prompt = None;
-        self.start("Read package", move |cancel| {
+        self.start(mark("Read package"), move |cancel| {
             backend.integration("integration-read", |_| {
                 cancel.check()?;
                 let package = rocket_integrations::read_package_file(&file).map_err(|e| user_error(&e));

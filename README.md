@@ -189,8 +189,8 @@ overwriting a local file that blocks a folder they need to create.
 **Everything else**
 
 - Themes: Clay (the default), Ocean, Dark, Light, System and Custom.
-- **Multilingual interface**: English and ten preview translations, with automatic
-  system-language detection and a saved language choice in Preferences.
+- **11 interface languages** with automatic system-language detection and a
+  saved language choice in Preferences.
 - **Command palette**, task-grouped menus, custom commands, and shortcuts and mouse gestures
   with two bindings each.
 - An integrated terminal with your choice of shell.
@@ -207,14 +207,13 @@ overwriting a local file that blocks a folder they need to create.
 ### Languages
 
 Rocket supports **English, German, Swiss German, French, Swedish, Russian,
-Ukrainian, Arabic, Simplified Chinese, Japanese and Korean**. At first launch it
-detects a supported system language; change it in **Preferences → General →
-Languages** at any time. Your choice is saved for the next launch.
+Ukrainian, Arabic, Simplified Chinese, Japanese and Korean**. On first launch,
+Rocket uses the first supported system language or defaults to English.
+Choose a language by its native name in **Preferences → General → Languages**.
+The interface changes immediately and remembers your choice on restart.
 
-The ten non-English translations are labeled **Preview**. Missing translations
-fall back to English. Repository names, paths, commit messages and other user
-content keep their original text; changing the interface language does not
-translate or modify your repository.
+Repository names, paths, commit messages and other user content keep their
+original text. The interface language is independent of the AI draft language.
 
 ## Platforms
 
@@ -335,7 +334,7 @@ the rest.
 | Built-in secret check before commit and push | ✅ tokens, private keys, credentials, AI API keys | — | — | — |
 | Dependency advisories | ✅ offline OSV scan, optional check before push | — | — | — |
 | **Extras** | | | | |
-| Interface languages | ✅ English and 10 preview translations | — | — | ✅ English and 8 more, set in config |
+| Interface languages | ✅ 11 languages | — | — | ✅ English and 8 more, set in config |
 | Command-line interface | ✅ [`rocket-cli`](CLI.md), JSON output | [Open desktop from CLI](https://git-fork.com/blog/posts/fork-1.0.67/) | ✅ companion [`gk`, JSON output](https://help.gitkraken.com/cli/gk-cli-json-output/) | Interactive terminal UI |
 | Custom commands | ✅ contextual commands, input forms, JSON import/export | ✅ contextual commands and input forms | Agent launch/setup commands | ✅ YAML configuration and prompts |
 | Sandboxed UI extensions | ✅ Lua with native panels | — | — | — |
@@ -391,10 +390,8 @@ Official comparison sources:
 - **Hosting:** only GitHub's account sign-in has been checked against the real service.
   GitHub Enterprise Server, GitLab, Bitbucket, Azure DevOps, Gitea and Forgejo are tested against
   local fixtures. Inline capabilities and limits differ by host; see [Hosting](HOSTING.md).
-- **Languages:** all ten translations remain previews while advanced-screen coverage
-  and wording are reviewed. Untranslated interface text falls back to English;
-  Git/provider diagnostics, extension-authored content and long-form guides can
-  retain their original language.
+- **Languages** cover Rocket's interface. Git and provider diagnostics,
+  extension content and long-form guides can retain their original language.
 - **Integration acceptance:** Jira is checked against its API documentation and mock
   services, without a live tenant. AI conflict proposals have also been checked with
   a real Astra response through localhost MCP using synthetic code; the separate

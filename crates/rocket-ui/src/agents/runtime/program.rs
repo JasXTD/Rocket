@@ -2,6 +2,7 @@
 //! Windows keeps a deny-write/delete handle. Unix executes an owner-private copy,
 //! never a source pathname that another process can replace after revalidation.
 use super::{Command, invalid, io};
+use crate::i18n::tr;
 use rocket_git::{CancellationToken, Result, sha256_reader};
 use std::{
     fs::{File, OpenOptions},
@@ -38,7 +39,7 @@ fn open(path: &Path) -> Result<File> {
         .map_err(|e| io("inspect opened agent executable", e))?;
     if !opened.is_file() || opened.len() > MAX_PROGRAM {
         return Err(invalid(
-            "Choose a regular executable no larger than 512 MiB.",
+            tr("Choose a regular executable no larger than 512 MiB."),
         ));
     }
     Ok(file)
@@ -69,7 +70,7 @@ impl Program {
         let redirected = meta.file_type().is_symlink();
         if !meta.is_file() || redirected {
             return Err(invalid(
-                "Choose a regular executable, not a link or directory.",
+                tr("Choose a regular executable, not a link or directory."),
             ));
         }
         let path = selected
@@ -89,7 +90,7 @@ impl Program {
             if !current.is_file() || current.dev() != opened.dev() || current.ino() != opened.ino()
             {
                 return Err(invalid(
-                    "Executable changed during review. Review the session again.",
+                    tr("Executable changed during review. Review the session again."),
                 ));
             }
             check_agent_executable_source(&file)?;
@@ -115,7 +116,7 @@ impl Program {
         let mut current = open(&self.path)?;
         if sha256_reader(&mut current, MAX_PROGRAM, cancel)? != self.digest {
             return Err(invalid(
-                "Executable changed after review. Review the session again.",
+                tr("Executable changed after review. Review the session again."),
             ));
         }
         #[cfg(unix)]
@@ -592,7 +593,7 @@ impl Snapshot {
         cancel.check()?;
         let name = original
             .file_name()
-            .ok_or_else(|| invalid("Agent executable has no file name."))?;
+            .ok_or_else(|| invalid(tr("Agent executable has no file name.")))?;
         let mut created = None;
         for _ in 0..8 {
             let mut random = [0u8; 16];
@@ -611,7 +612,7 @@ impl Snapshot {
             }
         }
         let directory = created.ok_or_else(|| {
-            invalid("Could not create a private agent snapshot. Existing files were preserved.")
+            invalid(tr("Could not create a private agent snapshot. Existing files were preserved."))
         })?;
         let metadata = fs::symlink_metadata(&directory)
             .map_err(|e| io("inspect private agent snapshot", e))?;
@@ -642,7 +643,7 @@ impl Snapshot {
             total += count as u64;
             if total > max {
                 return Err(invalid(
-                    "Agent executable changed or exceeds its size limit.",
+                    tr("Agent executable changed or exceeds its size limit."),
                 ));
             }
             output

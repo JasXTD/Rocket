@@ -2,6 +2,7 @@
 use crate::{
     app::*,
     backend::{Action, Outcome, user_error},
+    i18n::{tr, trf},
     pages,
     style::*,
 };
@@ -137,15 +138,15 @@ impl Rocket {
         let head = pages::ReviewHeader {
             image: Icon::File,
             title: if list {
-                "File backups"
+                tr("File backups")
             } else {
                 match s.source {
-                    Some(FileEditSource::Index) => "Discard unstaged changes",
-                    Some(FileEditSource::Backup(_)) => "Restore recovery copy",
-                    _ => "Restore file from commit",
+                    Some(FileEditSource::Index) => tr("Discard unstaged changes"),
+                    Some(FileEditSource::Backup(_)) => tr("Restore recovery copy"),
+                    _ => tr("Restore file from commit"),
                 }
             },
-            subtitle: "Only the working file changes; a recovery copy is kept.",
+            subtitle: tr("Only the working file changes; a recovery copy is kept."),
             danger: discard,
         };
         let response = pages::wide_review(
@@ -165,8 +166,8 @@ impl Rocket {
                         pages::callout(ui, AMBER(), error);
                     }
                     if list {
-                        pages::caption(ui, "Restore a file from a commit");
-                        ui.label("Repository-relative path");
+                        pages::caption(ui, tr("Restore a file from a commit"));
+                        ui.label(tr("Repository-relative path"));
                         let r = ui.add_enabled(
                             !s.running(),
                             TextEdit::singleline(&mut d.first)
@@ -174,17 +175,17 @@ impl Rocket {
                                 .desired_width(f32::INFINITY),
                         );
                         register(ui, widgets, "dialog-file-path", &r);
-                        ui.label("Commit, branch or tag");
+                        ui.label(tr("Commit, branch or tag"));
                         let r = ui.add_enabled(
                             !s.running(),
                             TextEdit::singleline(&mut s.revision)
-                                .hint_text("Commit, branch or tag")
+                                .hint_text(tr("Commit, branch or tag"))
                                 .desired_width(f32::INFINITY),
                         );
                         register(ui, widgets, "dialog-file-revision", &r);
                         let r = ui.add_enabled(
                             !s.running() && !d.first.is_empty(),
-                            Button::new("Review restore from commit"),
+                            Button::new(tr("Review restore from commit")),
                         );
                         register(ui, widgets, "dialog-file-review", &r);
                         if r.clicked() {
@@ -198,11 +199,11 @@ impl Rocket {
                             }
                         }
                         ui.add_space(6.0);
-                        pages::caption(ui, "Recovery copies · newest first");
+                        pages::caption(ui, tr("Recovery copies · newest first"));
                         if s.backups.is_empty() && !s.running() {
                             pages::note(
                                 ui,
-                                "No completed recovery copies in this working folder yet.",
+                                tr("No completed recovery copies in this working folder yet."),
                             );
                         }
                         let rows = ui
@@ -219,9 +220,9 @@ impl Rocket {
                                             let detail = format!(
                                                 "{} · {}",
                                                 if b.original_present() {
-                                                    "Restore saved contents"
+                                                    tr("Restore saved contents")
                                                 } else {
-                                                    "Return to absent file"
+                                                    tr("Return to absent file")
                                                 },
                                                 b.id()
                                             );
@@ -262,23 +263,23 @@ impl Rocket {
                             );
                         }
                     } else {
-                        pages::caption(ui, "What will happen");
+                        pages::caption(ui, tr("What will happen"));
                         pages::well(ui, |ui| {
                             pages::field(
                                 ui,
-                                "Working file",
+                                tr("Working file"),
                                 &s.path.as_ref().unwrap().display_lossy(),
                                 true,
                             );
                             if let Some(p) = &s.preview {
                                 if let Some(id) = p.commit() {
-                                    pages::field(ui, "Pinned commit", &id.to_string(), true);
+                                    pages::field(ui, tr("Pinned commit"), &id.to_string(), true);
                                 }
-                                pages::field(ui, "Result", p.conversion(), false);
+                                pages::field(ui, tr("Result"), conversion_label(p.conversion()), false);
                             }
                         });
                         if matches!(s.source, Some(FileEditSource::Commit(_))) {
-                            ui.label("Source revision");
+                            ui.label(tr("Source revision"));
                             let r = ui.add_enabled(
                                 !s.running() && !s.applying,
                                 TextEdit::singleline(&mut s.revision).desired_width(f32::INFINITY),
@@ -292,24 +293,24 @@ impl Rocket {
                         if let Some(p) = &s.preview {
                             if ui.available_width() > 570.0 {
                                 ui.columns(2, |cols| {
-                                    preview(&mut cols[0], "Current working file", p.before());
-                                    preview(&mut cols[1], "Reviewed result", p.after());
+                                    preview(&mut cols[0], tr("Current working file"), p.before());
+                                    preview(&mut cols[1], tr("Reviewed result"), p.after());
                                 });
                             } else {
-                                preview(ui, "Current working file", p.before());
-                                preview(ui, "Reviewed result", p.after());
+                                preview(ui, tr("Current working file"), p.before());
+                                preview(ui, tr("Reviewed result"), p.after());
                             }
                             if p.after().is_none() {
                                 pages::callout(
                                     ui,
                                     AMBER(),
-                                    "The file will leave the working folder. Its contents will remain in a recovery copy.",
+                                    tr("The file will leave the working folder. Its contents will remain in a recovery copy."),
                                 );
                             }
                         }
                     }
                     if s.running() {
-                        pages::waiting(ui, "Reading file, source and repository state…");
+                        pages::waiting(ui, tr("Reading file, source and repository state…"));
                     }
                 }
                 pages::Part::Footer if s.applying => {
@@ -319,9 +320,9 @@ impl Rocket {
                     if !list {
                         let ready = can_write && !s.running() && !s.applying && s.preview.is_some();
                         let r = if discard {
-                            pages::danger(ui, ready, "Create backup & apply")
+                            pages::danger(ui, ready, tr("Create backup & apply"))
                         } else {
-                            pages::primary(ui, ready, "Create backup & apply")
+                            pages::primary(ui, ready, tr("Create backup & apply"))
                         };
                         register(ui, widgets, "dialog-submit", &r);
                         apply = r.clicked();
@@ -329,16 +330,16 @@ impl Rocket {
                     let r = ui.add_enabled(
                         !s.running() && !s.applying,
                         Button::new(if list {
-                            "Refresh backups"
+                            tr("Refresh backups")
                         } else {
-                            "Review again"
+                            tr("Review again")
                         }),
                     );
                     register(ui, widgets, "dialog-preview-refresh", &r);
                     refresh |= r.clicked();
                     if !list {
                         let r = ui
-                            .add_enabled(!s.running() && !s.applying, Button::new("File backups"));
+                            .add_enabled(!s.running() && !s.applying, Button::new(tr("File backups")));
                         register(ui, widgets, "dialog-file-list", &r);
                         if r.clicked() {
                             s.path = None;
@@ -349,7 +350,7 @@ impl Rocket {
                     }
                     // Stop the running read; the dialog stays open.
                     if s.running() {
-                        let r = ui.button("Stop");
+                        let r = ui.button(tr("Stop"));
                         register(ui, widgets, "dialog-cancel", &r);
                         cancel = r.clicked();
                     }
@@ -372,7 +373,7 @@ impl Rocket {
             s.task = None;
             s.list_task = None;
             s.preview = None;
-            s.notice = Some("Preview cancelled. No working file was changed.".into());
+            s.notice = Some(tr("Preview cancelled. No working file was changed.").into());
         }
         self.dialog = if close { None } else { Some(d) };
         if cancel && self.write.is_some() {
@@ -396,15 +397,15 @@ impl Rocket {
 fn preview(ui: &mut Ui, title: &str, bytes: Option<&[u8]>) {
     pages::caption(ui, title);
     let Some(bytes) = bytes else {
-        ui.label(RichText::new("File absent").color(MUTED()));
+        ui.label(RichText::new(tr("File absent")).color(MUTED()));
         return;
     };
-    pages::note(ui, &format!("{} bytes", bytes.len()));
+    pages::note(ui, &trf!("{bytes} bytes", bytes = bytes.len()));
     pages::well(ui, |ui| {
         if bytes.contains(&0) || std::str::from_utf8(bytes).is_err() {
-            ui.label("Binary content · exact bytes will be used");
+            ui.label(tr("Binary content · exact bytes will be used"));
         } else if bytes.is_empty() {
-            ui.label("Empty file");
+            ui.label(tr("Empty file"));
         } else {
             let text = std::str::from_utf8(bytes).unwrap();
             ui.add(
@@ -415,7 +416,7 @@ fn preview(ui: &mut Ui, title: &str, bytes: Option<&[u8]>) {
                 pages::callout(
                     ui,
                     AMBER(),
-                    "Showing the first 1,800 characters; the whole file is used.",
+                    tr("Showing the first 1,800 characters; the whole file is used."),
                 );
             }
         }
@@ -437,5 +438,18 @@ fn register(
                 enabled: r.enabled(),
             },
         );
+    }
+}
+
+fn conversion_label(value: &str) -> &str {
+    match value {
+        "Exact recovery bytes" => tr("Exact recovery bytes"),
+        "Remove from working folder; preserve a recovery copy" => tr("Remove from working folder; preserve a recovery copy"),
+        "Restore executable permission" => tr("Restore executable permission"),
+        "Remove executable permission" => tr("Remove executable permission"),
+        "Git blob bytes (no working-tree filter)" => tr("Git blob bytes (no working-tree filter)"),
+        "Binary/existing CR bytes preserved" => tr("Binary/existing CR bytes preserved"),
+        "LF converted to CRLF for this working folder" => tr("LF converted to CRLF for this working folder"),
+        _ => value,
     }
 }

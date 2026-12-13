@@ -1,4 +1,5 @@
 //! The only bridge from widgets to Git. All calls run on backend tasks.
+use crate::i18n::{tr, trf, trn};
 use rocket_git::*;
 mod refresh;
 mod benchmark;
@@ -298,248 +299,245 @@ pub struct WholeConflictOutcome {
 }
 impl Outcome {
     fn lfs_lock(&mut self, report: LfsLockReport) {
-        let command = self.observe("Send lock operation", report.result).is_some();
+        let command = self.observe(tr("Send lock operation"), report.result).is_some();
         let local = self
-            .observe("Verify local file and staging", report.local)
+            .observe(tr("Verify local file and staging"), report.local)
             .is_some();
-        let observed = self.observe("Refresh server locks", report.observed);
+        let observed = self.observe(tr("Refresh server locks"), report.observed);
         let matches = self
-            .observe("Confirm server result", report.verified)
+            .observe(tr("Confirm server result"), report.verified)
             .is_some();
         self.lfs_locks = observed;
         self.command_succeeded = command && local && matches;
         self.recovery_pending = !self.command_succeeded;
         self.summary=match report.outcome {
-            LfsLockOutcome::NotStarted=>"LFS lock write was not started. Refresh and review the reported error.",
-            LfsLockOutcome::ConfirmedByHelper if self.command_succeeded=>"LFS lock operation completed; server state and local contents verified.",
-            LfsLockOutcome::ConfirmedByHelper=>"The helper confirmed the lock operation, but verification needs review. Refresh locks before retrying.",
-            LfsLockOutcome::Unknown=>"LFS lock request was interrupted or failed. Remote outcome is uncertain; refresh locks before retrying.",
+            LfsLockOutcome::NotStarted=>tr("LFS lock write was not started. Refresh and review the reported error."),
+            LfsLockOutcome::ConfirmedByHelper if self.command_succeeded=>tr("LFS lock operation completed; server state and local contents verified."),
+            LfsLockOutcome::ConfirmedByHelper=>tr("The helper confirmed the lock operation, but verification needs review. Refresh locks before retrying."),
+            LfsLockOutcome::Unknown=>tr("LFS lock request was interrupted or failed. Remote outcome is uncertain; refresh locks before retrying."),
         }.into();
-        self.details.push(format!("Remote outcome: {}. No automatic retry or rollback. Staging and commits are not changed by locking.",report.outcome.code()));
+        self.details.push(trf!("Remote outcome: {outcome}. No automatic retry or rollback. Staging and commits are not changed by locking.", outcome = report.outcome.code()));
         if command && !matches {
-            self.details.push("The refreshed lock list did not confirm the requested result, or could not be read.".into());
+            self.details.push(tr("The refreshed lock list did not confirm the requested result, or could not be read.").into());
         }
     }
     fn patch(&mut self, report: PatchReport, updates_modes: bool) {
         let command = self
-            .observe("Apply reviewed patch", report.result)
+            .observe(tr("Apply reviewed patch"), report.result)
             .is_some();
         let verified = self
-            .observe("Verify patch files", report.verification)
+            .observe(tr("Verify patch files"), report.verification)
             .is_some();
         self.command_succeeded = command && verified;
         self.recovery_pending = !verified || (!command && !report.changed.is_empty());
         self.summary = if command && verified {
-            format!(
-                "Updated and verified {} file(s); {}.",
-                report.changed.len(),
-                if updates_modes { "reviewed executable modes recorded in the index" } else { "staging unchanged" }
-            )
+            let staging = if updates_modes {
+                tr("reviewed executable modes recorded in the index")
+            } else {
+                tr("staging unchanged")
+            };
+            trf!("Updated and verified {count} file(s); {staging}.", count = report.changed.len(), staging)
         } else {
-            format!(
-                "Patch stopped after changing {} file(s). Review the result before retrying; recovery copies are retained.",
-                report.changed.len()
+            trf!(
+                "Patch stopped after changing {count} file(s). Review the result before retrying; recovery copies are retained.",
+                count = report.changed.len()
             )
         };
         for path in report.changed {
             self.details
-                .push(format!("Changed: {}", path.display_lossy()));
+                .push(trf!("Changed: {path}", path = path.display_lossy()));
         }
         for path in report.recovery {
             self.details
-                .push(format!("Recovery copies: {}", path.display()));
+                .push(trf!("Recovery copies: {path}", path = path.display()));
         }
         if updates_modes {
-            self.details.push("Mode publication preserves existing staged blobs; new executable files are staged. The original index is retained with the recovery copies.".into());
+            self.details.push(tr("Mode publication preserves existing staged blobs; new executable files are staged. The original index is retained with the recovery copies.").into());
         }
-        self.details.push("Use Repository → History & Recovery → File Backups & Restore to recover completed copies. Interrupted preparations remain on disk for inspection.".into());
-        self.observe("Refresh changes", report.status);
+        self.details.push(tr("Use Repository → History & Recovery → File Backups & Restore to recover completed copies. Interrupted preparations remain on disk for inspection.").into());
+        self.observe(tr("Refresh changes"), report.status);
     }
     fn file_edit(&mut self, report: FileEditReport) {
         let command = self
-            .observe("Apply file operation", report.result)
+            .observe(tr("Apply file operation"), report.result)
             .is_some();
         let verified = self
-            .observe("Verify working file", report.verification)
+            .observe(tr("Verify working file"), report.verification)
             .is_some();
         self.command_succeeded = command && report.applied;
         self.recovery_pending = !verified || (report.applied && !command);
         self.summary = if command && report.applied && verified {
-            "Working file updated and verified; staging unchanged."
+            tr("Working file updated and verified; staging unchanged.")
         } else if report.applied {
-            "File operation changed the path but needs review; recovery copies retained."
+            tr("File operation changed the path but needs review; recovery copies retained.")
         } else {
-            "File operation did not complete. Inspect the current file before retrying."
+            tr("File operation did not complete. Inspect the current file before retrying.")
         }
         .into();
         if let Some(directory) = report.recovery_directory {
-            self.details.push(format!("Recovery copies: {}. Open Repository → History & Recovery → File Backups & Restore to recover a completed copy. Incomplete preparations remain on disk for inspection.",directory.display()));
+            self.details.push(trf!("Recovery copies: {path}. Open Repository → History & Recovery → File Backups & Restore to recover a completed copy. Incomplete preparations remain on disk for inspection.", path = directory.display()));
         }
-        self.observe("Refresh changes", report.status);
+        self.observe(tr("Refresh changes"), report.status);
     }
     fn worktree(&mut self, report: WorktreeWriteReport) {
         self.command(report.command);
         self.details
-            .push(format!("Reviewed folder: {}", report.destination.display()));
+            .push(trf!("Reviewed folder: {path}", path = report.destination.display()));
         if let Some(f) = report.failure {
             self.details
                 .insert(0, format!("[{}] {}", f.code(), f.guidance()));
         }
-        if let Some(entries) = self.observe("Observe worktrees", report.observed) {
+        if let Some(entries) = self.observe(tr("Observe worktrees"), report.observed) {
             let present = entries.iter().any(|e| e.path == report.destination);
-            self.details.push(format!(
-                "Reviewed folder registration: {}. Folder currently {}.",
-                if present { "present" } else { "absent" },
-                if report.destination.exists() {
-                    "exists"
-                } else {
-                    "absent"
-                }
+            self.details.push(trf!(
+                "Reviewed folder registration: {registration}. Folder currently {state}.",
+                registration = if present { tr("present") } else { tr("absent") },
+                state = if report.destination.exists() { tr("exists") } else { tr("absent") }
             ));
         }
         let verified = self
-            .observe("Verify worktree result", report.verification)
+            .observe(tr("Verify worktree result"), report.verification)
             .is_some();
         if let Some(path) = report.retained_workspace {
-            self.details.push(format!("Retained preparation folder: {}. Inspect it and the worktree registration with Git; its checkout may already have moved to the reviewed folder. No recursive cleanup or retry was attempted.",path.display()));
+            self.details.push(trf!("Retained preparation folder: {path}. Inspect it and the worktree registration with Git; its checkout may already have moved to the reviewed folder. No recursive cleanup or retry was attempted.", path = path.display()));
             self.retained_workspace = Some(path);
         }
         if let Some(reference) = report.recovery_reference {
-            self.details.push(format!("Committed tip retained at {reference}. This is not a backup of uncommitted files. The original branch is not deleted."));
+            self.details.push(trf!("Committed tip retained at {reference}. This is not a backup of uncommitted files. The original branch is not deleted.", reference));
         }
         if let Some(path) = report.retained_metadata {
-            self.details.push(format!("The working folder is gone, but Git metadata remains at {}. Inspect it with Git before retrying; Rocket did not delete this metadata itself.", path.display()));
+            self.details.push(trf!("The working folder is gone, but Git metadata remains at {path}. Inspect it with Git before retrying; Rocket did not delete this metadata itself.", path = path.display()));
         }
         if let Some(path) = report.metadata_backup {
-            self.details.push(format!("Retained Git metadata: {}. Inspect this recovery data and the current registration before retrying. It is not a backup of working files, and is never restored automatically.", path.display()));
+            self.details.push(trf!("Retained Git metadata: {path}. Inspect this recovery data and the current registration before retrying. It is not a backup of working files, and is never restored automatically.", path = path.display()));
         }
         if self.command_succeeded && verified {
-            self.summary = "Worktree operation completed and verified.".into();
+            self.summary = tr("Worktree operation completed and verified.").into();
         } else {
             self.recovery_pending = true;
             self.summary =
-                "Worktree operation needs review. Inspect the observed folder before retrying."
+                tr("Worktree operation needs review. Inspect the observed folder before retrying.")
                     .into();
             if verified {
-                self.details.push("The observed worktree already matches the reviewed result, although completion was interrupted. Do not repeat it blindly.".into());
+                self.details.push(tr("The observed worktree already matches the reviewed result, although completion was interrupted. Do not repeat it blindly.").into());
             }
         }
     }
     fn lfs(&mut self, report: LfsWriteReport, action: &LfsAction) {
-        let completed = self.observe("Apply LFS operation", report.result).is_some();
+        let completed = self.observe(tr("Apply LFS operation"), report.result).is_some();
         let verified = self
-            .observe("Verify LFS result", report.verification)
+            .observe(tr("Verify LFS result"), report.verification)
             .is_some();
-        self.observe("Refresh LFS", report.observed);
+        self.observe(tr("Refresh LFS"), report.observed);
         self.command_succeeded = completed && verified;
         self.recovery_pending = !completed || !verified;
-        self.summary = if completed && verified { "LFS operation completed and verified; staging unchanged." } else { "LFS operation needs review. Inspect the refreshed state before retrying; cancellation is not rollback." }.into();
+        self.summary = if completed && verified { tr("LFS operation completed and verified; staging unchanged.") } else { tr("LFS operation needs review. Inspect the refreshed state before retrying; cancellation is not rollback.") }.into();
         if let Some(upload) = report.upload_outcome {
             self.summary = match upload {
-                LfsUploadOutcome::NotStarted => "LFS upload was not started. Review the reported error before retrying.",
-                LfsUploadOutcome::ConfirmedByHelper if verified => "The LFS helper confirmed the reviewed objects are available remotely; repository state is unchanged.",
-                LfsUploadOutcome::ConfirmedByHelper => "The LFS helper confirmed the upload, but local verification needs review.",
-                LfsUploadOutcome::Unknown => "LFS upload was interrupted or failed. Remote availability is uncertain; some objects may already have arrived.",
+                LfsUploadOutcome::NotStarted => tr("LFS upload was not started. Review the reported error before retrying."),
+                LfsUploadOutcome::ConfirmedByHelper if verified => tr("The LFS helper confirmed the reviewed objects are available remotely; repository state is unchanged."),
+                LfsUploadOutcome::ConfirmedByHelper => tr("The LFS helper confirmed the upload, but local verification needs review."),
+                LfsUploadOutcome::Unknown => tr("LFS upload was interrupted or failed. Remote availability is uncertain; some objects may already have arrived."),
             }.into();
-            self.details.push(format!("Upload outcome: {}. Git branches were not published. Publish the branch separately; an upload covers only the reviewed commit's file tree, not older history.", upload.code()));
+            self.details.push(trf!("Upload outcome: {outcome}. Git branches were not published. Publish the branch separately; an upload covers only the reviewed commit's file tree, not older history.", outcome = upload.code()));
             return;
         }
         let phase = if matches!(action, LfsAction::Track { .. } | LfsAction::Untrack { .. }) {
             match report.completed_steps {
                 0 => {
-                    "Attributes were not moved or published. Any prepared recovery data is retained."
+                    tr("Attributes were not moved or published. Any prepared recovery data is retained.")
                 }
                 1 => {
-                    "Original attributes retained in recovery; replacement was not published. Inspect .gitattributes before retrying."
+                    tr("Original attributes retained in recovery; replacement was not published. Inspect .gitattributes before retrying.")
                 }
                 _ => {
-                    "Root .gitattributes saved. Stage it and intended file conversions separately; existing pointers and history were not converted."
+                    tr("Root .gitattributes saved. Stage it and intended file conversions separately; existing pointers and history were not converted.")
                 }
             }
         } else if matches!(action, LfsAction::Checkout(_)) {
             match report.completed_steps {
-                0 => "Working file was not moved; no prepared content was published.",
-                1 => "Original pointer retained; prepared contents have not been published.",
-                _ => "Contents published; the original pointer is retained for recovery.",
+                0 => tr("Working file was not moved; no prepared content was published."),
+                1 => tr("Original pointer retained; prepared contents have not been published."),
+                _ => tr("Contents published; the original pointer is retained for recovery."),
             }
         } else if report.completed_steps > 0 {
-            "Download finished. Review verification and refresh results below."
+            tr("Download finished. Review verification and refresh results below.")
         } else {
-            "Download did not complete; any partial cache data is retained."
+            tr("Download did not complete; any partial cache data is retained.")
         };
         self.details.push(phase.into());
         if let Some(path) = report.recovery_directory {
-            self.details.push(format!(
-                "Recovery data: {}. Read RECOVERY.md before restoring anything.",
-                path.display()
+            self.details.push(trf!(
+                "Recovery data: {path}. Read RECOVERY.md before restoring anything.",
+                path = path.display()
             ));
             self.retained_workspace = Some(path);
         }
     }
     fn submodule(&mut self, report: SubmoduleWriteReport) {
         let completed = self
-            .observe("Run submodule checkout", report.result)
+            .observe(tr("Run submodule checkout"), report.result)
             .is_some();
         let verified = self
-            .observe("Verify submodule checkout", report.verification)
+            .observe(tr("Verify submodule checkout"), report.verification)
             .is_some();
-        self.observe("Refresh submodules", report.observed);
+        self.observe(tr("Refresh submodules"), report.observed);
         self.command_succeeded = completed && verified;
         self.recovery_pending = !self.command_succeeded;
-        self.summary = if self.command_succeeded { "Submodule checkout completed and verified; parent staging unchanged." } else { "Submodule operation needs review. Inspect the refreshed checkout before retrying; cancellation is not rollback." }.into();
+        self.summary = if self.command_succeeded { tr("Submodule checkout completed and verified; parent staging unchanged.") } else { tr("Submodule operation needs review. Inspect the refreshed checkout before retrying; cancellation is not rollback.") }.into();
         if let Some(reference) = report.recovery_reference {
-            self.details.push(format!(
-                "Previous submodule commit retained at {reference} inside the submodule."
+            self.details.push(trf!(
+                "Previous submodule commit retained at {reference} inside the submodule.", reference
             ));
         }
         if let Some(path) = report.retained_directory {
-            self.details.push(format!("Preparation data retained at {}. Existing files were not replaced; no automatic cleanup was performed.",path.display()));
+            self.details.push(trf!("Preparation data retained at {path}. Existing files were not replaced; no automatic cleanup was performed.", path = path.display()));
         }
     }
     fn submodule_action(&mut self, report: SubmoduleActionReport) {
         let completed = self
-            .observe("Apply submodule action", report.result)
+            .observe(tr("Apply submodule action"), report.result)
             .is_some();
         // A stopped command is not expected to match the intended final state.
         // Keep its actual error prominent instead of adding a redundant mismatch.
         let verified = completed
             && self
-                .observe("Verify submodule action", report.verification)
+                .observe(tr("Verify submodule action"), report.verification)
                 .is_some();
-        self.observe("Refresh submodules", report.observed);
+        self.observe(tr("Refresh submodules"), report.observed);
         self.command_succeeded = completed && verified;
         self.recovery_pending = !self.command_succeeded;
         self.summary = if self.command_succeeded {
-            "Submodule action completed and verified."
+            tr("Submodule action completed and verified.")
         } else if report.completed_steps.is_empty() {
-            "Submodule action stopped before publication was confirmed. Check the error and retained preparation before retrying."
+            tr("Submodule action stopped before publication was confirmed. Check the error and retained preparation before retrying.")
         } else {
-            "Submodule action needs review after completed steps. Inspect the refreshed state and recovery data; cancellation is not rollback."
+            tr("Submodule action needs review after completed steps. Inspect the refreshed state and recovery data; cancellation is not rollback.")
         }.into();
         if !report.completed_steps.is_empty() {
             self.details
-                .push(format!("Completed: {}.", report.completed_steps.join(", ")));
+                .push(trf!("Completed: {steps}.", steps = report.completed_steps.join(", ")));
         }
         if let Some(path) = report.recovery_directory {
-            self.details.push(format!("Recovery data: {}. Read RECOVERY.md (and MOVE-RECOVERY.md for moves) and compare newer edits before restoring anything. Removal retains the checkout here; no automatic cleanup runs.", path.display()));
+            self.details.push(trf!("Recovery data: {path}. Read RECOVERY.md (and MOVE-RECOVERY.md for moves) and compare newer edits before restoring anything. Removal retains the checkout here; no automatic cleanup runs.", path = path.display()));
         }
     }
     pub(crate) fn tag(&mut self, report: TagWriteReport) {
         self.command(report.result);
-        if let Some(observed) = self.observe("Observe local tag", report.observed) {
+        if let Some(observed) = self.observe(tr("Observe local tag"), report.observed) {
             self.details.push(match observed {
-                Some(tag) => format!(
-                    "Observed local tag object: {} ({})",
-                    tag.id, tag.object_type
+                Some(tag) => trf!(
+                    "Observed local tag object: {id} ({kind})",
+                    id = tag.id, kind = tag.object_type
                 ),
-                None => "Observed local tag: absent.".into(),
+                None => tr("Observed local tag: absent.").into(),
             });
         }
         let verified = self
-            .observe("Verify tag result", report.verification)
+            .observe(tr("Verify tag result"), report.verification)
             .is_some();
         if let Some(reference) = report.recovery_reference {
-            self.details.push(format!("Exact deleted object retained at {reference}. Recover it with Git update-ref using this object; creating a new annotated tag would not preserve the original annotation/signature."));
+            self.details.push(trf!("Exact deleted object retained at {reference}. Recover it with Git update-ref using this object; creating a new annotated tag would not preserve the original annotation/signature.", reference));
         }
         if let Some(failure) = report.failure {
             self.details
@@ -547,36 +545,36 @@ impl Outcome {
         }
         if self.command_succeeded && verified {
             self.summary =
-                "Local tag operation completed and verified; remote tags unchanged.".into();
+                tr("Local tag operation completed and verified; remote tags unchanged.").into();
         } else {
             self.summary =
-                "Tag operation needs review. Inspect the observed result before retrying.".into();
+                tr("Tag operation needs review. Inspect the observed result before retrying.").into();
             self.recovery_pending = true;
             if verified {
-                self.details.push("The tag already matches the reviewed result, although Git did not confirm completion. Do not repeat the operation blindly.".into());
+                self.details.push(tr("The tag already matches the reviewed result, although Git did not confirm completion. Do not repeat the operation blindly.").into());
             }
         }
     }
     fn atomic_push(&mut self, report: AtomicPushReport, p: &AtomicPushPreview) {
         self.command(report.result);
-        let observed = self.observe("Observe remote branches", report.observed);
+        let observed = self.observe(tr("Observe remote branches"), report.observed);
         let verified = self
-            .observe("Verify atomic result", report.verification)
+            .observe(tr("Verify atomic result"), report.verification)
             .is_some();
         self.command_succeeded &= verified && !report.error_diagnostics;
-        self.summary=if self.command_succeeded{"Atomic push completed and all selected tips verified."}else{match report.remote_state{AtomicPushRemoteState::Published=>"Every remote tip matches the review, but Git did not confirm completion. Do not retry blindly.",AtomicPushRemoteState::Unchanged=>"Selected remote branches are unchanged; this transaction was not published.",AtomicPushRemoteState::Different=>"The remote differs from the reviewed or requested state. Inspect every branch before retrying.",AtomicPushRemoteState::Unknown=>"Remote outcome is unknown. Inspect the destination before retrying."}}.into();
+        self.summary=if self.command_succeeded{tr("Atomic push completed and all selected tips verified.")}else{match report.remote_state{AtomicPushRemoteState::Published=>tr("Every remote tip matches the review, but Git did not confirm completion. Do not retry blindly."),AtomicPushRemoteState::Unchanged=>tr("Selected remote branches are unchanged; this transaction was not published."),AtomicPushRemoteState::Different=>tr("The remote differs from the reviewed or requested state. Inspect every branch before retrying."),AtomicPushRemoteState::Unknown=>tr("Remote outcome is unknown. Inspect the destination before retrying.")}}.into();
         if let Some(ids) = observed {
             for (e, id) in p.entries().iter().zip(ids) {
                 self.details.push(format!(
                     "{}: {}",
                     String::from_utf8_lossy(&e.selection.remote_branch),
-                    id.map_or("absent".into(), |id| id.to_string())
+                    id.map_or(tr("absent").into(), |id| id.to_string())
                 ));
             }
         }
         if report.error_diagnostics {
             self.details
-                .push("Git reported additional errors; inspect the local output.".into())
+                .push(tr("Git reported additional errors; inspect the local output.").into())
         }
     }
     fn ignore(&mut self, report: IgnoreReport) {
@@ -584,77 +582,77 @@ impl Outcome {
             stdout: vec![],
             stderr: vec![],
         }));
-        self.observe("Refresh ignored files", report.status);
+        self.observe(tr("Refresh ignored files"), report.status);
         if let Some(path) = report.recovery {
             self.details
-                .push(format!("Recovery copies: {}", path.display()));
+                .push(trf!("Recovery copies: {path}", path = path.display()));
         }
-        self.summary=if self.command_succeeded{".gitignore saved and verified. Nothing was staged or untracked."}else if report.published{"The file was published, but verification needs review. Inspect current rules and recovery copies."}else if report.restored{"Save interrupted. The original rules were restored."}else{"Save did not complete. Inspect current rules and any recovery copies before retrying."}.into();
+        self.summary=if self.command_succeeded{tr(".gitignore saved and verified. Nothing was staged or untracked.")}else if report.published{tr("The file was published, but verification needs review. Inspect current rules and recovery copies.")}else if report.restored{tr("Save interrupted. The original rules were restored.")}else{tr("Save did not complete. Inspect current rules and any recovery copies before retrying.")}.into();
     }
 
     fn force_push(&mut self, report: ForcePushReport, preview: &ForcePushPreview) {
         self.command(report.result);
-        let observed = self.observe("Observe remote branch", report.observed);
+        let observed = self.observe(tr("Observe remote branch"), report.observed);
         let verified = self
-            .observe("Verify remote branch", report.verification)
+            .observe(tr("Verify remote branch"), report.verification)
             .is_some();
         self.command_succeeded &= verified && !report.error_diagnostics;
         self.summary = match &observed {
-            Some(Some(id)) if id == preview.source() && self.command_succeeded => "Force-with-lease push completed and verified.",
-            Some(Some(id)) if id == preview.source() => "The remote already matches the reviewed replacement, but completion needs inspection. Do not repeat this push blindly.",
-            Some(Some(id)) if id == preview.expected() => "The remote still matches the reviewed original tip. This update is not confirmed.",
-            Some(Some(_)) => "The remote branch has a different tip. Inspect the latest history and prepare a new review.",
-            Some(None) => "The remote branch is now absent. Inspect the remote before taking another action.",
-            None => "Remote state is unknown. Inspect the destination before retrying; an interrupted push may already have changed it.",
+            Some(Some(id)) if id == preview.source() && self.command_succeeded => tr("Force-with-lease push completed and verified."),
+            Some(Some(id)) if id == preview.source() => tr("The remote already matches the reviewed replacement, but completion needs inspection. Do not repeat this push blindly."),
+            Some(Some(id)) if id == preview.expected() => tr("The remote still matches the reviewed original tip. This update is not confirmed."),
+            Some(Some(_)) => tr("The remote branch has a different tip. Inspect the latest history and prepare a new review."),
+            Some(None) => tr("The remote branch is now absent. Inspect the remote before taking another action."),
+            None => tr("Remote state is unknown. Inspect the destination before retrying; an interrupted push may already have changed it."),
         }.into();
         if let Some(Some(id)) = observed {
-            self.details.push(format!("Observed remote tip: {id}."));
+            self.details.push(trf!("Observed remote tip: {id}.", id));
         }
         if report.error_diagnostics {
             self.details
-                .push("Git also reported an error; inspect the optional local Git output.".into());
+                .push(tr("Git also reported an error; inspect the optional local Git output.").into());
         }
     }
     pub(crate) fn remote_tag(&mut self, report: RemoteTagWriteReport) {
         self.command(report.result);
-        match self.observe("Observe remote tag", report.observed) {
+        match self.observe(tr("Observe remote tag"), report.observed) {
             Some(Some(id)) => self
                 .details
-                .push(format!("Observed remote tag object: {id}.")),
-            Some(None) => self.details.push("Observed remote tag: absent.".into()),
+                .push(trf!("Observed remote tag object: {id}.", id)),
+            Some(None) => self.details.push(tr("Observed remote tag: absent.").into()),
             None => self
                 .details
-                .push("Remote state is unknown. Refresh before deciding whether to retry.".into()),
+                .push(tr("Remote state is unknown. Refresh before deciding whether to retry.").into()),
         }
         let verified = self
-            .observe("Verify remote tag", report.verification)
+            .observe(tr("Verify remote tag"), report.verification)
             .is_some();
         self.command_succeeded &= verified && !report.error_diagnostics;
         self.recovery_pending = !self.command_succeeded;
         self.summary = if self.command_succeeded {
-            "Remote tag change completed and verified."
+            tr("Remote tag change completed and verified.")
         } else if verified {
-            "The remote already matches the reviewed result, but completion needs inspection. Do not repeat the operation blindly."
+            tr("The remote already matches the reviewed result, but completion needs inspection. Do not repeat the operation blindly.")
         } else {
-            "Remote tag change was not confirmed. Inspect the observed state and errors before retrying."
+            tr("Remote tag change was not confirmed. Inspect the observed state and errors before retrying.")
         }.into();
         if report.error_diagnostics {
             self.details
-                .push("Git also reported an error; inspect the optional local Git output.".into());
+                .push(tr("Git also reported an error; inspect the optional local Git output.").into());
         }
     }
     fn conflict(&mut self, report: ConflictSaveReport, stage_requested: bool) {
-        self.command_succeeded = self.observe("Save resolution", report.result).is_some();
+        self.command_succeeded = self.observe(tr("Save resolution"), report.result).is_some();
         self.summary = if report.staged {
-            "Resolution saved and staged; no commit created"
+            tr("Resolution saved and staged; no commit created")
         } else if report.saved && self.command_succeeded {
-            "File saved; conflict remains unstaged"
+            tr("File saved; conflict remains unstaged")
         } else if report.saved && stage_requested {
-            "File saved; staging not confirmed. Review refreshed Changes before retrying"
+            tr("File saved; staging not confirmed. Review refreshed Changes before retrying")
         } else if report.saved {
-            "File replacement completed but verification failed; inspect the working file and recovery copies"
+            tr("File replacement completed but verification failed; inspect the working file and recovery copies")
         } else {
-            "Conflict save not completed; draft retained"
+            tr("Conflict save not completed; draft retained")
         }
         .into();
         self.conflict = Some(ConflictOutcome {
@@ -663,34 +661,34 @@ impl Outcome {
             preview: report.preview.map(Arc::new),
         });
         if let Some(directory) = report.recovery_directory {
-            self.details.push(format!("Recovery copies retained at {}. If publication failed, inspect the working file and these copies before retrying; a failed replacement may have moved the original.", directory.display()));
+            self.details.push(trf!("Recovery copies retained at {path}. If publication failed, inspect the working file and these copies before retrying; a failed replacement may have moved the original.", path = directory.display()));
         }
-        self.observe("Refresh changes", report.status);
-        self.observe("Refresh operation", report.state);
+        self.observe(tr("Refresh changes"), report.status);
+        self.observe(tr("Refresh operation"), report.state);
     }
     fn whole_conflict(&mut self, report: WholeConflictReport, keep: ConflictKeep) {
-        self.command_succeeded = self.observe("Keep version", report.result).is_some();
+        self.command_succeeded = self.observe(tr("Keep version"), report.result).is_some();
         let side = match keep {
-            ConflictKeep::Ours => "ours",
-            ConflictKeep::Theirs => "theirs",
-            ConflictKeep::Deletion => "the deletion",
+            ConflictKeep::Ours => tr("ours"),
+            ConflictKeep::Theirs => tr("theirs"),
+            ConflictKeep::Deletion => tr("the deletion"),
         };
         self.summary = match (report.staged, report.file_change) {
             (true, Some(WholeFileChange::Replaced)) => {
-                format!("Kept {side}: working file replaced and staged; no commit created")
+                trf!("Kept {side}: working file replaced and staged; no commit created", side)
             }
             (true, Some(WholeFileChange::Created)) => {
-                format!("Kept {side}: working file created and staged; no commit created")
+                trf!("Kept {side}: working file created and staged; no commit created", side)
             }
-            (true, Some(WholeFileChange::Removed)) => "Kept the deletion: working file moved to recovery and the deletion staged; no commit created".into(),
+            (true, Some(WholeFileChange::Removed)) => tr("Kept the deletion: working file moved to recovery and the deletion staged; no commit created").into(),
             (true, None) if keep == ConflictKeep::Deletion => {
-                "Kept the deletion: staged; no working path was removed".into()
+                tr("Kept the deletion: staged; no working path was removed").into()
             }
             (true, None) => {
-                format!("Kept {side}: reviewed index entry staged; working contents left unchanged")
+                trf!("Kept {side}: reviewed index entry staged; working contents left unchanged", side)
             }
-            (false, Some(_)) => "Working file changed; staging not confirmed. Review refreshed Changes before retrying".into(),
-            (false, None) => "Whole-file resolution not completed; nothing was staged".into(),
+            (false, Some(_)) => tr("Working file changed; staging not confirmed. Review refreshed Changes before retrying").into(),
+            (false, None) => tr("Whole-file resolution not completed; nothing was staged").into(),
         };
         self.whole_conflict = Some(WholeConflictOutcome {
             keep,
@@ -698,17 +696,17 @@ impl Outcome {
             staged: report.staged,
         });
         if let Some(directory) = report.recovery_directory {
-            self.details.push(format!("Recovery copies retained at {}. Check the resolution, then remove only copies you no longer need. If publication failed, inspect the working file and these copies before retrying.", directory.display()));
+            self.details.push(trf!("Recovery copies retained at {path}. Check the resolution, then remove only copies you no longer need. If publication failed, inspect the working file and these copies before retrying.", path = directory.display()));
         }
-        self.observe("Refresh changes", report.status);
-        self.observe("Refresh operation", report.state);
+        self.observe(tr("Refresh changes"), report.status);
+        self.observe(tr("Refresh operation"), report.state);
     }
     pub(crate) fn observe<T>(&mut self, phase: &str, result: Result<T>) -> Option<T> {
         match result {
             Ok(value) => Some(value),
             Err(error) => {
                 if let Error::SecretProtection(failure) = &error {
-                    self.summary = failure.summary();
+                    self.summary = secret_protection_summary(failure);
                 }
                 self.details
                     .push(format!("{phase}: {}", user_error(&error)));
@@ -724,7 +722,7 @@ impl Outcome {
         }
     }
     fn command(&mut self, result: Result<WriteOutput>) {
-        if let Some(output) = self.observe("Command", result) {
+        if let Some(output) = self.observe(tr("Command"), result) {
             self.command_succeeded = true;
             self.keep_output(output);
         }
@@ -737,11 +735,11 @@ impl Outcome {
     }
     fn write(&mut self, report: WriteReport) {
         self.command(report.result);
-        self.observe("Refresh changes", report.status);
+        self.observe(tr("Refresh changes"), report.status);
     }
     pub(crate) fn branch(&mut self, report: BranchWriteReport) {
         self.write(report.write);
-        self.observe("Refresh branches", report.branches);
+        self.observe(tr("Refresh branches"), report.branches);
     }
     fn stash(&mut self, report: StashWriteReport) {
         if report.write.operation == WriteOperation::ApplyStash
@@ -752,20 +750,20 @@ impl Outcome {
                 .is_ok_and(|s| s.entries.iter().any(|e| e.kind == EntryKind::Unmerged))
         {
             self.recovery_pending = true;
-            self.summary = "Stash apply left conflicts; saved stash retained".into();
-            self.details.push("Review Changes, resolve conflicts, and stage the resolved files. There is no stash abort operation. The saved stash remains available; do not apply it again over unresolved changes.".into());
+            self.summary = tr("Stash apply left conflicts; saved stash retained").into();
+            self.details.push(tr("Review Changes, resolve conflicts, and stage the resolved files. There is no stash abort operation. The saved stash remains available; do not apply it again over unresolved changes.").into());
         } else if report.write.result.is_err() {
-            self.details.push("Inspect the refreshed changes and stash list before retrying. Applying a stash never removes its saved entry.".into());
+            self.details.push(tr("Inspect the refreshed changes and stash list before retrying. Applying a stash never removes its saved entry.").into());
         }
         self.write(report.write);
-        self.observe("Refresh stashes", report.stashes);
+        self.observe(tr("Refresh stashes"), report.stashes);
     }
     fn remote(&mut self, report: RemoteWriteReport) {
         self.command(report.result);
-        self.observe("Refresh remotes", report.remotes);
-        self.observe("Refresh branches", report.branches);
+        self.observe(tr("Refresh remotes"), report.remotes);
+        self.observe(tr("Refresh branches"), report.branches);
         if let Some(status) = report.status {
-            self.observe("Refresh changes", status);
+            self.observe(tr("Refresh changes"), status);
         }
     }
     pub(crate) fn merge(&mut self, report: MergeWriteReport) {
@@ -778,22 +776,22 @@ impl Outcome {
                 .push(format!("[{}] {}", failure.code(), failure.guidance()));
         }
         if report.failure == Some(MergeFailure::AlreadyCommitted) {
-            self.summary = "Merge commit exists; clear the leftover merge state in Changes. HEAD and local files will be kept.".into();
+            self.summary = tr("Merge commit exists; clear the leftover merge state in Changes. HEAD and local files will be kept.").into();
         } else if report.failure == Some(MergeFailure::Conflicts) {
             self.summary =
-                "Merge paused with conflicts; resolve in Changes, then Continue or Abort.".into();
+                tr("Merge paused with conflicts; resolve in Changes, then Continue or Abort.").into();
         } else if unfinished {
             self.summary =
-                "Merge is unfinished. Review Changes and Continue or Abort; do not start it again."
+                tr("Merge is unfinished. Review Changes and Continue or Abort; do not start it again.")
                     .into();
         } else if unreadable {
-            self.summary = "Merge outcome needs review because repository refresh was incomplete. Refresh before another operation.".into();
+            self.summary = tr("Merge outcome needs review because repository refresh was incomplete. Refresh before another operation.").into();
         } else if report.write.result.is_err() {
-            self.details.push("The attempted operation may have changed files or HEAD. Inspect the refreshed state before retrying; cancellation is not rollback.".into());
+            self.details.push(tr("The attempted operation may have changed files or HEAD. Inspect the refreshed state before retrying; cancellation is not rollback.").into());
         }
         self.write(report.write);
-        self.observe("Refresh operation", report.state);
-        self.observe("Refresh branches", report.branches);
+        self.observe(tr("Refresh operation"), report.state);
+        self.observe(tr("Refresh branches"), report.branches);
     }
     /// What `--update-refs` did to the other branches, from the refreshed branch list.
     fn update_refs(&mut self, preview: &RebasePreview, report: &RebaseWriteReport) {
@@ -811,29 +809,29 @@ impl Outcome {
                 .find(|b| b.reference == dependent.reference)
                 .map(|b| &b.target);
             self.details.push(match (&dependent.checked_out_at, now) {
-                (Some(path), _) => format!(
-                    "{name} stays at {}: it is checked out in {}.",
-                    &dependent.target.as_str()[..9],
-                    crate::views::display_path(path)
+                (Some(path), _) => trf!(
+                    "{name} stays at {id}: it is checked out in {path}.",
+                    name, id = &dependent.target.as_str()[..9],
+                    path = crate::views::display_path(path)
                 ),
                 (None, _) if !finished => {
-                    format!("{name} moves when the rebase finishes (--update-refs).")
+                    trf!("{name} moves when the rebase finishes (--update-refs).", name)
                 }
-                (None, Some(now)) if *now != dependent.target => format!(
-                    "{name} moved with the rebase: {} → {}.",
-                    &dependent.target.as_str()[..9],
-                    &now.as_str()[..9]
+                (None, Some(now)) if *now != dependent.target => trf!(
+                    "{name} moved with the rebase: {from} → {to}.",
+                    name, from = &dependent.target.as_str()[..9],
+                    to = &now.as_str()[..9]
                 ),
                 (None, Some(_)) => {
-                    format!("{name} did not move; it still points at its old commit.")
+                    trf!("{name} did not move; it still points at its old commit.", name)
                 }
-                (None, None) => format!("{name} no longer exists."),
+                (None, None) => trf!("{name} no longer exists.", name),
             });
         }
     }
     fn rebase(&mut self, report: RebaseWriteReport) {
         self.recovery_pending = report.state.as_ref().is_ok_and(|s| s.rebase);
-        let paused = paused_summary("commit", &report);
+        let paused = paused_summary(tr("commit"), &report);
         let branch_moved = report.failure == Some(RebaseFailure::RecoveryBranchMoved);
         // Git waiting for you, as opposed to a step that failed where it stood.
         let waiting = report.stop.is_some()
@@ -845,36 +843,36 @@ impl Outcome {
             self.details
                 .push(format!("[{}] {}", failure.code(), failure.guidance()));
         }
-        self.details.push(format!(
-            "Original branch tip retained at {}. This is a local operation; nothing was pushed.",
-            report.recovery_reference
+        self.details.push(trf!(
+            "Original branch tip retained at {reference}. This is a local operation; nothing was pushed.",
+            reference = report.recovery_reference
         ));
         self.write(report.write);
-        self.observe("Refresh operation", report.state);
-        self.observe("Refresh branches", report.branches);
-        self.observe("Clean saved rebase plan", report.journal_cleanup);
+        self.observe(tr("Refresh operation"), report.state);
+        self.observe(tr("Refresh branches"), report.branches);
+        self.observe(tr("Clean saved rebase plan"), report.journal_cleanup);
         if branch_moved {
             self.summary =
-                "Rebase branch changed; inspect history and finish recovery with Git.".into();
+                tr("Rebase branch changed; inspect history and finish recovery with Git.").into();
         } else if let Some(stop) = &report.stop {
             self.summary = match stop {
-                RebaseStop::Edit(commit) => format!(
-                    "Stopped to edit {}: stage changes and Continue to amend them into it, or Continue unchanged.",
-                    &commit.as_str()[..9]
+                RebaseStop::Edit(commit) => trf!(
+                    "Stopped to edit {id}: stage changes and Continue to amend them into it, or Continue unchanged.",
+                    id = &commit.as_str()[..9]
                 ),
                 RebaseStop::Break => {
-                    "Stopped at a planned break. Inspect the result, then Continue the plan.".into()
+                    tr("Stopped at a planned break. Inspect the result, then Continue the plan.").into()
                 }
                 RebaseStop::Command(_) => {
-                    "Stopped after a planned command that failed or left changes. Review Changes, then Continue, Skip or Abort.".into()
+                    tr("Stopped after a planned command that failed or left changes. Review Changes, then Continue, Skip or Abort.").into()
                 }
             };
         } else if self.recovery_pending && waiting {
             self.summary = paused;
         } else if self.recovery_pending {
-            self.summary = "Rebase remains in progress. Review Changes and recovery options.".into();
+            self.summary = tr("Rebase remains in progress. Review Changes and recovery options.").into();
         } else if self.command_succeeded {
-            self.summary = "Rebase finished; review the refreshed branch history.".into();
+            self.summary = tr("Rebase finished; review the refreshed branch history.").into();
         }
         self.paused = self.recovery_pending && waiting;
     }
@@ -884,38 +882,40 @@ impl Outcome {
         let request = preview.request();
         let (word, done) = match request.operation {
             CommitOperation::Amend => return,
-            CommitOperation::CherryPick => ("Cherry-pick", "Cherry-picked"),
-            CommitOperation::Revert => ("Revert", "Reverted"),
+            CommitOperation::CherryPick => (tr("Cherry-pick"), tr("Cherry-picked")),
+            CommitOperation::Revert => (tr("Revert"), tr("Reverted")),
         };
         // A failed Abort leaves Git where it was, which isn't Git waiting for you.
         if request.recovery == Some(CommitRecovery::Abort) && self.recovery_pending {
             self.paused = false;
-            self.summary = format!("{word} remains in progress. Review Changes and recovery options.");
+            self.summary = trf!("{word} remains in progress. Review Changes and recovery options.", word);
         }
         if !self.command_succeeded || self.recovery_pending {
             return;
         }
         let branch = match preview.head() {
             Head::Branch { name, .. } => crate::style::display(name),
-            _ => "your checkout".to_owned(),
+            _ => tr("your checkout").to_owned(),
         };
         self.summary = match request.recovery {
-            None if request.targets.len() == 1 => format!("{done} 1 commit on {branch}"),
-            None => format!("{done} {} commits on {branch}", request.targets.len()),
-            Some(CommitRecovery::Abort) if !preview.is_sequence() => format!("{word} aborted. {branch} didn't move"),
-            Some(CommitRecovery::Abort) if !preview.rewinds() => format!("{word} ended. {branch} stayed where it was, because it moved by hand"),
+            None => trn!(
+                request.targets.len(), "{done} {n} commit on {branch}", "{done} {n} commits on {branch}",
+                done, branch
+            ),
+            Some(CommitRecovery::Abort) if !preview.is_sequence() => trf!("{word} aborted. {branch} didn't move", word, branch),
+            Some(CommitRecovery::Abort) if !preview.rewinds() => trf!("{word} ended. {branch} stayed where it was, because it moved by hand", word, branch),
             Some(CommitRecovery::Abort) => match preview.original_commit() {
-                Some(commit) => format!("{word} aborted. {branch} is back at {}", &commit.id.as_str()[..7]),
-                None => format!("{word} aborted"),
+                Some(commit) => trf!("{word} aborted. {branch} is back at {id}", word, branch, id = &commit.id.as_str()[..7]),
+                None => trf!("{word} aborted", word),
             },
-            Some(_) => format!("{word} finished on {branch}"),
+            Some(_) => trf!("{word} finished on {branch}", word, branch),
         };
     }
     /// What finished, by name, once a reviewed rebase is done.
     fn rebase_result(&mut self, preview: &RebasePreview) {
         if preview.action() == RebaseAction::Abort && self.recovery_pending {
             self.paused = false;
-            self.summary = "Rebase remains in progress. Review Changes and recovery options.".into();
+            self.summary = tr("Rebase remains in progress. Review Changes and recovery options.").into();
         }
         if !self.command_succeeded || self.recovery_pending {
             return;
@@ -923,11 +923,11 @@ impl Outcome {
         let branch = String::from_utf8_lossy(preview.branch());
         let short = |id: &ObjectId| id.as_str()[..7].to_owned();
         self.summary = match preview.action() {
-            RebaseAction::Abort => format!("Rebase aborted. {branch} is back at {}.", short(preview.original())),
+            RebaseAction::Abort => trf!("Rebase aborted. {branch} is back at {id}.", branch, id = short(preview.original())),
             _ => match (preview.target(), preview.onto()) {
-                ("", Some(onto)) => format!("{branch} is on top of {}.", short(onto)),
-                (target, Some(_)) => format!("{branch} is on top of {}.", crate::rebase::target_name(target)),
-                (_, None) => format!("{branch} is rewritten from its first commit."),
+                ("", Some(onto)) => trf!("{branch} is on top of {target}.", branch, target = short(onto)),
+                (target, Some(_)) => trf!("{branch} is on top of {target}.", branch, target = crate::rebase::target_name(target)),
+                (_, None) => trf!("{branch} is rewritten from its first commit.", branch),
             },
         };
     }
@@ -935,23 +935,25 @@ impl Outcome {
         self.recovery_pending=report.state.as_ref().is_ok_and(|s|s.mail_import);
         let conflicts=report.write.status.as_ref().map_or(0,|s|s.entries.iter().filter(|e|e.kind==EntryKind::Unmerged).count());
         let stopped=report.state.as_ref().ok().and_then(|s|s.step.clone());
-        self.details.push(format!("Original tip retained at {}. Nothing was pushed.",report.recovery_reference));
-        if let Some(path)=report.backup{self.details.push(format!("Tracked resolution copies and the staged patch are retained in {}. Read manifest.log before restoring any file.",path.display()));}
-        self.write(report.write);self.observe("Refresh import state",report.state);self.observe("Record import recovery",report.journal_result);
+        self.details.push(trf!("Original tip retained at {reference}. Nothing was pushed.", reference = report.recovery_reference));
+        if let Some(path)=report.backup{self.details.push(trf!("Tracked resolution copies and the staged patch are retained in {path}. Read manifest.log before restoring any file.", path = path.display()));}
+        self.write(report.write);self.observe(tr("Refresh import state"),report.state);self.observe(tr("Record import recovery"),report.journal_result);
         let branch=preview.branch_display();
         // Git waiting at a patch, as opposed to a step that failed where it stood.
         let moved_on=stopped.as_ref().is_some_and(|s|s.at>preview.current());
         let waiting=preview.action()==MailImportAction::Start||(preview.action()!=MailImportAction::Abort&&(conflicts>0||moved_on));
         if self.recovery_pending&&waiting {
             self.paused=true;
-            self.summary=paused_line("patch",stopped.as_ref(),conflicts);
+            self.summary=paused_line(tr("patch"),stopped.as_ref(),conflicts);
         } else if self.recovery_pending {
-            self.summary=stopped.as_ref().map_or_else(||"Git didn't finish this step.".to_owned(),|s|format!("Git didn't finish this step. Still at patch {} of {}.",s.at,s.total));
+            self.summary=stopped.as_ref().map_or_else(||tr("Git didn't finish this step.").to_owned(),|s|trf!("Git didn't finish this step. Still at patch {at} of {total}.", at = s.at, total = s.total));
         } else if self.command_succeeded {
             self.summary=match preview.action() {
-                MailImportAction::Start=>match preview.entries().len() {1=>format!("1 commit imported on {branch}"),n=>format!("{n} commits imported on {branch}")},
-                MailImportAction::Abort=>format!("Import aborted. {branch} is back at {}.",&preview.original().as_str()[..7]),
-                _=>format!("Import finished on {branch}"),
+                MailImportAction::Start => trn!(
+                    preview.entries().len(), "{n} commit imported on {branch}", "{n} commits imported on {branch}", branch
+                ),
+                MailImportAction::Abort=>trf!("Import aborted. {branch} is back at {id}.", branch, id = &preview.original().as_str()[..7]),
+                _=>trf!("Import finished on {branch}", branch),
             };
         }
     }
@@ -961,25 +963,25 @@ impl Outcome {
             match &status.head {
                 Head::Branch { target, .. } | Head::Detached { target } => self
                     .details
-                    .push(format!("Observed HEAD after the attempt: {target}")),
+                    .push(trf!("Observed HEAD after the attempt: {target}", target)),
                 Head::Unborn { .. } => self
                     .details
-                    .push("Observed HEAD has no commit after the attempt.".into()),
+                    .push(tr("Observed HEAD has no commit after the attempt.").into()),
             }
         }
         self.write(report.write);
-        self.observe("Refresh branches", report.branches);
+        self.observe(tr("Refresh branches"), report.branches);
         let verified = self
-            .observe("Verify recovery result", report.verification)
+            .observe(tr("Verify recovery result"), report.verification)
             .is_some();
         if verified && let RecoveryAction::Branch(name) = preview.action() {
-            self.details.push(format!(
-                "Verified recovery branch {name} at {}. The original checkout and tracked state match the preview.",
-                preview.target().id
+            self.details.push(trf!(
+                "Verified recovery branch {name} at {id}. The original checkout and tracked state match the preview.",
+                name, id = preview.target().id
             ));
         }
         if let Some(reference) = report.recovery_reference {
-            self.details.push(format!("Original committed tip retained at {reference}. Create a recovery branch there to inspect it; this does not restore uncommitted edits."));
+            self.details.push(trf!("Original committed tip retained at {reference}. Create a recovery branch there to inspect it; this does not restore uncommitted edits.", reference));
         }
         if let Some(failure) = report.failure {
             self.details
@@ -987,38 +989,38 @@ impl Outcome {
         }
         if self.command_succeeded && verified {
             self.summary = if branch {
-                "Recovery branch created. Its target, original checkout and tracked state were verified."
+                tr("Recovery branch created. Its target, original checkout and tracked state were verified.")
             } else {
-                "Recovery command completed and its resulting refs/index were verified."
+                tr("Recovery command completed and its resulting refs/index were verified.")
             }.into();
         } else {
             self.summary = if branch && verified {
-                "The recovery branch exists at the reviewed commit, although Git did not confirm completion. Inspect that branch instead of retrying creation."
+                tr("The recovery branch exists at the reviewed commit, although Git did not confirm completion. Inspect that branch instead of retrying creation.")
             } else {
-                "Recovery needs review. Inspect the refreshed history and files before retrying; cancellation is not rollback."
+                tr("Recovery needs review. Inspect the refreshed history and files before retrying; cancellation is not rollback.")
             }.into();
             self.recovery_pending = true;
             if verified && !branch {
-                self.details.push("The observed refs/index already match the reviewed result, although Git did not confirm completion. Do not repeat the operation blindly.".into());
+                self.details.push(tr("The observed refs/index already match the reviewed result, although Git did not confirm completion. Do not repeat the operation blindly.").into());
             }
         }
     }
     fn history_index(&mut self, report: HistoryIndexReport, change: HistoryIndexChange) {
         let phase = match change {
-            HistoryIndexChange::Write { .. } => crate::history_index::WRITE_PHASE,
-            HistoryIndexChange::Remove => "Remove the commit index",
-            HistoryIndexChange::OnFetch(_) => "Save the fetch setting",
+            HistoryIndexChange::Write { .. } => tr(crate::history_index::WRITE_PHASE),
+            HistoryIndexChange::Remove => tr("Remove the commit index"),
+            HistoryIndexChange::OnFetch(_) => tr("Save the fetch setting"),
         };
         self.command_succeeded = self.observe(phase, report.result).is_some();
-        self.observe("Read the commit index", report.index);
+        self.observe(tr("Read the commit index"), report.index);
         self.summary = match (change, self.command_succeeded) {
-            (HistoryIndexChange::Write { .. }, true) => "Commit index written. Commits, branches and files are as they were.",
-            (HistoryIndexChange::Write { .. }, false) => "The commit index was not written. Commits, branches and files are as they were.",
-            (HistoryIndexChange::Remove, true) => "Commit index removed.",
-            (HistoryIndexChange::Remove, false) => "The commit index was not removed.",
-            (HistoryIndexChange::OnFetch(true), true) => "Rocket keeps the commit index up to date after fetches.",
-            (HistoryIndexChange::OnFetch(false), true) => "Rocket no longer updates the commit index after fetches.",
-            (HistoryIndexChange::OnFetch(_), false) => "The fetch setting was not saved.",
+            (HistoryIndexChange::Write { .. }, true) => tr("Commit index written. Commits, branches and files are as they were."),
+            (HistoryIndexChange::Write { .. }, false) => tr("The commit index was not written. Commits, branches and files are as they were."),
+            (HistoryIndexChange::Remove, true) => tr("Commit index removed."),
+            (HistoryIndexChange::Remove, false) => tr("The commit index was not removed."),
+            (HistoryIndexChange::OnFetch(true), true) => tr("Rocket keeps the commit index up to date after fetches."),
+            (HistoryIndexChange::OnFetch(false), true) => tr("Rocket no longer updates the commit index after fetches."),
+            (HistoryIndexChange::OnFetch(_), false) => tr("The fetch setting was not saved."),
         }
         .into();
     }
@@ -1034,26 +1036,27 @@ impl Outcome {
         let observed = report.session.as_ref().ok().and_then(|s| s.as_ref());
         let phase = observed.map(|s| s.phase);
         if let Some(s) = observed {
-            self.details.push(format!(
-                "{} candidates remain. Original committed checkout retained at {}.",
+            self.details.push(trn!(
                 s.candidates.len(),
-                s.recovery_reference
+                "{n} candidates remain. Original committed checkout retained at {reference}.",
+                "{n} candidates remain. Original committed checkout retained at {reference}.",
+                reference = s.recovery_reference
             ));
         }
         self.command(report.result);
-        self.observe("Refresh changes", report.status);
-        self.observe("Refresh operation", report.state);
-        self.observe("Inspect bisect session", report.session);
+        self.observe(tr("Refresh changes"), report.status);
+        self.observe(tr("Refresh operation"), report.state);
+        self.observe(tr("Inspect bisect session"), report.session);
         self.summary = if inspection_failed {
-            "Bisect outcome needs review because repository refresh was incomplete. Refresh the session before another action."
+            tr("Bisect outcome needs review because repository refresh was incomplete. Refresh the session before another action.")
         } else if !self.command_succeeded {
-            "Bisect step needs review. Refresh the session; a decision or checkout may already be recorded. Cancellation is not rollback."
+            tr("Bisect step needs review. Refresh the session; a decision or checkout may already be recorded. Cancellation is not rollback.")
         } else { match phase {
-            Some(BisectPhase::Found) => "First bad commit found. Inspect it, then restore the original checkout.",
-            Some(BisectPhase::Inconclusive) => "Bisect is inconclusive: skipped revisions leave multiple possible first bad commits.",
-            Some(BisectPhase::Testing) => "Revision checked out. Test it, then review Good, Bad or Skip.",
-            Some(_) => "Bisect requires recovery. Refresh and inspect the session.",
-            None => "Original checkout restored and bisect state cleared.",
+            Some(BisectPhase::Found) => tr("First bad commit found. Inspect it, then restore the original checkout."),
+            Some(BisectPhase::Inconclusive) => tr("Bisect is inconclusive: skipped revisions leave multiple possible first bad commits."),
+            Some(BisectPhase::Testing) => tr("Revision checked out. Test it, then review Good, Bad or Skip."),
+            Some(_) => tr("Bisect requires recovery. Refresh and inspect the session."),
+            None => tr("Original checkout restored and bisect state cleared."),
         }}.into();
     }
     fn commit_action(&mut self, report: CommitWriteReport) {
@@ -1067,18 +1070,18 @@ impl Outcome {
                 .push(format!("[{}] {}", failure.code(), failure.guidance()));
         }
         if let Some(reference) = report.recovery_reference {
-            self.details.push(format!("Commit retained at {reference}. You can create a branch at this reference to inspect or recover it."));
+            self.details.push(trf!("Commit retained at {reference}. You can create a branch at this reference to inspect or recover it.", reference));
         }
         self.write(report.write);
-        self.observe("Refresh operation", report.state);
-        self.observe("Refresh branches", report.branches);
-        self.observe("Clean sequence review", report.journal_cleanup);
+        self.observe(tr("Refresh operation"), report.state);
+        self.observe(tr("Refresh branches"), report.branches);
+        self.observe(tr("Clean sequence review"), report.journal_cleanup);
         self.paused = self.recovery_pending && waiting;
         if self.paused {
-            self.summary = paused_line("commit", stopped.as_ref(), conflicts);
+            self.summary = paused_line(tr("commit"), stopped.as_ref(), conflicts);
         }
         if self.recovery_pending {
-            self.details.push("Operation remains in progress. Review Changes, resolve and stage conflicts, then Continue; use Skip or Abort only after reviewing the discarded changes.".into());
+            self.details.push(tr("Operation remains in progress. Review Changes, resolve and stage conflicts, then Continue; use Skip or Abort only after reviewing the discarded changes.").into());
         }
     }
 }
@@ -1122,7 +1125,7 @@ impl Backend {
             Request::StashSnapshot(message,untracked)=>Review::StashSnapshot(repo.preview_stash_snapshot(&message,untracked,c)?),
             Request::IgnoreTracked(paths)=>Review::IgnoreTracked(repo.preview_ignore_tracked(&paths,c)?),
             Request::FastForward=>Review::FastForward(repo.preview_fast_forward_branches(c)?),
-            Request::RenameRemote(name,new)=>{let remote=repo.remotes(c)?.into_iter().find(|r|r.name==name).ok_or_else(||Error::InvalidInput("Remote changed; reopen the review.".into()))?;Review::RenameRemote(repo.preview_remote_rename(&remote,new.as_bytes(),c)?)},
+            Request::RenameRemote(name,new)=>{let remote=repo.remotes(c)?.into_iter().find(|r|r.name==name).ok_or_else(||Error::InvalidInput(tr("Remote changed; reopen the review.").into()))?;Review::RenameRemote(repo.preview_remote_rename(&remote,new.as_bytes(),c)?)},
             Request::StashControl(action)=>Review::StashControl(repo.preview_stash_control(action,c)?),
             Request::SubmoduleBatch(paths,root)=>Review::SubmoduleBatch(repo.preview_submodule_batch(&paths,root.as_deref(),c)?),
             Request::Branch(kind,base,options)=>Review::Branch(Box::new(repo.preview_branch_workflow_with_options(kind,&base,options,c)?)),
@@ -1886,35 +1889,35 @@ impl Backend {
             let kept = git.keep_preview(&preview, &url, &destination, Some(progress), cancel)?;
             let report = kept.clone;
             let mut out = Outcome::default();
-            if let Some(output) = out.observe("Clone", report.command) {
+            if let Some(output) = out.observe(tr("Clone"), report.command) {
                 out.keep_output(output);
             }
             if let Some(verification) = report.verification {
-                out.observe("Verify clone", verification);
+                out.observe(tr("Verify clone"), verification);
             }
             let published = report
                 .publication
-                .is_some_and(|result| out.observe("Publish destination", result).is_some());
+                .is_some_and(|result| out.observe(tr("Publish destination"), result).is_some());
             if let Some(repo) = report.repository {
-                out.observe("Open repository", repo);
+                out.observe(tr("Open repository"), repo);
             }
             if let Some(cleanup) = report.cleanup {
-                out.observe("Clean empty workspace", cleanup);
+                out.observe(tr("Clean empty workspace"), cleanup);
             }
             let origin = kept
                 .origin
-                .is_some_and(|result| out.observe("Point origin at the original address", result).is_some());
+                .is_some_and(|result| out.observe(tr("Point origin at the original address"), result).is_some());
             out.command_succeeded = published && origin;
             if published {
                 out.summary = if origin {
-                    format!("Kept {name} in {}", destination.display())
+                    trf!("Kept {name} in {path}", name, path = destination.display())
                 } else {
-                    format!("Kept {name} in {}, but origin still names the preview; set it in Remotes", destination.display())
+                    trf!("Kept {name} in {path}, but origin still names the preview; set it in Remotes", name, path = destination.display())
                 };
                 out.open_repository = Some(destination);
             } else {
                 out.retained_workspace = Some(report.staging_directory);
-                out.summary = "The preview was not kept; existing destination files were preserved".into();
+                out.summary = tr("The preview was not kept; existing destination files were preserved").into();
             }
             Ok(out)
         })
@@ -1929,15 +1932,15 @@ impl Backend {
         self.request("init", false, |git| {
             let report = git.init_repository(destination, branch, cancel)?;
             let mut out = Outcome::default();
-            out.observe("Prepare repository", report.preparation);
+            out.observe(tr("Prepare repository"), report.preparation);
             let published = report
                 .publication
-                .is_some_and(|result| out.observe("Create repository", result).is_some());
+                .is_some_and(|result| out.observe(tr("Create repository"), result).is_some());
             if let Some(repository) = report.repository {
-                out.observe("Open repository", repository);
+                out.observe(tr("Open repository"), repository);
             }
             if let Some(cleanup) = report.cleanup
-                && out.observe("Clean empty workspace", cleanup).is_none()
+                && out.observe(tr("Clean empty workspace"), cleanup).is_none()
             {
                 out.retained_workspace = Some(report.staging_directory.clone());
             }
@@ -1945,10 +1948,10 @@ impl Backend {
             if published {
                 out.open_repository = Some(report.destination);
                 out.summary =
-                    "Repository created; existing files preserved and nothing staged".into();
+                    tr("Repository created; existing files preserved and nothing staged").into();
             } else {
                 out.retained_workspace = Some(report.staging_directory);
-                out.summary = "Repository was not created; existing files preserved".into();
+                out.summary = tr("Repository was not created; existing files preserved").into();
             }
             Ok(out)
         })
@@ -1957,7 +1960,7 @@ impl Backend {
     /// Resolve a saved shortcut off the UI thread. Does not scan history or mutate Git.
     pub fn library_repository(&self, root: &Path, cancel: &CancellationToken) -> Result<PathBuf> {
         self.request("library-check", false, |client| {
-            if !root.is_absolute() { return Err(Error::InvalidInput("Use an absolute repository folder path.".into())); }
+            if !root.is_absolute() { return Err(Error::InvalidInput(tr("Use an absolute repository folder path.").into())); }
             let repository = client.open(root, cancel)?;
             cancel.check()?;
             Ok(repository.info().worktree.clone().unwrap_or_else(|| repository.info().git_dir.clone()))
@@ -2131,9 +2134,9 @@ impl Backend {
                     match log.request("watch", |_| RepositoryWatch::new(repo.info(), wake)) {
                         Ok(watch) => Some(Arc::new(watch)),
                         Err(error) => {
-                            warnings.push(format!(
-                                "Automatic refresh unavailable: {}. Use F5.",
-                                user_error(&error)
+                            warnings.push(trf!(
+                                "Automatic refresh unavailable: {reason}. Use F5.",
+                                reason = user_error(&error)
                             ));
                             None
                         }
@@ -2165,7 +2168,7 @@ impl Backend {
                             .spawn_scoped(scope, move || {
                                 let mut warnings = Vec::new();
                                 let status = if repo.info().worktree.is_some() {
-                                    read(repo.status(cancel), "Changes", &mut warnings)
+                                    read(repo.status(cancel), tr("Changes"), &mut warnings)
                                 } else {
                                     None
                                 };
@@ -2194,7 +2197,7 @@ impl Backend {
                                 let (status, head, mut warnings) =
                                     status_lane.join().map_err(|_| Error::WorkerPanicked)?;
                                 cancel.check()?;
-                                let history_branches = branches.and_then(|b| read(b, "Branches", &mut warnings));
+                                let history_branches = branches.and_then(|b| read(b, tr("Branches"), &mut warnings));
                                 let history = match (&start, &head) {
                                     (HistoryStart::AllBranches, Some(head)) => {
                                         history_branches.as_ref().and_then(|branches| {
@@ -2204,7 +2207,7 @@ impl Backend {
                                             }
                                             read(
                                                 repo.history_ordered(HistoryStart::Tips(tips), HISTORY_PAGE_SIZE, order, cancel),
-                                                "History",
+                                                tr("History"),
                                                 &mut warnings,
                                             )
                                         })
@@ -2212,12 +2215,12 @@ impl Backend {
                                     (HistoryStart::AllBranches, None) => None,
                                     (HistoryStart::Head, Some(head)) => read(
                                         refresh::head_history(repo, head, early, order, cancel),
-                                        "History",
+                                        tr("History"),
                                         &mut warnings,
                                     ),
                                     _ => read(
                                         repo.history_ordered(start.clone(), HISTORY_PAGE_SIZE, order, cancel),
-                                        "History",
+                                        tr("History"),
                                         &mut warnings,
                                     ),
                                 };
@@ -2234,7 +2237,7 @@ impl Backend {
                                 let branches = if all_branches {
                                     Vec::new()
                                 } else {
-                                    read(repo.branches(cancel), "Branches", &mut warnings)
+                                    read(repo.branches(cancel), tr("Branches"), &mut warnings)
                                         .unwrap_or_default()
                                 };
                                 let remotes = read(
@@ -2242,12 +2245,12 @@ impl Backend {
                                         Some(guard) => guard.remotes(cancel),
                                         None => repo.remotes(cancel),
                                     },
-                                    "Remotes", &mut warnings,
+                                    tr("Remotes"), &mut warnings,
                                 )
                                     .unwrap_or_default();
                                 // A bare repository has no working folder, so no stashes.
                                 let stashes = if repo.info().worktree.is_some() {
-                                    read(repo.stashes(cancel), "Stashes", &mut warnings)
+                                    read(repo.stashes(cancel), tr("Stashes"), &mut warnings)
                                         .unwrap_or_default()
                                 } else {
                                     Vec::new()
@@ -2261,7 +2264,7 @@ impl Backend {
                         let state = if repo.info().worktree.is_some() {
                             read(
                                 repo.operation_state(cancel),
-                                "Operation state",
+                                tr("Operation state"),
                                 &mut warnings,
                             )
                         } else {
@@ -2270,7 +2273,7 @@ impl Backend {
                         let sequence = if state.as_ref().is_some_and(|s| s.sequencer) {
                             read(
                                 repo.commit_sequence(cancel),
-                                "Commit sequence",
+                                tr("Commit sequence"),
                                 &mut warnings,
                             )
                             .flatten()
@@ -2451,7 +2454,7 @@ impl Backend {
             let repository = repository.with_log(log.clone());
             let preview = if stage == 0 { repository.preview_untracked(path, cancel)? } else { repository.conflict_preview(path, stage, cancel)? };
             let mut patch = crate::diff::Patch::preview(path, preview);
-            patch.notice = Some("Conflict preview. Edit the working file in your editor or terminal, review it, then mark it resolved.".into());
+            patch.notice = Some(tr("Conflict preview. Edit the working file in your editor or terminal, review it, then mark it resolved.").into());
             Ok(patch)
         })
     }
@@ -2547,15 +2550,15 @@ impl Backend {
                     Action::UndoCommit(preview) => {
                         let report = repo.apply_undo_commit(preview, cancel)?;
                         let confirmed = report.verified.is_ok();
-                        let command = out.observe("Undo command", report.result).is_some();
-                        let verified = out.observe("Confirm Undo result", report.verified).is_some();
-                        let refreshed = out.observe("Refresh after Undo", report.status).is_some();
+                        let command = out.observe(tr("Undo command"), report.result).is_some();
+                        let verified = out.observe(tr("Confirm Undo result"), report.verified).is_some();
+                        let refreshed = out.observe(tr("Refresh after Undo"), report.status).is_some();
                         out.command_succeeded = confirmed && verified && refreshed;
                         out.recovery_pending = !out.command_succeeded;
-                        out.summary = if out.command_succeeded { "Commit undone; changes are staged and working files kept." }
-                            else if command { "Undo ran; inspect the refreshed result before continuing." }
-                            else { "Undo stopped or failed; inspect the branch and recovery details before retrying." }.into();
-                        out.details.push(format!("Recovery reference (when applied): {}", report.recovery_reference));
+                        out.summary = if out.command_succeeded { tr("Commit undone; changes are staged and working files kept.") }
+                            else if command { tr("Undo ran; inspect the refreshed result before continuing.") }
+                            else { tr("Undo stopped or failed; inspect the branch and recovery details before retrying.") }.into();
+                        out.details.push(trf!("Recovery reference (when applied): {reference}", reference = report.recovery_reference));
                     },
                     Action::CommitAction { preview, message } => {
                         out.commit_action(repo.apply_commit_action(preview, message.as_deref(), cancel)?);
@@ -2590,52 +2593,56 @@ impl Backend {
                     Action::ExportPatch(preview) => {
                         repo.export_patch(preview,cancel)?;
                         out.command_succeeded=true;
-                        out.summary="Patch saved to a new file; existing files preserved.".into();
-                        out.details.push(format!("Patch file: {}",preview.destination().display()));
+                        out.summary=tr("Patch saved to a new file; existing files preserved.").into();
+                        out.details.push(trf!("Patch file: {path}", path = preview.destination().display()));
                     },
                     Action::ExportPatchSeries(preview) => {
                         let report=repo.export_patch_series(preview,cancel)?;
                         out.command_succeeded=report.result.is_ok();
                         let folder=preview.destination().file_name().map_or_else(||preview.destination().display().to_string(),|n|n.to_string_lossy().into_owned());
-                        let files=match preview.entries().len() {1=>"1 patch file".to_owned(),n=>format!("{n} patch files")};
+                        let files = trn!(preview.entries().len(), "{n} patch file", "{n} patch files");
                         out.summary=match (report.published,out.command_succeeded) {
-                            (true,true)=>format!("{files} saved in {folder}"),
-                            (true,false)=>format!("{files} saved in {folder}, but checking them failed. Look at the folder before using it."),
-                            (false,_)=>"Commit series was not exported.".into(),
+                            (true,true)=>trf!("{files} saved in {folder}", files, folder),
+                            (true,false)=>trf!("{files} saved in {folder}, but checking them failed. Look at the folder before using it.", files, folder),
+                            (false,_)=>tr("Commit series was not exported.").into(),
                         };
-                        out.details.push(format!("{}: {}. Working files and staging didn't change.",if report.published {"Saved in"} else {"Nothing was saved in"},preview.destination().display()));
+                        out.details.push(trf!(
+                            "{result}: {path}. Working files and staging didn't change.",
+                            result = if report.published { tr("Saved in") } else { tr("Nothing was saved in") },
+                            path = preview.destination().display()
+                        ));
                         if let Err(error)=report.result {out.details.push(user_error(&error));}
-                        if let Some(folder)=report.retained {out.details.push(format!("Preparation folder retained: {}. It may be incomplete; inspect before removing it.",folder.display()));}
+                        if let Some(folder)=report.retained {out.details.push(trf!("Preparation folder retained: {path}. It may be incomplete; inspect before removing it.", path = folder.display()));}
                     },
                     Action::SetSigning { expected, options } => {
                         let report = repo.set_signing(expected, options, cancel)?;
                         out.command(report.result);
-                        if let Some(observed) = out.observe("Reload signing settings", report.observed) && out.command_succeeded {
-                            if observed.local != *options { out.command_succeeded=false;out.details.push("Observed local signing settings differ from the requested values. Reload before retrying.".into()); }
-                            else { out.summary="Repository-local signing settings saved".into();
-                                if (options.format.is_some() && observed.effective.format != options.format) || (options.key.is_some() && observed.effective.key != options.key) || (options.sign_commits.is_some() && observed.effective.sign_commits != options.sign_commits) || (options.allowed_signers.is_some() && observed.effective.allowed_signers != options.allowed_signers) { out.details.push("Another Git configuration overrides some saved local values. Reload signing settings to inspect effective values.".into()); }
+                        if let Some(observed) = out.observe(tr("Reload signing settings"), report.observed) && out.command_succeeded {
+                            if observed.local != *options { out.command_succeeded=false;out.details.push(tr("Observed local signing settings differ from the requested values. Reload before retrying.").into()); }
+                            else { out.summary=tr("Repository-local signing settings saved").into();
+                                if (options.format.is_some() && observed.effective.format != options.format) || (options.key.is_some() && observed.effective.key != options.key) || (options.sign_commits.is_some() && observed.effective.sign_commits != options.sign_commits) || (options.allowed_signers.is_some() && observed.effective.allowed_signers != options.allowed_signers) { out.details.push(tr("Another Git configuration overrides some saved local values. Reload signing settings to inspect effective values.").into()); }
                             }
                         }
                     },
                     Action::SetIdentity { expected, identity } => {
                         let report = repo.set_identity(expected, identity, cancel)?;
                         out.command(report.result);
-                        if let Some(observed) = out.observe("Reload repository identity", report.identity)
+                        if let Some(observed) = out.observe(tr("Reload repository identity"), report.identity)
                             && out.command_succeeded && ((identity.name.is_some() && observed.effective.name != identity.name)
                                 || (identity.email.is_some() && observed.effective.email != identity.email)) {
-                            out.details.push("Local identity saved, but another Git configuration overrides it. Reopen Repository Settings to review the effective values.".into());
+                            out.details.push(tr("Local identity saved, but another Git configuration overrides it. Reopen Repository Settings to review the effective values.").into());
                         }
-                        if out.command_succeeded { out.summary = "Repository-local identity saved; global Git settings unchanged".into(); }
+                        if out.command_succeeded { out.summary = tr("Repository-local identity saved; global Git settings unchanged").into(); }
                     }
                     Action::SetIssueLinks { expected, rules } => {
                         let report = repo.set_issue_links(expected, rules, cancel)?;
                         out.command(report.result);
-                        if let Some(observed) = out.observe("Reload issue link rules", report.settings)
+                        if let Some(observed) = out.observe(tr("Reload issue link rules"), report.settings)
                             && out.command_succeeded
                         {
                             if observed.local != *rules {
                                 out.command_succeeded = false;
-                                out.details.push("The saved rules differ from the requested ones. Reopen Repository Settings before retrying.".into());
+                                out.details.push(tr("The saved rules differ from the requested ones. Reopen Repository Settings before retrying.").into());
                             } else {
                                 out.summary = issue_link_summary(rules.len());
                             }
@@ -2672,11 +2679,11 @@ impl Backend {
                     Action::MergeReviewed(preview) => {
                         out.merge(repo.apply_merge(preview, cancel)?);
                         if preview.mode()==MergeMode::Squash && !out.command_succeeded {
-                            out.details.push("Squash does not create MERGE_HEAD. Resolve any conflicts in Changes, then create an ordinary commit. Use reviewed discard/restore to undo prepared files; Continue/Abort merge does not apply.".into());
+                            out.details.push(tr("Squash does not create MERGE_HEAD. Resolve any conflicts in Changes, then create an ordinary commit. Use reviewed discard/restore to undo prepared files; Continue/Abort merge does not apply.").into());
                         }
                         if out.command_succeeded {match preview.mode(){
-                            MergeMode::Squash=>{out.summary="Squash prepared in Changes; no commit created. Review and commit it when ready.".into();out.recovery_pending=false;},
-                            MergeMode::NoCommit=>out.summary="Merge prepared without committing. Review Changes, then Continue or Abort merge.".into(),
+                            MergeMode::Squash=>{out.summary=tr("Squash prepared in Changes; no commit created. Review and commit it when ready.").into();out.recovery_pending=false;},
+                            MergeMode::NoCommit=>out.summary=tr("Merge prepared without committing. Review Changes, then Continue or Abort merge.").into(),
                             _=>(),
                         }}
                     },
@@ -2698,15 +2705,15 @@ impl Backend {
                             let report = repo.fetch_with_tags(name, tags, Some(progress), cancel)?;
                             (report.result, report.status, Some(report.branches))
                         };
-                        if let Some(fetch) = out.observe("Fetch", result) {
+                        if let Some(fetch) = out.observe(tr("Fetch"), result) {
                             out.command_succeeded = true;
                             out.keep_output(fetch.output);
-                            out.observe("Interpret fetched refs", fetch.updates);
+                            out.observe(tr("Interpret fetched refs"), fetch.updates);
                         }
                         if let Some(status) = status {
-                            out.observe("Refresh changes", status);
+                            out.observe(tr("Refresh changes"), status);
                         }
-                        if let Some(branches) = branches { out.observe("Refresh branches", branches); }
+                        if let Some(branches) = branches { out.observe(tr("Refresh branches"), branches); }
                     }
                     Action::PullFetch => {
                         let (fetch, prepared, observations) = if let Some(view) = network {
@@ -2719,23 +2726,23 @@ impl Backend {
                             let report = repo.fetch_for_pull(Some(progress), cancel)?;
                             (report.fetch, report.prepared, Some((report.status, report.branches, report.state)))
                         };
-                        if let Some(fetch) = out.observe("Fetch upstream", fetch) {
+                        if let Some(fetch) = out.observe(tr("Fetch upstream"), fetch) {
                             out.command_succeeded = true;
                             out.keep_output(fetch.output);
-                            out.observe("Interpret fetched refs", fetch.updates);
+                            out.observe(tr("Interpret fetched refs"), fetch.updates);
                         }
                         if let Some(prepared) = prepared {
-                            out.pull_fetched = out.observe("Prepare fetched review", prepared).map(Arc::new);
+                            out.pull_fetched = out.observe(tr("Prepare fetched review"), prepared).map(Arc::new);
                         }
                         if let Some((status, branches, state)) = observations {
-                            out.observe("Refresh changes", status);
-                            out.observe("Refresh branches", branches);
-                            out.observe("Refresh operation", state);
+                            out.observe(tr("Refresh changes"), status);
+                            out.observe(tr("Refresh branches"), branches);
+                            out.observe(tr("Refresh operation"), state);
                         }
                         out.summary = if out.pull_fetched.is_some() {
-                            "Upstream fetched. Review the integration before applying."
+                            tr("Upstream fetched. Review the integration before applying.")
                         } else {
-                            "Pull review is unavailable. No integration was started; inspect the fetch result and refreshed state."
+                            tr("Pull review is unavailable. No integration was started; inspect the fetch result and refreshed state.")
                         }.into();
                     }
                     Action::PullReviewed(preview) => match repo.apply_pull(preview, cancel)? {
@@ -2744,24 +2751,24 @@ impl Backend {
                     },
                     Action::Pull => {
                         let report = repo.pull_ff_only(Some(progress), cancel)?;
-                        if let Some(fetch) = out.observe("Fetch", report.fetch) {
+                        if let Some(fetch) = out.observe(tr("Fetch"), report.fetch) {
                             out.keep_output(fetch.output);
-                            out.observe("Interpret fetched refs", fetch.updates);
+                            out.observe(tr("Interpret fetched refs"), fetch.updates);
                         }
                         if let Some(update) = report.update
-                            && let Some(update) = out.observe("Update branch", update)
+                            && let Some(update) = out.observe(tr("Update branch"), update)
                         {
                             out.command_succeeded = true;
                             out.keep_output(update.output);
-                            out.observe("Verify branch tip", update.verification);
+                            out.observe(tr("Verify branch tip"), update.verification);
                             if update.error_diagnostics {
                                 out.details
-                                    .push("Git reported additional diagnostics after updating the branch.".into());
+                                    .push(tr("Git reported additional diagnostics after updating the branch.").into());
                             }
                         }
-                        out.observe("Refresh changes", report.status);
-                        out.observe("Refresh branches", report.branches);
-                        out.observe("Refresh operation", report.state);
+                        out.observe(tr("Refresh changes"), report.status);
+                        out.observe(tr("Refresh branches"), report.branches);
+                        out.observe(tr("Refresh operation"), report.state);
                     }
                     Action::Push {
                         remote,
@@ -2779,39 +2786,39 @@ impl Backend {
                             cancel,
                         )?;
                         out.summary = match report.remote_outcome {
-                            PushRemoteOutcome::NotAttempted => "Push not attempted; no remote update was sent",
-                            PushRemoteOutcome::Confirmed => "Remote update confirmed",
-                            PushRemoteOutcome::Rejected => "Push rejected; remote branch was not updated by this push",
-                            PushRemoteOutcome::Unknown => "Remote outcome unknown; inspect the remote before retrying",
+                            PushRemoteOutcome::NotAttempted => tr("Push not attempted; no remote update was sent"),
+                            PushRemoteOutcome::Confirmed => tr("Remote update confirmed"),
+                            PushRemoteOutcome::Rejected => tr("Push rejected; remote branch was not updated by this push"),
+                            PushRemoteOutcome::Unknown => tr("Remote outcome unknown; inspect the remote before retrying"),
                         }
                         .into();
                         out.command(report.result);
                         if let Some(update) = report.update {
-                            out.observe("Interpret remote result", update);
+                            out.observe(tr("Interpret remote result"), update);
                         }
                         if let Some(upstream) = report.upstream {
-                            out.observe("Verify upstream", upstream);
+                            out.observe(tr("Verify upstream"), upstream);
                         }
                         if report.error_diagnostics {
                             out.details.push(
-                                "Git reported additional diagnostics; local tracking/configuration may need attention."
+                                tr("Git reported additional diagnostics; local tracking/configuration may need attention.")
                                     .into(),
                             );
                         }
                         if let Some(status) = report.status {
-                            out.observe("Refresh changes", status);
+                            out.observe(tr("Refresh changes"), status);
                         }
-                        out.observe("Refresh branches", report.branches);
+                        out.observe(tr("Refresh branches"), report.branches);
                     }
                 }
                 if out.summary.is_empty() {
                     // Activity shows this, so the operation is named in words, not by key.
                     let name = crate::operation_names::done(action.label());
                     out.summary = if out.command_succeeded {
-                        format!("{name} completed")
+                        trf!("{name} completed", name)
                     } else {
-                        format!(
-                            "{name} did not complete; review the refreshed repository before retrying"
+                        trf!(
+                            "{name} did not complete; review the refreshed repository before retrying", name
                         )
                     };
                 }
@@ -2829,33 +2836,33 @@ impl Backend {
         self.request("clone", true, |git| {
             let report = git.clone_repository(&source, &destination, Some(progress), cancel)?;
             let mut out = Outcome::default();
-            if let Some(output) = out.observe("Clone", report.command) {
+            if let Some(output) = out.observe(tr("Clone"), report.command) {
                 out.keep_output(output);
             }
             if let Some(verification) = report.verification {
-                out.observe("Verify clone", verification);
+                out.observe(tr("Verify clone"), verification);
             }
             let published = report
                 .publication
-                .is_some_and(|result| out.observe("Publish destination", result).is_some());
+                .is_some_and(|result| out.observe(tr("Publish destination"), result).is_some());
             if let Some(repo) = report.repository {
-                out.observe("Open repository", repo);
+                out.observe(tr("Open repository"), repo);
             }
             if let Some(cleanup) = report.cleanup {
-                out.observe("Clean empty workspace", cleanup);
+                out.observe(tr("Clean empty workspace"), cleanup);
             }
             if report.error_diagnostics {
                 out.details
-                    .push("Git reported additional diagnostics during clone.".into());
+                    .push(tr("Git reported additional diagnostics during clone.").into());
             }
             out.command_succeeded = published;
             if published {
                 out.open_repository = Some(destination);
-                out.summary = "Clone published successfully".into();
+                out.summary = tr("Clone published successfully").into();
             } else {
                 out.retained_workspace = Some(report.staging_directory);
                 out.summary =
-                    "Clone was not published; existing destination files were preserved".into();
+                    tr("Clone was not published; existing destination files were preserved").into();
             }
             Ok(out)
         })
@@ -2865,34 +2872,54 @@ impl Backend {
 /// It is never copied into the GUI activity summary or the diagnostic log.
 /// The result line of a saved Issue links page.
 fn issue_link_summary(rules: usize) -> String {
-    match rules {
-        0 => {
-            "Issue link rules removed from this repository's config; global Git settings unchanged"
-                .into()
-        }
-        1 => "1 issue link rule saved in this repository's config; global Git settings unchanged"
-            .into(),
-        n => format!(
+    if rules == 0 {
+        tr("Issue link rules removed from this repository's config; global Git settings unchanged").into()
+    } else {
+        trn!(
+            rules,
+            "{n} issue link rule saved in this repository's config; global Git settings unchanged",
             "{n} issue link rules saved in this repository's config; global Git settings unchanged"
-        ),
+        )
     }
 }
 /// "Paused at patch 2 of 4: conflict in 1 file."
 fn paused_line(noun: &str, step: Option<&OperationStep>, conflicts: usize) -> String {
-    let place = step.map_or_else(|| "Paused".to_owned(), |s| format!("Paused at {noun} {} of {}", s.at, s.total));
+    let place = step.map_or_else(
+        || tr("Paused").to_owned(),
+        |s| trf!("Paused at {noun} {at} of {total}", noun, at = s.at, total = s.total),
+    );
     match conflicts {
         0 => format!("{place}."),
-        1 => format!("{place}: conflict in 1 file."),
-        n => format!("{place}: conflicts in {n} files."),
+        n => trn!(n, "{place}: conflict in {n} file.", "{place}: conflicts in {n} files.", place),
     }
 }
 fn paused_summary(noun: &str, report: &RebaseWriteReport) -> String {
     let conflicts = report.write.status.as_ref().map_or(0, |s| s.entries.iter().filter(|e| e.kind == EntryKind::Unmerged).count());
     paused_line(noun, report.state.as_ref().ok().and_then(|s| s.step.as_ref()), conflicts)
 }
+/// Like the Git layer's summary, this includes only fixed descriptions, never
+/// matched content or file names. Both activity paths use the same translation.
+pub(crate) fn secret_protection_summary(failure: &SecretProtectionFailure) -> String {
+    let reason = match failure.code() {
+        "ai_api_key_detected" => tr("a possible AI-provider API key"),
+        "github_token_detected" => tr("a GitHub token"),
+        "aws_access_key_detected" => tr("an AWS access key"),
+        "private_key_detected" => tr("a private key"),
+        "credential_detected" => tr("a possible hardcoded credential"),
+        "environment_file_blocked" => tr("an environment file"),
+        "secret_scan_incomplete" => tr("an incomplete safety check"),
+        _ => return failure.summary(),
+    };
+    if failure.operation() == "push" {
+        trf!("Push blocked: {reason}. Nothing was sent.", reason)
+    } else {
+        trf!("Commit blocked: {reason}. Nothing was committed.", reason)
+    }
+}
+
 pub fn user_error(error: &Error) -> String {
     if let Some(failure) = error.signing_failure() {
-        return format!("Signing [{}]: {}", failure.code(), failure.guidance());
+        return trf!("Signing [{code}]: {reason}", code = failure.code(), reason = failure.guidance());
     }
     if let Error::Git {
         operation: "remote-add" | "remote-edit" | "remote-remove",
@@ -2901,7 +2928,7 @@ pub fn user_error(error: &Error) -> String {
     } = error
         && String::from_utf8_lossy(stderr).contains("could not lock config file")
     {
-        return "Remote configuration is locked or not writable. Check other Git operations and file permissions, then refresh before retrying. Rocket leaves existing lock files in place.".into();
+        return tr("Remote configuration is locked or not writable. Check other Git operations and file permissions, then refresh before retrying. Rocket leaves existing lock files in place.").into();
     }
     if let Error::Git {
         operation, code, ..
@@ -2913,9 +2940,10 @@ pub fn user_error(error: &Error) -> String {
         && error.lfs_push_failure().is_none()
         && error.lfs_lock_failure().is_none()
     {
-        return format!(
-            "Git {operation} failed (exit {}). Review changes and the optional local Git output for details.",
-            code.map_or_else(|| "unknown".into(), |n| n.to_string())
+        return trf!(
+            "Git {operation} failed (exit {code}). Review changes and the optional local Git output for details.",
+            operation,
+            code = code.map_or_else(|| tr("unknown").into(), |n| n.to_string())
         );
     }
     error.to_string()
@@ -2930,6 +2958,41 @@ mod remote_tag_report_tests {
             stderr: Vec::new(),
         })
     }
+    #[test]
+    fn translated_outcomes_preserve_command_ids_raw_output_and_recovery_state() {
+        use crate::i18n::{Language, scoped};
+        let step = OperationStep {
+            at: 2,
+            total: 7,
+            kind: StepKind::Commit,
+            subject: "PRIVATE".into(),
+            branch: None,
+        };
+        assert_eq!(paused_line("patch", Some(&step), 1), "Paused at patch 2 of 7: conflict in 1 file.");
+        for language in Language::ALL.into_iter().skip(1) {
+            scoped(language, || {
+                let mut out = Outcome::default();
+                out.remote_tag(RemoteTagWriteReport {
+                    result: Ok(WriteOutput {
+                        stdout: b"Changes".to_vec(),
+                        stderr: b"PRIVATE".to_vec(),
+                    }),
+                    observed: Ok(None),
+                    verification: Ok(()),
+                    error_diagnostics: true,
+                });
+                assert_eq!(Action::StageAll.label(), "stage");
+                assert_eq!(out.raw_output, "ChangesPRIVATE");
+                assert!(!out.command_succeeded && out.recovery_pending);
+                assert!(!out.summary.contains("already matches"));
+                assert!(!out.details.iter().any(|line| line.contains("Observed remote tag")));
+                let paused = paused_line(tr("patch"), Some(&step), 3);
+                assert!(!paused.contains("Paused") && !paused.contains("PRIVATE") && !paused.contains('{'));
+                assert!(["2", "7", "3"].iter().all(|n| paused.contains(*n)), "{paused}");
+            });
+        }
+    }
+
     #[test]
     fn remote_tag_unknown_state_does_not_claim_success() {
         let mut outcome = Outcome::default();

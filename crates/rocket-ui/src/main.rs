@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use eframe::egui;
-use rocket_ui::app::Rocket;
+use rocket_ui::{app::Rocket, i18n::tr};
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
@@ -11,7 +11,7 @@ fn main() -> eframe::Result {
         // No profile, repository, updater plan or link handler is initialized.
         let message = error.to_string();
         eprintln!("{message}");
-        eframe::run_native("Rocket cannot start", eframe::NativeOptions {
+        eframe::run_native(tr("Rocket cannot start"), eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default().with_inner_size([520.0, 180.0]).with_resizable(false),
             renderer: eframe::Renderer::Glow,
             ..Default::default()
@@ -68,11 +68,11 @@ struct StartupRefusal(String);
 impl eframe::App for StartupRefusal {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::Frame::central_panel(ui.style()).show(ui, |ui| {
-            ui.heading("Rocket cannot start");
+            ui.heading(tr("Rocket cannot start"));
             ui.add_space(12.0);
             ui.label(&self.0);
             ui.add_space(12.0);
-            if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if ui.button(tr("Close")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });

@@ -231,9 +231,9 @@ impl Patch {
             limited: preview.truncated,
             notice: Some(
                 if preview.binary {
-                    "Binary file. Use Stage file to include it."
+                    crate::i18n::tr("Binary file. Use Stage file to include it.")
                 } else {
-                    "Untracked file preview. Stage the whole file to include it."
+                    crate::i18n::tr("Untracked file preview. Stage the whole file to include it.")
                 }
                 .into(),
             ),

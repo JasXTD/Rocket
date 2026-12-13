@@ -122,9 +122,9 @@ impl Settings {
                 .filter(|name| !name.is_empty())
         };
         match self.choice {
-            Choice::Custom => named(Path::new(self.program.trim())).unwrap_or_else(|| "Custom shell".to_owned()),
-            Choice::LoginShell => login_shell().as_deref().and_then(named).unwrap_or_else(|| self.choice.label().to_owned()),
-            choice => choice.label().to_owned(),
+            Choice::Custom => named(Path::new(self.program.trim())).unwrap_or_else(|| tr("Custom shell").to_owned()),
+            Choice::LoginShell => login_shell().as_deref().and_then(named).unwrap_or_else(|| choice_label(self.choice).to_owned()),
+            choice => choice_label(choice).to_owned(),
         }
     }
     fn argument_lines(&self) -> Vec<String> {
@@ -254,7 +254,7 @@ fn readiness(settings: &Settings, located: &Located, custom: Option<&Status>) ->
 /// What New Terminal starts, or why it can't.
 fn launch(settings: &Settings, located: &Located) -> Result<Shell, String> {
     if !Choice::ALL.contains(&settings.choice) {
-        return Err(format!("{} isn't on this system.", settings.choice.label()));
+        return Err(trf!("{program} isn't on this system.", program = choice_label(settings.choice)));
     }
     match settings.choice {
         // Linux shells start with no arguments and run interactively on the terminal.
@@ -262,8 +262,8 @@ fn launch(settings: &Settings, located: &Located) -> Result<Shell, String> {
             .installed(settings.choice)
             .map(|program| Shell::Custom { program: program.clone(), arguments: vec![] })
             .ok_or_else(|| match settings.choice {
-                Choice::LoginShell => "$SHELL doesn't name an installed shell.".to_owned(),
-                choice => format!("{} isn't installed.", choice.label()),
+                Choice::LoginShell => tr("$SHELL doesn't name an installed shell.").to_owned(),
+                choice => trf!("{program} isn't installed.", program = choice_label(choice)),
             }),
         Choice::WindowsPowerShell => Ok(Shell::WindowsPowerShell),
         Choice::CommandPrompt => Ok(Shell::CommandPrompt),
@@ -271,12 +271,12 @@ fn launch(settings: &Settings, located: &Located) -> Result<Shell, String> {
             .git_bash
             .clone()
             .map(Shell::GitBash)
-            .ok_or_else(|| "The Git Rocket uses has no bash.exe.".to_owned()),
+            .ok_or_else(|| tr("The Git Rocket uses has no bash.exe.").to_owned()),
         Choice::PowerShell7 => located
             .powershell_7
             .clone()
             .map(Shell::PowerShell)
-            .ok_or_else(|| "PowerShell 7 isn't installed.".to_owned()),
+            .ok_or_else(|| tr("PowerShell 7 isn't installed.").to_owned()),
         Choice::Custom => match settings.custom_problem() {
             Some(problem) => Err(problem.to_owned()),
             None => Ok(Shell::Custom {
@@ -377,12 +377,12 @@ impl State {
 pub(crate) fn check_program(path: &Path) -> Status {
     match path.symlink_metadata() {
         Ok(found) if found.is_dir() => Status::Refused(if cfg!(windows) {
-            "This is a folder. Use the full path to a program's .exe file."
+            tr("This is a folder. Use the full path to a program's .exe file.")
         } else {
-            "This is a folder. Use the full path to a program."
+            tr("This is a folder. Use the full path to a program.")
         }.into()),
         #[cfg(unix)]
-        Ok(_) if !executable(path) => Status::Refused("This file can't be run: it isn't executable.".into()),
+        Ok(_) if !executable(path) => Status::Refused(tr("This file can't be run: it isn't executable.").into()),
         Ok(_) => Status::Exists,
         Err(_) => Status::MissingParent,
     }

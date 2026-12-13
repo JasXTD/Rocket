@@ -1,0 +1,18 @@
+{
+  "needs attention": "需要处理",
+  "local changes": "本地更改",
+  "not initialized": "未初始化",
+  "{n} submodules updated": "已更新 {n} 个子模块",
+  "Submodules are up to date": "子模块已是最新",
+  "{path} left alone, {why}": "{path} 保持不变，{why}",
+  "{moved} · {count} left alone": "{moved} · {count} 个保持不变",
+  "{n} submodules left alone": "{n} 个子模块保持不变",
+  "{path}: updated; previous commit kept at {reference}": "{path}：已更新，原提交保留在 {reference}",
+  "{path}: updated": "{path}：已更新",
+  "{n} updates were not started.": "有 {n} 项更新未开始。",
+  "{path}: left alone, {why}": "{path}：保持不变，{why}",
+  "Submodule update stopped. Inspect the checkout before retrying.": "子模块更新已停止。重试前请检查工作副本。",
+  "Nothing is staged and no commit changes. Other clones aren't affected.": "不会暂存任何内容，也不会更改任何提交。其他克隆不受影响。",
+  "new message": "新消息",
+  "unchanged": "未更改"
+}

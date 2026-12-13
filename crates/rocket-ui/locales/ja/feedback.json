@@ -1,0 +1,23 @@
+{
+  "{branch} · rebasing": "{branch} · リベース中",
+  "Startup settings could not be read: {error}. Existing state is preserved.": "起動設定を読み取れませんでした: {error}。既存の状態は保持されています。",
+  "Could not open the browser link: {error}": "ブラウザーでリンクを開けませんでした: {error}",
+  "Rocket stayed open because an extension draft could not be saved: {error}": "拡張機能の下書きを保存できなかったため、Rocket は開いたままです: {error}",
+  "Drafts/settings could not be loaded or saved: {error}. Existing state is preserved.": "下書きや設定の読み込みまたは保存ができませんでした: {error}。既存の状態は保持されています。",
+  "{operation} did not complete": "「{operation}」は完了しませんでした",
+  "Automatic refresh stopped: {error}. Use F5.": "自動更新が停止しました: {error}。F5 を押してください。",
+  "Drafts/settings could not be saved: {error}. Keep Rocket open or copy your draft before exiting.": "下書きや設定を保存できませんでした: {error}。Rocket を開いたままにするか、終了前に下書きをコピーしてください。",
+  "Binary file. Use Stage file to include it.": "バイナリファイルです。含めるにはファイルをステージしてください。",
+  "Untracked file preview. Stage the whole file to include it.": "未追跡ファイルのプレビューです。含めるにはファイル全体をステージしてください。",
+  "File: {file}": "ファイル: {file}",
+  "Binary content differs.": "バイナリの内容が異なります。",
+  "Git is unavailable. Choose a Git that works, then restart Rocket.": "Git を利用できません。動作する Git を選び、Rocket を再起動してください。",
+  "Rocket cannot start": "Rocket を起動できません",
+  "[Display limited to 16 KiB]": "[表示は 16 KiB まで]",
+  "[Local display limited to 32,000 characters]": "[ローカル表示は 32,000 文字まで]",
+  "Configure and start Rocket's localhost server in {settings} → {mcp}, then share again.": "「{settings} → {mcp}」で Rocket のローカルサーバーを設定して起動し、もう一度共有してください。",
+  "{n} conflicts": "競合 {n} 件",
+  "… [display limited]": "… [一部のみ表示]",
+  "… [subject display limited]": "… [件名を省略]",
+  "… [truncated]": "… [省略]"
+}

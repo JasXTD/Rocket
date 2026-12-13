@@ -8,29 +8,27 @@ impl State {
         widgets: &mut HashMap<String, UiControl>,
     ) {
         ui.add(
-            Label::new(format!(
-                "Before: {}  ·  After: {}",
-                selection.before_label(),
-                selection.after_label()
+            Label::new(trf!(
+                "Before: {before}  ·  After: {after}",
+                before = selection.before_label(), after = selection.after_label()
             ))
             .truncate(),
         );
         let dimensions = |i: Option<&Info>| {
             i.map_or_else(
-                || "absent".into(),
+                || tr("absent").into(),
                 |i| format!("{} × {}", i.width, i.height),
             )
         };
-        ui.small(format!(
-            "{} → {} · aligned at top left",
-            dimensions(self.before.as_ref()),
-            dimensions(self.after.as_ref())
+        ui.small(trf!(
+            "{before} → {after} · aligned at top left",
+            before = dimensions(self.before.as_ref()), after = dimensions(self.after.as_ref())
         ));
         if matches!(self.mode, Mode::Overlay | Mode::Swipe) {
             ui.horizontal_wrapped(|ui| {
                 let r = ui
                     .button("−")
-                    .on_hover_text("Decrease after opacity / move divider left");
+                    .on_hover_text(tr("Decrease after opacity / move divider left"));
                 widgets.insert("image-mix-less".into(), (&r).into());
                 if r.clicked() {
                     self.mix = (self.mix - 0.1).max(0.0);
@@ -38,16 +36,16 @@ impl State {
                 let r = ui.add(
                     Slider::new(&mut self.mix, 0.0..=1.0)
                         .text(if self.mode == Mode::Overlay {
-                            "After opacity"
+                            tr("After opacity")
                         } else {
-                            "Before fraction"
+                            tr("Before fraction")
                         })
                         .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
                 );
                 widgets.insert("image-mix".into(), (&r).into());
                 let r = ui
                     .button("+")
-                    .on_hover_text("Increase after opacity / move divider right");
+                    .on_hover_text(tr("Increase after opacity / move divider right"));
                 widgets.insert("image-mix-more".into(), (&r).into());
                 if r.clicked() {
                     self.mix = (self.mix + 0.1).min(1.0);
@@ -59,14 +57,12 @@ impl State {
                 return;
             }
             if let Some(s) = &self.stats {
-                ui.small(format!(
-                    "{} / {} pixels changed ({:.2}%) · magenta = RGBA differs",
-                    s.changed,
-                    s.compared,
-                    100.0 * s.changed as f64 / s.compared.max(1) as f64
+                ui.small(trf!(
+                    "{changed} / {total} pixels changed ({percent}%) · magenta = RGBA differs",
+                    changed = s.changed, total = s.compared, percent = format!("{:.2}", 100.0 * s.changed as f64 / s.compared.max(1) as f64)
                 ));
                 if let Some([x, y, w, h]) = s.bounds {
-                    ui.small(format!("Changed bounds: x {x}, y {y}, {w} × {h}"));
+                    ui.small(trf!("Changed bounds: x {x}, y {y}, {w} × {h}", x, y, w, h));
                 }
             }
         }

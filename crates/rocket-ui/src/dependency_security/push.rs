@@ -1,4 +1,5 @@
 //! Per-push worker/UI rendezvous. Approval belongs to one pinned push only.
+use crate::i18n::tr;
 use super::{Limits, error_message, scan};
 use crate::app::Rocket;
 use eframe::egui::Context;
@@ -157,7 +158,7 @@ struct Guard {
 impl Guard {
     fn send(&self, event: Event) -> Result<()> {
         self.sender.send(event).map_err(|_| {
-            Error::InvalidInput("The dependency review is unavailable. No push was started.".into())
+            Error::InvalidInput(tr("The dependency review is unavailable. No push was started.").into())
         })?;
         self.context.request_repaint();
         Ok(())
@@ -170,7 +171,7 @@ impl Guard {
     ) -> Result<Vec<(ObjectId, scan::Cached)>> {
         if sources.len() > 32 {
             return Err(Error::InvalidInput(
-                "Review at most 32 pushed tips in one dependency check.".into(),
+                tr("Review at most 32 pushed tips in one dependency check.").into(),
             ));
         }
         let limits = &self.config.limits;
@@ -195,8 +196,8 @@ impl Guard {
         for (source, inventory) in inventories {
             cancel.check()?;
             let cached = if inventory.files.is_empty() {
-                let mut notes = inventory.notes.clone();
-                notes.push("No supported dependency files were found at this pushed tip. Dependency coverage is unavailable.".into());
+                let mut notes = inventory.report_notes();
+                notes.push(tr("No supported dependency files were found at this pushed tip. Dependency coverage is unavailable.").into());
                 scan::Cached {
                     inventory: inventory.fingerprint()?,
                     database: vec![],
@@ -222,7 +223,7 @@ impl Guard {
             };
             findings += cached.report.findings.len();
             if findings > 5_000 {
-                return Err(Error::InvalidInput("Combined dependency warnings exceed the 5,000-finding review limit. Push fewer refs at a time.".into()));
+                return Err(Error::InvalidInput(tr("Combined dependency warnings exceed the 5,000-finding review limit. Push fewer refs at a time.").into()));
             }
             results.push((source.clone(), cached));
         }
@@ -267,7 +268,7 @@ impl Guard {
                 && scan::databases(&self.config.cache, &cached.inventory.ecosystems(), cancel)?
                     != cached.database
             {
-                return Err(Error::InvalidInput("Advisory data changed during the push review. Run Push again to review the current result.".into()));
+                return Err(Error::InvalidInput(tr("Advisory data changed during the push review. Run Push again to review the current result.").into()));
             }
         }
         Ok(())

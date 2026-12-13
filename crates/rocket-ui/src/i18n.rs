@@ -127,11 +127,6 @@ impl Language {
         }
     }
 
-    /// Unfinished catalogs stay explicitly marked even after the user selects one.
-    pub fn is_preview(self) -> bool {
-        !RELEASED.contains(&self)
-    }
-
     /// The language a system language name stands for, written the Windows way (zh-CN,
     /// de-CH, ar-SA) or the Linux way (zh_CN.UTF-8). Traditional Chinese, Italian and the
     /// rest have none.
@@ -240,10 +235,6 @@ impl Language {
     }
 }
 
-/// Complete translations. Other offered catalogs carry a Preview label and use
-/// English for missing strings; the catalog test enforces completeness here.
-const RELEASED: &[Language] = &[Language::English];
-
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 static SYSTEM: AtomicU8 = AtomicU8::new(0);
 /// The system's first Han language (0 Chinese, 1 Japanese, 2 Korean), for the font order
@@ -280,7 +271,7 @@ fn han_of(name: &str) -> Option<Han> {
     }
 }
 
-/// All selectable catalogs, including explicitly labelled previews. Pseudo stays
+/// All supported interface languages. The pseudo-locale stays
 /// developer-only and cannot be selected or persisted through Preferences.
 pub fn offered() -> &'static [Language] {
     &Language::ALL
@@ -359,8 +350,15 @@ macro_rules! files {
         )*]
     };
 }
-const FILES: &[(Language, &str, &str)] =
-    files!["common", "menus", "chrome", "views", "diff", "preferences", "git-settings", "terminal", "commit-draft", "settings-extra", "dialogs-extra", "advanced-views", "advanced-workflows", "dialogs-more", "custom-command-extra", "workflow-ui", "map-extra", "actions-extra", "batch-extra", "recovery-extra", "commit-actions-extra", "hosting-extra", "agents", "history-index", "insights"];
+const FILES: &[(Language, &str, &str)] = files![
+    "common", "menus", "chrome", "views", "diff", "preferences", "git-settings", "terminal",
+    "commit-draft", "settings-extra", "dialogs-extra", "advanced-views", "advanced-workflows",
+    "dialogs-more", "custom-command-extra", "workflow-ui", "map-extra", "actions-extra",
+    "batch-extra", "recovery-extra", "commit-actions-extra", "hosting-extra", "agents",
+    "history-index", "insights", "guided", "navigation", "shortcuts", "progress", "window",
+    "repository-ui", "git-dialogs", "review-ui", "activity-ui", "workflow-results",
+    "submodule-updates", "outcomes", "feedback", "dependency-feedback",
+];
 
 /// One catalog entry: a text, or a counted phrase's forms by CLDR category.
 #[derive(Clone, Debug)]
@@ -601,17 +599,14 @@ mod tests {
     }
 
     #[test]
-    fn preview_choices_are_available_and_saved_choices_resolve_without_an_override() {
+    fn each_interface_language_can_be_detected_and_selected() {
         assert_eq!(offered(), &Language::ALL);
         assert!(!offered().contains(&Language::Pseudo));
-        assert!(!Language::English.is_preview());
-        for language in Language::ALL {
+        for &language in offered() {
+            assert_eq!(pick([language.tag()].into_iter(), offered()), language);
             assert_eq!(resolve_in(Some(language), offered(), Language::English), language);
-            assert_eq!(language.is_preview(), !RELEASED.contains(&language));
+            assert_eq!(resolve_in(None, offered(), language), language);
         }
-        assert!(Language::ChineseSimplified.is_preview());
-        assert_eq!(pick(["zh-CN"].into_iter(), offered()), Language::ChineseSimplified, "automatic selection includes supported previews");
-        assert_eq!(resolve_in(None, offered(), Language::English), Language::English);
     }
 
     #[test]
@@ -925,8 +920,6 @@ mod tests {
             }
             let missing = code.keys().filter(|key| !found.contains_key(*key)).count();
             eprintln!("{}: {} of {} strings translated", language.tag(), code.len() - missing, code.len());
-            // Preview describes untranslated screens and linguistic review, not permission
-            // to silently lose coverage of messages already wired into localization.
             if missing > 0 {
                 problems.push(format!("{} has {missing} registered strings untranslated", language.tag()));
             }
@@ -1188,8 +1181,22 @@ With a second line.
             let mut problems = Vec::new();
             for language in Language::ALL {
                 scoped(language, || {
+                    app.language = Some(language);
                     ctx.set_fonts(crate::fonts::definitions());
+                    let guide = ctx.run_ui(RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(780.0, 620.0))),
+                        ..Default::default()
+                    }, |ui| app.setup_view(ui, &mut Vec::new()));
+                    let mut steps = Vec::new();
+                    for shape in &guide.shapes { texts(&shape.shape, &mut steps); }
+                    for key in ["Git is ready", "Choose a repository"] {
+                        assert!(steps.iter().any(|text| text == tr(key)), "{} / Setup Guide: missing {key}", language.tag());
+                    }
+                    guide.drop_without_applying_deltas();
                     for (page, heading, field) in [
+                        (Page::General, "Languages", "Show sidebar"),
+                        (Page::Appearance, "Theme", "Dark"),
+                        (Page::Shortcuts, "Command", "Open repository"),
                         (Page::Git, "Git program", "Automatic"),
                         (Page::Terminal, "Shell", "Program"),
                         (Page::Commit, "AI drafts", "Draft with"),
@@ -1207,9 +1214,13 @@ With a second line.
                                 if pass == 2 {
                                     let mut shown = Vec::new();
                                     for shape in &output.shapes { texts(&shape.shape, &mut shown); }
+                                    if page == Page::General {
+                                        assert!(shown.iter().any(|text| text == language.name()),
+                                            "{} at {width}: expected the native language name without a status suffix", language.tag());
+                                    }
                                     for key in [heading, field] {
                                         // Card captions use uppercase; field labels retain catalog case.
-                                        let caption = page == Page::Commit && key == heading;
+                                        let caption = matches!(page, Page::Shortcuts | Page::Commit) && key == heading;
                                         let expected = if caption { tr(key).to_uppercase() } else { tr(key).to_owned() };
                                         let english = if caption { key.to_uppercase() } else { key.to_owned() };
                                         assert!(shown.contains(&expected), "{} / {page:?} at {width}: missing translated {key}", language.tag());
@@ -1275,6 +1286,42 @@ With a second line.
             visit(&clipped.shape, text, button, &mut found);
         }
         found
+    }
+
+    #[test]
+    fn localized_theme_and_picture_names_fit_the_compact_picker() {
+        crate::test_common::isolated("ROCKET_THEME_LANGUAGE_CASE", "i18n::tests::localized_theme_and_picture_names_fit_the_compact_picker", || {
+            use crate::{app::Rocket, theme::{Choice, Picture}};
+            use eframe::egui::{Context, Pos2, RawInput, Rect, vec2};
+            let fixture = crate::test_common::Fixture::new();
+            let ctx = Context::default();
+            let mut app = Rocket::with_storage(&ctx, vec![], fixture.root.join("logs"), fixture.root.join("state"));
+            crate::batch::flow_tests::wait(&ctx, &mut app);
+            app.theme.choice = Choice::Custom;
+            app.theme.custom.picture = Picture::Stars;
+            for language in Language::ALL {
+                scoped(language, || {
+                    ctx.set_fonts(crate::fonts::definitions());
+                    app.frame_widgets.clear();
+                    // A full scroll surface at the compact settings pane's width.
+                    let frame = ctx.run_ui(RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(610.0, 1800.0))),
+                        ..Default::default()
+                    }, |ui| { app.appearance_page(ui); });
+                    let choices = Choice::ALL.map(|c| (format!("theme-{}", c.key()), c.label()));
+                    let pictures = Picture::BUILT_IN.map(|p| (format!("theme-picture-{}", p.key()), p.label()));
+                    for (id, text) in choices.into_iter().chain(pictures).chain([
+                        ("theme-picture-choose".into(), tr("Choose image")),
+                        ("theme-picture-none".into(), tr("None")),
+                    ]) {
+                        let tile = app.frame_widgets[&id].rect;
+                        let label = label_on(&frame, text, tile).unwrap_or_else(|| panic!("{language:?} missing {id}"));
+                        assert!(!label.elided && tile.contains_rect(label.rect), "{language:?} {id}: {label:?} in {tile:?}");
+                    }
+                    frame.drop_without_applying_deltas();
+                });
+            }
+        });
     }
 
     /// Every translated Browse button beside a path field shows its label whole, on the

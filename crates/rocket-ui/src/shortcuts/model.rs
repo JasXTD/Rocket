@@ -1,4 +1,5 @@
 //! Stable command IDs and bounded, exact (not subset) input chords.
+use crate::i18n::{mark, tr, trf};
 use eframe::egui::{Key, Modifiers, PointerButton};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -40,162 +41,162 @@ pub const COMMANDS: &[Command] = &[
     Command {
         action: Action::New,
         id: "new",
-        label: "New repository",
-        group: "Repositories",
+        label: mark("New repository"),
+        group: mark("Repositories"),
         default: "Ctrl+N",
     },
     Command {
         action: Action::Open,
         id: "open",
-        label: "Open repository",
-        group: "Repositories",
+        label: mark("Open repository"),
+        group: mark("Repositories"),
         default: "Ctrl+O",
     },
     Command {
         action: Action::Clone,
         id: "clone",
-        label: "Clone repository",
-        group: "Repositories",
+        label: mark("Clone repository"),
+        group: mark("Repositories"),
         default: "Ctrl+Shift+O",
     },
     Command {
         action: Action::Explore,
         id: "explore",
-        label: "Explore repositories",
-        group: "Repositories",
+        label: mark("Explore repositories"),
+        group: mark("Repositories"),
         default: "Ctrl+Shift+E",
     },
     Command {
         action: Action::Manager,
         id: "manager",
-        label: "Repository manager",
-        group: "Repositories",
+        label: mark("Repository manager"),
+        group: mark("Repositories"),
         default: "Ctrl+Shift+M",
     },
     Command {
         action: Action::Close,
         id: "close",
-        label: "Close repository",
-        group: "Repositories",
+        label: mark("Close repository"),
+        group: mark("Repositories"),
         default: "Ctrl+W",
     },
     Command {
         action: Action::Reopen,
         id: "reopen",
-        label: "Reopen closed repository",
-        group: "Repositories",
+        label: mark("Reopen closed repository"),
+        group: mark("Repositories"),
         default: "Ctrl+Shift+T",
     },
     Command {
         action: Action::Next,
         id: "next",
-        label: "Next repository",
-        group: "Repositories",
+        label: mark("Next repository"),
+        group: mark("Repositories"),
         default: "Ctrl+Tab",
     },
     Command {
         action: Action::Previous,
         id: "previous",
-        label: "Previous repository",
-        group: "Repositories",
+        label: mark("Previous repository"),
+        group: mark("Repositories"),
         default: "Ctrl+Shift+Tab",
     },
     Command {
         action: Action::Palette,
         id: "palette",
-        label: "Command palette",
-        group: "Panels",
+        label: mark("Command palette"),
+        group: mark("Panels"),
         default: "Ctrl+K",
     },
     Command {
         action: Action::Sidebar,
         id: "sidebar",
-        label: "Sidebar",
-        group: "Panels",
+        label: mark("Sidebar"),
+        group: mark("Panels"),
         default: "Ctrl+B",
     },
     Command {
         action: Action::Activity,
         id: "activity",
-        label: "Activity",
-        group: "Panels",
+        label: mark("Activity"),
+        group: mark("Panels"),
         default: "Ctrl+`",
     },
     Command {
         action: Action::Terminal,
         id: "terminal",
-        label: "Terminal",
-        group: "Panels",
+        label: mark("Terminal"),
+        group: mark("Panels"),
         default: "Ctrl+Shift+`",
     },
     Command {
         action: Action::Preferences,
         id: "preferences",
-        label: "Preferences",
-        group: "Panels",
+        label: mark("Preferences"),
+        group: mark("Panels"),
         default: "Ctrl+,",
     },
     Command {
         action: Action::Changes,
         id: "changes",
-        label: "Show changes",
-        group: "Panels",
+        label: mark("Show changes"),
+        group: mark("Panels"),
         default: "",
     },
     Command {
         action: Action::History,
         id: "history",
-        label: "Show commits",
-        group: "Panels",
+        label: mark("Show commits"),
+        group: mark("Panels"),
         default: "",
     },
     Command {
         action: Action::SearchFiles,
         id: "search-files",
-        label: "Search in files",
-        group: "Panels",
+        label: mark("Search in files"),
+        group: mark("Panels"),
         default: "Ctrl+Shift+F",
     },
     Command {
         action: Action::Commit,
         id: "commit",
-        label: "Commit staged changes",
-        group: "Working",
+        label: mark("Commit staged changes"),
+        group: mark("Working"),
         default: "Ctrl+Enter",
     },
     Command {
         action: Action::Branch,
         id: "branch",
-        label: "New branch",
-        group: "Working",
+        label: mark("New branch"),
+        group: mark("Working"),
         default: "Ctrl+Shift+B",
     },
     Command {
         action: Action::Refresh,
         id: "refresh",
-        label: "Refresh",
-        group: "Working",
+        label: mark("Refresh"),
+        group: mark("Working"),
         default: "F5",
     },
     Command {
         action: Action::Fetch,
         id: "fetch",
-        label: "Fetch review",
-        group: "Working",
+        label: mark("Fetch review"),
+        group: mark("Working"),
         default: "",
     },
     Command {
         action: Action::Pull,
         id: "pull",
-        label: "Pull review",
-        group: "Working",
+        label: mark("Pull review"),
+        group: mark("Working"),
         default: "",
     },
     Command {
         action: Action::Push,
         id: "push",
-        label: "Push review",
-        group: "Working",
+        label: mark("Push review"),
+        group: mark("Working"),
         default: "",
     },
 ];
@@ -333,12 +334,12 @@ impl Binding {
     }
     fn validate_for(self, mac: bool) -> Result<(), String> {
         if self.modifiers > 15 || (!mac && self.modifiers & 8 != 0) {
-            return Err("Unsupported modifier.".into());
+            return Err(tr("Unsupported modifier.").into());
         }
         match self.trigger {
             Trigger::Mouse(PointerButton::Extra1|PointerButton::Extra2)=>Ok(()),
             Trigger::Mouse(_)|Trigger::Wheel(_) if self.modifiers!=0=>Ok(()),
-            Trigger::Mouse(_)|Trigger::Wheel(_)=>Err("Add a modifier. Plain clicks and wheel scrolling keep their normal behavior.".into()),
+            Trigger::Mouse(_)|Trigger::Wheel(_)=>Err(tr("Add a modifier. Plain clicks and wheel scrolling keep their normal behavior.").into()),
             Trigger::Key(k)=>{
                 let m=self.modifiers;let function=k.name().starts_with('F')&&k.name()[1..].parse::<u8>().is_ok();
                 if matches!(k,Key::Escape|Key::F1) || (m&2!=0&&matches!(k,Key::Tab|Key::F4|Key::Space))
@@ -346,9 +347,9 @@ impl Binding {
                     || (m&8!=0&&matches!(k,Key::Tab|Key::Space|Key::Q|Key::Backtick))
                     || (m&8!=0&&m&4==0&&matches!(k,Key::H|Key::M))
                     || (m&3==3&&!function) {
-                    return Err("Reserved for text editing, AltGr, zoom, Help or the operating system.".into())
+                    return Err(tr("Reserved for text editing, AltGr, zoom, Help or the operating system.").into())
                 }
-                if m&11==0&&!function{return Err("Use a command modifier with this key so ordinary typing and focus navigation stay available.".into())}Ok(())
+                if m&11==0&&!function{return Err(tr("Use a command modifier with this key so ordinary typing and focus navigation stay available.").into())}Ok(())
             }
         }
     }
@@ -389,21 +390,18 @@ impl Bindings {
     }
     pub fn set(&mut self, action: Action, bindings: Vec<Binding>) -> Result<(), String> {
         if bindings.len() > 2 {
-            return Err("A command supports up to two shortcuts.".into());
+            return Err(tr("A command supports up to two shortcuts.").into());
         }
         for (i, b) in bindings.iter().enumerate() {
             b.validate()?;
             if bindings[..i].contains(b) {
-                return Err("This shortcut is already on this command.".into());
+                return Err(tr("This shortcut is already on this command.").into());
             }
             if let Some(other) = COMMANDS
                 .iter()
                 .find(|c| c.action != action && self.get(c.action).contains(b))
             {
-                return Err(format!(
-                    "Already used by {}. Choose another input or clear that binding first.",
-                    other.label
-                ));
+                return Err(trf!("Already used by {command}. Choose another input or clear that binding first.", command = tr(other.label)));
             }
         }
         let defaults = Self::default().get(action);

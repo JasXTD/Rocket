@@ -1,0 +1,30 @@
+{
+  "{branch} · rebasing": "{branch} · جارٍ تغيير الأساس",
+  "Startup settings could not be read: {error}. Existing state is preserved.": "تعذرت قراءة إعدادات بدء التشغيل: {error}. حُفظت الحالة الحالية.",
+  "Could not open the browser link: {error}": "تعذّر فتح الرابط في المتصفح: {error}",
+  "Rocket stayed open because an extension draft could not be saved: {error}": "بقي Rocket مفتوحًا لتعذّر حفظ مسودة إضافة: {error}",
+  "Drafts/settings could not be loaded or saved: {error}. Existing state is preserved.": "تعذّر تحميل المسودات أو الإعدادات أو حفظها: {error}. حُفظت الحالة الحالية.",
+  "{operation} did not complete": "لم تكتمل العملية «{operation}»",
+  "Automatic refresh stopped: {error}. Use F5.": "توقف التحديث التلقائي: {error}. اضغط على F5.",
+  "Drafts/settings could not be saved: {error}. Keep Rocket open or copy your draft before exiting.": "تعذّر حفظ المسودات أو الإعدادات: {error}. أبقِ Rocket مفتوحًا أو انسخ مسودتك قبل الخروج.",
+  "Binary file. Use Stage file to include it.": "ملف ثنائي. جهّز الملف لتضمينه.",
+  "Untracked file preview. Stage the whole file to include it.": "معاينة ملف غير متتبَّع. جهّز الملف بأكمله لتضمينه.",
+  "File: {file}": "الملف: {file}",
+  "Binary content differs.": "يختلف المحتوى الثنائي.",
+  "Git is unavailable. Choose a Git that works, then restart Rocket.": "Git غير متاح. اختر نسخة Git تعمل ثم أعد تشغيل Rocket.",
+  "Rocket cannot start": "تعذّر بدء تشغيل Rocket",
+  "[Display limited to 16 KiB]": "[يقتصر العرض على 16 KiB]",
+  "[Local display limited to 32,000 characters]": "[يقتصر العرض المحلي على 32,000 حرف]",
+  "Configure and start Rocket's localhost server in {settings} → {mcp}, then share again.": "اضبط خادم Rocket المحلي وشغّله في {settings} → {mcp}، ثم شارك من جديد.",
+  "{n} conflicts": {
+    "zero": "لا تعارضات",
+    "one": "تعارض واحد",
+    "two": "تعارضان",
+    "few": "{n} تعارضات",
+    "many": "{n} تعارضًا",
+    "other": "{n} تعارض"
+  },
+  "… [display limited]": "… [العرض محدود]",
+  "… [subject display limited]": "… [عُرض جزء من العنوان]",
+  "… [truncated]": "… [مقتطع]"
+}

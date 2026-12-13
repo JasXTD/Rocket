@@ -1,0 +1,27 @@
+{
+  "{branch} · rebasing": "{branch} · идёт перебазирование",
+  "Startup settings could not be read: {error}. Existing state is preserved.": "Не удалось прочитать параметры запуска: {error}. Текущее состояние сохранено.",
+  "Could not open the browser link: {error}": "Не удалось открыть ссылку в браузере: {error}",
+  "Rocket stayed open because an extension draft could not be saved: {error}": "Rocket остаётся открытым, так как не удалось сохранить черновик расширения: {error}",
+  "Drafts/settings could not be loaded or saved: {error}. Existing state is preserved.": "Не удалось загрузить или сохранить черновики или настройки: {error}. Текущее состояние сохранено.",
+  "{operation} did not complete": "Операция «{operation}» не завершена",
+  "Automatic refresh stopped: {error}. Use F5.": "Автообновление остановлено: {error}. Нажмите F5.",
+  "Drafts/settings could not be saved: {error}. Keep Rocket open or copy your draft before exiting.": "Не удалось сохранить черновики или настройки: {error}. Оставьте Rocket открытым или скопируйте черновик перед выходом.",
+  "Binary file. Use Stage file to include it.": "Двоичный файл. Чтобы включить его, добавьте файл в индекс.",
+  "Untracked file preview. Stage the whole file to include it.": "Просмотр неотслеживаемого файла. Чтобы включить его, добавьте весь файл в индекс.",
+  "File: {file}": "Файл: {file}",
+  "Binary content differs.": "Двоичное содержимое различается.",
+  "Git is unavailable. Choose a Git that works, then restart Rocket.": "Git недоступен. Выберите работающую установку Git и перезапустите Rocket.",
+  "Rocket cannot start": "Не удаётся запустить Rocket",
+  "[Display limited to 16 KiB]": "[Показано до 16 КиБ]",
+  "[Local display limited to 32,000 characters]": "[Локально показано до 32 000 символов]",
+  "Configure and start Rocket's localhost server in {settings} → {mcp}, then share again.": "Настройте и запустите локальный сервер Rocket в разделе «{settings} → {mcp}», затем повторите отправку.",
+  "{n} conflicts": {
+    "one": "{n} конфликт",
+    "few": "{n} конфликта",
+    "many": "{n} конфликтов"
+  },
+  "… [display limited]": "… [показано частично]",
+  "… [subject display limited]": "… [заголовок сокращён]",
+  "… [truncated]": "… [обрезано]"
+}

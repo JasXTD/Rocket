@@ -1,4 +1,5 @@
 //! Saved shortcuts only. No filesystem operation belongs in this model.
+use crate::i18n::tr;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -54,7 +55,7 @@ pub fn valid_name(name: &str) -> Checked<()> {
         || name.chars().any(char::is_control)
     {
         Err(
-            "Use a name with 1–512 UTF-8 bytes, without surrounding whitespace or control characters.",
+            tr("Use a name with 1–512 UTF-8 bytes, without surrounding whitespace or control characters."),
         )
     } else {
         Ok(())
@@ -97,7 +98,7 @@ impl Library {
             || self.folders.len() > MAX_FOLDERS
             || self.workspaces.len() > MAX_WORKSPACES
         {
-            return Err("The saved repository library exceeds its size limit.");
+            return Err(tr("The saved repository library exceeds its size limit."));
         }
         let mut ids = BTreeSet::new();
         for (id, name) in self
@@ -110,12 +111,12 @@ impl Library {
             valid_name(name)?;
             if id == 0 || id >= self.next_id || !ids.insert(id) {
                 return Err(
-                    "Invalid saved repository identifiers; existing settings are preserved.",
+                    tr("Invalid saved repository identifiers; existing settings are preserved."),
                 );
             }
         }
         if self.next_id == 0 || self.next_id == u64::MAX {
-            return Err("Saved repository identifiers are exhausted.");
+            return Err(tr("Saved repository identifiers are exhausted."));
         }
         let unique_names = |names: Vec<&str>| {
             let count = names.len();
@@ -127,13 +128,13 @@ impl Library {
                 == count
         };
         if !unique_names(self.folders.iter().map(|v| v.name.as_str()).collect()) {
-            return Err("Folder names must be unique.");
+            return Err(tr("Folder names must be unique."));
         }
         let mut names = BTreeSet::new();
         for workspace in &self.workspaces {
             if !names.insert((workspace.parent, workspace.name.to_lowercase())) {
                 return Err(
-                    "A workspace with that name already exists under this parent. Rename or move it first.",
+                    tr("A workspace with that name already exists under this parent. Rename or move it first."),
                 );
             }
             let mut seen = BTreeSet::from([workspace.id]);
@@ -141,19 +142,19 @@ impl Library {
             while let Some(id) = parent {
                 if !seen.insert(id) {
                     return Err(
-                        "A workspace cannot be its own parent or be moved inside one of its children.",
+                        tr("A workspace cannot be its own parent or be moved inside one of its children."),
                     );
                 }
                 if seen.len() > MAX_WORKSPACE_DEPTH {
                     return Err(
-                        "Workspaces support up to eight nested levels. Choose a higher parent.",
+                        tr("Workspaces support up to eight nested levels. Choose a higher parent."),
                     );
                 }
                 parent = self
                     .workspaces
                     .iter()
                     .find(|w| w.id == id)
-                    .ok_or("Parent workspace no longer exists.")?
+                    .ok_or(tr("Parent workspace no longer exists."))?
                     .parent;
             }
         }
@@ -163,16 +164,16 @@ impl Library {
                 || repo.path.as_os_str().is_empty()
                 || repo.path.as_os_str().as_encoded_bytes().contains(&0)
             {
-                return Err("Use an absolute repository folder path.");
+                return Err(tr("Use an absolute repository folder path."));
             }
             if !paths.insert(path_key(&repo.path)) {
-                return Err("This repository is already saved.");
+                return Err(tr("This repository is already saved."));
             }
             if repo
                 .folder
                 .is_some_and(|id| !self.folders.iter().any(|f| f.id == id))
             {
-                return Err("Saved folder no longer exists.");
+                return Err(tr("Saved folder no longer exists."));
             }
         }
         for workspace in &self.workspaces {
@@ -187,14 +188,14 @@ impl Library {
                     .active
                     .is_some_and(|id| !workspace.repositories.contains(&id))
             {
-                return Err("Invalid workspace membership; review the saved repositories.");
+                return Err(tr("Invalid workspace membership; review the saved repositories."));
             }
         }
         Ok(())
     }
     fn id(&mut self) -> Checked<u64> {
         if self.next_id == 0 || self.next_id >= u64::MAX - 1 {
-            return Err("Saved repository identifiers are exhausted.");
+            return Err(tr("Saved repository identifiers are exhausted."));
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -203,14 +204,14 @@ impl Library {
     pub fn add_folder(&mut self, name: String) -> Checked<u64> {
         valid_name(&name)?;
         if self.folders.len() >= MAX_FOLDERS {
-            return Err("At most 128 folders can be saved.");
+            return Err(tr("At most 128 folders can be saved."));
         }
         if self
             .folders
             .iter()
             .any(|f| f.name.to_lowercase() == name.to_lowercase())
         {
-            return Err("A folder with that name already exists.");
+            return Err(tr("A folder with that name already exists."));
         }
         let id = self.id()?;
         self.folders.push(Folder { id, name });
@@ -223,12 +224,12 @@ impl Library {
             .iter()
             .any(|f| f.id != id && f.name.to_lowercase() == name.to_lowercase())
         {
-            return Err("A folder with that name already exists.");
+            return Err(tr("A folder with that name already exists."));
         }
         self.folders
             .iter_mut()
             .find(|f| f.id == id)
-            .ok_or("Folder no longer exists.")?
+            .ok_or(tr("Folder no longer exists."))?
             .name = name;
         Ok(())
     }
@@ -237,7 +238,7 @@ impl Library {
             .folders
             .iter()
             .position(|f| f.id == id)
-            .ok_or("Folder no longer exists.")?;
+            .ok_or(tr("Folder no longer exists."))?;
         self.folders.remove(i);
         for repo in &mut self.repositories {
             if repo.folder == Some(id) {
@@ -258,13 +259,13 @@ impl Library {
         }
         valid_name(&name)?;
         if !path.is_absolute() {
-            return Err("Use an absolute repository folder path.");
+            return Err(tr("Use an absolute repository folder path."));
         }
         if folder.is_some_and(|id| !self.folders.iter().any(|f| f.id == id)) {
-            return Err("Folder no longer exists.");
+            return Err(tr("Folder no longer exists."));
         }
         if self.repositories.len() >= MAX_REPOSITORIES {
-            return Err("At most 1,024 repositories can be saved.");
+            return Err(tr("At most 1,024 repositories can be saved."));
         }
         let id = self.id()?;
         self.repositories.push(SavedRepository {
@@ -284,23 +285,23 @@ impl Library {
     ) -> Checked<()> {
         valid_name(&name)?;
         if !path.is_absolute() {
-            return Err("Use an absolute repository folder path.");
+            return Err(tr("Use an absolute repository folder path."));
         }
         if self
             .repositories
             .iter()
             .any(|r| r.id != id && same_path(&r.path, &path))
         {
-            return Err("That folder already has a saved repository.");
+            return Err(tr("That folder already has a saved repository."));
         }
         if folder.is_some_and(|id| !self.folders.iter().any(|f| f.id == id)) {
-            return Err("Folder no longer exists.");
+            return Err(tr("Folder no longer exists."));
         }
         let repo = self
             .repositories
             .iter_mut()
             .find(|r| r.id == id)
-            .ok_or("Saved repository no longer exists.")?;
+            .ok_or(tr("Saved repository no longer exists."))?;
         repo.name = name;
         repo.path = path;
         repo.folder = folder;
@@ -311,7 +312,7 @@ impl Library {
             .repositories
             .iter()
             .position(|r| r.id == id)
-            .ok_or("Saved repository no longer exists.")?;
+            .ok_or(tr("Saved repository no longer exists."))?;
         self.repositories.remove(i);
         for workspace in &mut self.workspaces {
             workspace.repositories.retain(|r| *r != id);
@@ -345,7 +346,7 @@ impl Library {
         valid_name(&name)?;
         if repositories.len() > MAX_WORKSPACE_REPOSITORIES {
             return Err(
-                "Select up to 64 saved repositories. An empty workspace can organize child workspaces.",
+                tr("Select up to 64 saved repositories. An empty workspace can organize child workspaces."),
             );
         }
         if repositories.iter().collect::<BTreeSet<_>>().len() != repositories.len()
@@ -354,7 +355,7 @@ impl Library {
                 .any(|id| !self.repositories.iter().any(|r| r.id == *id))
             || active.is_some_and(|id| !repositories.contains(&id))
         {
-            return Err("Review the workspace selection and active repository.");
+            return Err(tr("Review the workspace selection and active repository."));
         }
         // Validate the entire proposed tree before changing IDs, membership or parents.
         // Moving a subtree can exceed the depth limit even when its new root fits.
@@ -364,7 +365,7 @@ impl Library {
                 .workspaces
                 .iter_mut()
                 .find(|w| w.id == id)
-                .ok_or("Workspace no longer exists.")?;
+                .ok_or(tr("Workspace no longer exists."))?;
             w.name = name;
             w.parent = parent;
             w.repositories = repositories;
@@ -372,7 +373,7 @@ impl Library {
             id
         } else {
             if draft.workspaces.len() >= MAX_WORKSPACES {
-                return Err("At most 128 workspaces can be saved.");
+                return Err(tr("At most 128 workspaces can be saved."));
             }
             let id = draft.id()?;
             draft.workspaces.push(Workspace {
@@ -393,7 +394,7 @@ impl Library {
             .workspaces
             .iter()
             .position(|w| w.id == id)
-            .ok_or("Workspace no longer exists.")?;
+            .ok_or(tr("Workspace no longer exists."))?;
         let parent = self.workspaces[i].parent;
         let mut draft = self.clone();
         draft.workspaces.remove(i);
@@ -475,7 +476,7 @@ impl Library {
         let start = tree
             .iter()
             .position(|(wid, _)| *wid == id)
-            .ok_or("Workspace no longer exists.")?;
+            .ok_or(tr("Workspace no longer exists."))?;
         let depth = tree[start].1;
         let mut members = Vec::new();
         let mut seen = BTreeSet::new();
@@ -490,7 +491,7 @@ impl Library {
                     }
                     if members.len() > MAX_WORKSPACE_REPOSITORIES {
                         return Err(
-                            "This selection contains more than 64 unique repositories. Open a smaller workspace or turn off Include nested workspaces.",
+                            tr("This selection contains more than 64 unique repositories. Open a smaller workspace or turn off Include nested workspaces."),
                         );
                     }
                 }

@@ -3822,6 +3822,7 @@ mod tests {
                 clone_progress,
                 force_push_progress,
                 force_push_phase: None,
+                keep_stage: 0,
                 progress: "Checking out the next revision".into(),
                 fraction: None,
                 cancelling: false,

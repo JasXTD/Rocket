@@ -1,0 +1,27 @@
+{
+  "needs attention": "behöver granskas",
+  "local changes": "lokala ändringar",
+  "not initialized": "inte initierad",
+  "{n} submodules updated": {
+    "one": "{n} undermodul uppdaterad",
+    "other": "{n} undermoduler uppdaterade"
+  },
+  "Submodules are up to date": "Undermodulerna är aktuella",
+  "{path} left alone, {why}": "{path} lämnades oförändrad, {why}",
+  "{moved} · {count} left alone": "{moved} · oförändrade: {count}",
+  "{n} submodules left alone": {
+    "one": "{n} undermodul lämnad oförändrad",
+    "other": "{n} undermoduler lämnade oförändrade"
+  },
+  "{path}: updated; previous commit kept at {reference}": "{path}: uppdaterad, föregående commit behölls i {reference}",
+  "{path}: updated": "{path}: uppdaterad",
+  "{n} updates were not started.": {
+    "one": "{n} uppdatering startades inte.",
+    "other": "{n} uppdateringar startades inte."
+  },
+  "{path}: left alone, {why}": "{path}: lämnades oförändrad, {why}",
+  "Submodule update stopped. Inspect the checkout before retrying.": "Uppdateringen av undermoduler stoppades. Kontrollera arbetskopian innan du försöker igen.",
+  "Nothing is staged and no commit changes. Other clones aren't affected.": "Inget läggs till i indexet och ingen commit ändras. Andra kloner påverkas inte.",
+  "new message": "nytt meddelande",
+  "unchanged": "oförändrad"
+}

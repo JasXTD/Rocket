@@ -9,24 +9,24 @@ pub(crate) const FOLDER_HINT: &str = if cfg!(target_os = "macos") { "Show in Fin
 fn opener() -> Result<Command> {
     #[cfg(windows)]
     { std::env::var_os("SystemRoot").map(|p| Command::new(Path::new(&p).join("explorer.exe")))
-        .ok_or(Error::InvalidInput("SystemRoot is not set".into())) }
+        .ok_or(Error::InvalidInput(crate::i18n::tr("SystemRoot is not set").into())) }
     #[cfg(target_os = "macos")]
     { Ok(Command::new("/usr/bin/open")) }
     #[cfg(target_os = "linux")]
     { Ok(Command::new("/usr/bin/xdg-open")) }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-    { Err(Error::InvalidInput("Desktop opening is unavailable on this platform".into())) }
+    { Err(Error::InvalidInput(crate::i18n::tr("Desktop opening is unavailable on this platform").into())) }
 }
 
 pub(crate) fn browser_command(url: &str) -> Result<Command> {
-    if !rocket_git::https_url(url) { return Err(Error::InvalidInput("Rocket opens only plain HTTPS links".into())); }
+    if !rocket_git::https_url(url) { return Err(Error::InvalidInput(crate::i18n::tr("Rocket opens only plain HTTPS links").into())); }
     let mut command = opener()?;
     command.arg(url);
     Ok(command)
 }
 
 pub(crate) fn folder_command(path: &Path) -> Result<Command> {
-    if !path.is_absolute() || !path.is_dir() { return Err(Error::InvalidInput("Choose an existing absolute folder".into())); }
+    if !path.is_absolute() || !path.is_dir() { return Err(Error::InvalidInput(crate::i18n::tr("Choose an existing absolute folder").into())); }
     let mut command = opener()?;
     #[cfg(windows)]
     {
@@ -54,7 +54,7 @@ fn run(mut command: Command, cancel: CancellationToken) -> Result<()> {
     let started = Instant::now();
     loop {
         let stopped = cancel.check().err().or_else(|| (started.elapsed() >= Duration::from_secs(10))
-            .then_some(Error::InvalidInput("Desktop opener did not finish within ten seconds".into())));
+            .then(|| Error::InvalidInput(crate::i18n::tr("Desktop opener did not finish within ten seconds").into())));
         if let Some(error) = stopped {
             // Only stop/reap our launcher, never an already opened browser/Finder.
             let _ = child.kill();
@@ -65,7 +65,7 @@ fn run(mut command: Command, cancel: CancellationToken) -> Result<()> {
             Ok(Some(status)) => {
                 // Explorer's handoff exit code is not a reliable success signal.
                 return if cfg!(windows) || status.success() { Ok(()) }
-                    else { Err(Error::InvalidInput("Desktop opener refused the request; check the default application".into())) };
+                    else { Err(Error::InvalidInput(crate::i18n::tr("Desktop opener refused the request; check the default application").into())) };
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(source) => {
@@ -80,7 +80,7 @@ impl Rocket {
     pub(crate) fn launch_desktop(&mut self, command: impl FnOnce() -> Result<Command> + Send + 'static, operation: &'static str) {
         let result = (|| {
             if self.quitting { return Err(Error::Cancelled); }
-            if self.desktop_tasks.len() >= 4 { return Err(Error::InvalidInput("Wait for the pending desktop requests".into())); }
+            if self.desktop_tasks.len() >= 4 { return Err(Error::InvalidInput(crate::i18n::tr("Wait for the pending desktop requests").into())); }
             let log = self.backend.as_ref().map(|b| b.log.clone());
             let task = ReadTask::spawn(move |cancel| match log {
                 Some(log) => log.request(operation, |_| command().and_then(|command| run(command, cancel))),

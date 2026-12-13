@@ -578,7 +578,7 @@ fn preview_text(bytes: &[u8], limit: usize) -> String {
     let prefix = crate::text::prefix(bytes, limit);
     let mut text = String::from_utf8_lossy(prefix).into_owned();
     if prefix.len() < bytes.len() {
-        text.push_str("… [truncated]");
+        text.push_str(crate::i18n::tr("… [truncated]"));
     }
     text
 }
@@ -597,9 +597,9 @@ pub(crate) fn readable_headers(patch: &mut Patch) {
             .filter(|l| l.kind == Kind::Header)
         {
             if line.text.starts_with("diff --git ") {
-                line.text = format!("File: {}", file.label);
+                line.text = crate::i18n::trf!("File: {file}", file = file.label);
             } else if line.text.starts_with("Binary files ") {
-                line.text = "Binary content differs.".into();
+                line.text = crate::i18n::tr("Binary content differs.").into();
             } else {
                 for prefix in [
                     "rename from ",

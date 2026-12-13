@@ -1287,15 +1287,18 @@ fn result_pane(ui: &mut Ui, s: &DialogState, p: &RebasePreview) {
         let last = &s.entries[j - 1];
         let mut detail = trf!("from {commits}", commits = from.join(" + "));
         if entry.instruction == RebaseInstruction::Reword || from.len() > 1 {
-            detail.push_str(" · new message");
+            detail.push_str(" · ");
+            detail.push_str(tr("new message"));
         } else if entry.instruction == RebaseInstruction::Pick {
-            detail.push_str(" · unchanged");
+            detail.push_str(" · ");
+            detail.push_str(tr("unchanged"));
         }
         if let Some(command) = &last.exec {
             detail.push_str(&trf!(" · then runs {command}", command));
         }
         if last.stop_after || entry.instruction == RebaseInstruction::Edit {
-            detail.push_str(" · pauses");
+            detail.push_str(" · ");
+            detail.push_str(tr("pauses"));
         }
         Frame::new()
             .fill(WINDOW())

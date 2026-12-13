@@ -1649,17 +1649,17 @@ pub(crate) fn label_preview(ui: &mut Ui, compact: bool) {
         more: false,
     };
     let rows = [
-        ("Add folder browser to the Open dialog", "4f1c2ab", if compact {
+        (tr("Add folder browser to the Open dialog"), "4f1c2ab", if compact {
             vec![sample("main", false, true, true)]
         } else {
             vec![sample("main", false, true, false), sample("origin/main", true, false, false)]
         }),
-        ("Group diagnostics by session", "c71d5b0", vec![if compact {
+        (tr("Group diagnostics by session"), "c71d5b0", vec![if compact {
             sample("r/commands", true, false, false)
         } else {
             sample("origin/rocket-ui-test/commands", true, false, false)
         }]),
-        ("Move MCP settings into Preferences", "2be94f3", if compact {
+        (tr("Move MCP settings into Preferences"), "2be94f3", if compact {
             vec![sample("r/shortcut-keys", false, false, true)]
         } else {
             vec![sample("rocket-ui-test/shortcut-keys", false, false, false), sample("origin/rocket-ui-test/shortcut-keys", true, false, false)]

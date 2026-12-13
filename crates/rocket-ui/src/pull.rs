@@ -2,6 +2,7 @@
 use crate::{
     app::*,
     backend::{Action, Outcome, user_error},
+    i18n::{mark, tr, trf, trn},
     pages::{self, control},
     style::*,
 };
@@ -66,7 +67,7 @@ impl Rocket {
             s.cancelling = false;
             match result {
                 Ok(p) => s.preview = Some(Arc::new(p)),
-                Err(Error::Cancelled) => s.notice = Some("Conflict check cancelled. No integration was started. Review again to check the fetched tip.".into()),
+                Err(Error::Cancelled) => s.notice = Some(tr("Conflict check cancelled. No integration was started. Review again to check the fetched tip.").into()),
                 Err(e) => d.error = Some(user_error(&e)),
             }
         }
@@ -111,11 +112,7 @@ impl Rocket {
             } else {
                 s.applying = false;
                 s.preview = None;
-                d.error = Some(format!(
-                    "{}\n{}\nReview the current state before retrying.",
-                    outcome.summary,
-                    outcome.details.join("\n")
-                ));
+                d.error = Some(trf!("{summary}\n{details}\nReview the current state before retrying.", summary = outcome.summary, details = outcome.details.join("\n")));
             }
         }
     }
@@ -138,8 +135,8 @@ impl Rocket {
             "rocket-pull",
             pages::ReviewHeader {
                 image: Icon::Pull,
-                title: "Pull into current branch",
-                subtitle: "Fetch upstream, review the actual commits, then apply your chosen strategy.",
+                title: tr("Pull into current branch"),
+                subtitle: tr("Fetch upstream, review the actual commits, then apply your chosen strategy."),
                 danger: false,
             },
             &mut self.frame_widgets,
@@ -150,20 +147,20 @@ impl Rocket {
                     if let Some(ticket) = &s.fetched {
                         pages::field(
                             ui,
-                            "Branch",
+                            tr("Branch"),
                             &String::from_utf8_lossy(&ticket.upstream().branch),
                             false,
                         );
                         pages::field(
                             ui,
-                            "Upstream",
+                            tr("Upstream"),
                             &String::from_utf8_lossy(&ticket.upstream().tracking_reference),
                             false,
                         );
-                        pages::field(ui, "Current tip", ticket.original().as_str(), true);
-                        pages::field(ui, "Fetched tip", ticket.target().as_str(), true);
+                        pages::field(ui, tr("Current tip"), ticket.original().as_str(), true);
+                        pages::field(ui, tr("Fetched tip"), ticket.target().as_str(), true);
                     }
-                    pages::caption(ui, "Integration strategy");
+                    pages::caption(ui, tr("Integration strategy"));
                     for (id, choice) in [
                         ("dialog-pull-ff", PullStrategy::FastForward),
                         ("dialog-pull-merge", PullStrategy::Merge),
@@ -171,7 +168,7 @@ impl Rocket {
                     ] {
                         let r = ui.add_enabled(
                             !busy,
-                            RadioButton::new(s.strategy == choice, choice.label()),
+                            RadioButton::new(s.strategy == choice, tr(choice.label())),
                         );
                         control(widgets, id, &r, ui.clip_rect());
                         if r.clicked() && s.strategy != choice {
@@ -185,41 +182,37 @@ impl Rocket {
                         if let Some(prediction) = p.prediction() {
                             crate::rebase::prediction_ui(ui, prediction, p.replay());
                         }
-                        pages::caption(ui, "Reviewed result");
+                        pages::caption(ui, tr("Reviewed result"));
                         pages::field(
                             ui,
-                            "History",
-                            &format!(
-                                "{} incoming · {} local-only",
-                                p.incoming(),
-                                p.current_only()
-                            ),
+                            tr("History"),
+                            &trf!("{incoming} incoming · {local} local-only", incoming = p.incoming(), local = p.current_only()),
                             false,
                         );
-                        pages::field(ui, "Incoming tip", &p.target().subject_lossy(), false);
+                        pages::field(ui, tr("Incoming tip"), &p.target().subject_lossy(), false);
                         let message = match (p.relation(), p.strategy()) {
                             (MergeRelation::UpToDate, _) => {
-                                "The fetched commit is already contained in your branch. No history rewrite is needed."
+                                tr("The fetched commit is already contained in your branch. No history rewrite is needed.")
                             }
                             (MergeRelation::FastForward, _) => {
-                                "Your branch will advance to the fetched tip without rewriting local commits."
+                                tr("Your branch will advance to the fetched tip without rewriting local commits.")
                             }
                             (_, PullStrategy::FastForward) => {
-                                "Branches have diverged. Choose Merge or Rebase to review how they will be integrated."
+                                tr("Branches have diverged. Choose Merge or Rebase to review how they will be integrated.")
                             }
                             (_, PullStrategy::Merge) => {
-                                "Git will keep both histories and create a merge commit, or pause for conflict resolution."
+                                tr("Git will keep both histories and create a merge commit, or pause for conflict resolution.")
                             }
                             (_, PullStrategy::Rebase) => {
-                                "Your local commits move on top of the fetched commits; their IDs change."
+                                tr("Your local commits move on top of the fetched commits; their IDs change.")
                             }
                         };
                         pages::callout(ui, if p.can_apply() { BLUE() } else { AMBER() }, message);
                         if let Some(reference) = p.recovery_reference() {
-                            pages::field(ui, "Recovery", &reference, true);
+                            pages::field(ui, tr("Recovery"), &reference, true);
                         }
                         if !p.replay().is_empty() {
-                            pages::caption(ui, "Local commits that move");
+                            pages::caption(ui, tr("Local commits that move"));
                             for commit in p.replay().iter().take(8) {
                                 ui.label(format!(
                                     "{}  {}",
@@ -228,7 +221,7 @@ impl Rocket {
                                 ));
                             }
                             if p.replay().len() > 8 {
-                                pages::note(ui, &format!("{} more commits.", p.replay().len() - 8));
+                                pages::note(ui, &trn!(p.replay().len() - 8, "{n} more commit.", "{n} more commits."));
                             }
                         }
                     }
@@ -238,11 +231,11 @@ impl Rocket {
                         pages::waiting(
                             ui,
                             if s.cancelling {
-                                "Stopping check and cleaning temporary storage…"
+                                tr("Stopping check and cleaning temporary storage…")
                             } else if s.strategy == PullStrategy::Rebase {
-                                "Reviewing the fetched tip and checking for content conflicts…"
+                                tr("Reviewing the fetched tip and checking for content conflicts…")
                             } else {
-                                "Reviewing checkout and the fetched commit…"
+                                tr("Reviewing checkout and the fetched commit…")
                             },
                         );
                     }
@@ -262,22 +255,22 @@ impl Rocket {
                         idle && !busy
                             && writable
                             && s.preview.as_ref().is_some_and(|p| p.can_apply()),
-                        "Apply pull",
+                        tr("Apply pull"),
                     );
                     control(widgets, "dialog-submit", &r, ui.clip_rect());
                     apply = r.clicked();
                     let r = ui.add_enabled(
                         idle && !busy && writable,
                         Button::new(if s.fetched.is_some() {
-                            "Fetch again"
+                            tr("Fetch again")
                         } else {
-                            "Fetch and review"
+                            tr("Fetch and review")
                         }),
                     );
                     control(widgets, "dialog-pull-fetch", &r, ui.clip_rect());
                     fetch = r.clicked();
                     if s.fetched.is_some() {
-                        let r = ui.add_enabled(!busy, Button::new("Review again"));
+                        let r = ui.add_enabled(!busy, Button::new(tr("Review again")));
                         control(widgets, "dialog-preview-refresh", &r, ui.clip_rect());
                         review |= r.clicked();
                     }
@@ -286,7 +279,7 @@ impl Rocket {
                             s.cancelling || self.write.as_ref().is_some_and(|w| w.cancelling);
                         let r = ui.add_enabled(
                             !stopping,
-                            Button::new(if s.task.is_some() { "Stop check" } else { "Stop" }),
+                            Button::new(if s.task.is_some() { tr("Stop check") } else { tr("Stop") }),
                         );
                         control(widgets, "dialog-pull-cancel", &r, ui.clip_rect());
                         cancel = r.clicked();
@@ -308,7 +301,7 @@ impl Rocket {
                 s.cancelling = true;
                 s.preview = None;
                 s.notice = Some(
-                    "Stopping check. The fetched result is retained; no integration was started."
+                    tr("Stopping check. The fetched result is retained; no integration was started.")
                         .into(),
                 );
             }
@@ -343,10 +336,17 @@ impl Rocket {
                 s.fetching = false;
                 s.applying = false;
                 d.error = Some(
-                    "Could not start. Wait for repository tasks to finish, then review again."
+                    tr("Could not start. Wait for repository tasks to finish, then review again.")
                         .into(),
                 );
             }
         }
     }
 }
+
+// Display strings supplied by rocket-git. Protocol codes and raw Git data stay unchanged.
+const _: &[&str] = &[
+    mark("Fast-forward only"),
+    mark("Merge when needed"),
+    mark("Rebase local commits"),
+];

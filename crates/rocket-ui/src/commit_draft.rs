@@ -2,7 +2,7 @@
 //! turned on in Preferences; the first draft with each CLI explains what is sent and asks
 //! first. A draft only fills the editable message fields: nothing is staged or committed.
 use crate::{
-    i18n::{tr, trf},
+    i18n::{tr, trf, trn},
     app::*,
     backend::{Backend, user_error},
     pages,
@@ -201,7 +201,7 @@ impl Draft {
         self.error = None;
         self.failure = None;
         let Some(backend) = backend.cloned() else {
-            self.error = Some("Rocket is still starting; try again in a moment.".into());
+            self.error = Some(tr("Rocket is still starting; try again in a moment.").into());
             return;
         };
         self.provider = settings.provider;
@@ -215,35 +215,22 @@ impl Draft {
 
 /// What the composer says about a finished draft: a short line, never the message.
 fn scope_notice(scope: &DraftScope, provider: DraftProvider) -> String {
-    let mut notice = format!(
-        "Drafted by {} from {} staged file{}. Review it before committing.",
-        provider.label(),
+    let mut notice = trn!(
         scope.files,
-        if scope.files == 1 { "" } else { "s" }
+        "Drafted by {name} from {n} staged file. Review it before committing.",
+        "Drafted by {name} from {n} staged files. Review it before committing.",
+        name = provider.label()
     );
     if scope.shortened() {
-        notice.push_str(&format!(
-            " The diff was shortened to {} KiB of {} KiB; {} file{} named only.",
-            scope.sent_bytes.div_ceil(1024),
-            scope.diff_bytes.div_ceil(1024),
+        notice.push_str(&trn!(
             scope.omitted_files,
-            if scope.omitted_files == 1 {
-                " was"
-            } else {
-                "s were"
-            }
+            " The diff was shortened to {sent} KiB of {total} KiB; {n} file was named only.",
+            " The diff was shortened to {sent} KiB of {total} KiB; {n} files were named only.",
+            sent = scope.sent_bytes.div_ceil(1024), total = scope.diff_bytes.div_ceil(1024)
         ));
     }
     if scope.binary_files > 0 {
-        notice.push_str(&format!(
-            " {} binary file{} named only.",
-            scope.binary_files,
-            if scope.binary_files == 1 {
-                " was"
-            } else {
-                "s were"
-            }
-        ));
+        notice.push_str(&trn!(scope.binary_files, " {n} binary file was named only.", " {n} binary files were named only."));
     }
     notice
 }
@@ -269,7 +256,7 @@ impl Rocket {
                         d.scope = Some(draft.scope);
                     }
                     Err(Error::Cancelled) => {
-                        d.notice = Some("Draft cancelled; the message was not changed.".into());
+                        d.notice = Some(tr("Draft cancelled; the message was not changed.").into());
                     }
                     Err(error) => {
                         d.failure = match &error {
@@ -329,10 +316,10 @@ impl Rocket {
         let provider = self.drafting.provider;
         let codex = provider == DraftProvider::Codex;
         let program = self.drafting.program().map_or_else(
-            || format!("{} (not found)", provider.program_name()),
+            || trf!("{program} (not found)", program = provider.program_name()),
             |p| p.display().to_string(),
         );
-        let title = format!("Draft commit messages with {}", provider.label());
+        let title = trf!("Draft commit messages with {name}", name = provider.label());
         let mut send = false;
         let response = pages::review(
             ctx,
@@ -340,7 +327,7 @@ impl Rocket {
             pages::ReviewHeader {
                 image: Icon::Commit,
                 title: &title,
-                subtitle: "Read what is sent before the first draft.",
+                subtitle: tr("Read what is sent before the first draft."),
                 danger: false,
             },
             &mut self.frame_widgets,
@@ -348,65 +335,65 @@ impl Rocket {
             true,
             |ui, part, widgets| match part {
                 pages::Part::Body => {
-                    pages::caption(ui, "What is sent");
+                    pages::caption(ui, tr("What is sent"));
                     pages::well(ui, |ui| {
-                        pages::field(ui, "Program", &program, true);
+                        pages::field(ui, tr("Program"), &program, true);
                         pages::field(
                             ui,
-                            "Staged changes",
-                            &format!(
-                                "{staged} staged file{} of {}: their names and diff, up to {} KiB",
-                                if staged == 1 { "" } else { "s" },
-                                tab.title,
-                                DRAFT_DIFF_LIMIT / 1024
+                            tr("Staged changes"),
+                            &trn!(
+                                staged,
+                                "{n} staged file of {repo}: their names and diff, up to {limit} KiB",
+                                "{n} staged files of {repo}: their names and diff, up to {limit} KiB",
+                                repo = tab.title, limit = DRAFT_DIFF_LIMIT / 1024
                             ),
                             false,
                         );
                         pages::field(
                             ui,
-                            "Also",
-                            "Rocket's fixed instructions, the style and the language",
+                            tr("Also"),
+                            tr("Rocket's fixed instructions, the style and the language"),
                             false,
                         );
                     });
                     if codex {
                         pages::note(
                             ui,
-                            "Rocket runs Codex on this computer and gives it the staged changes. Codex sends them to OpenAI to write the draft, under the ChatGPT or OpenAI account Codex is signed in with and OpenAI's terms. A larger diff is shortened, binary files are named only, and unstaged or untracked files are never sent.",
+                            tr("Rocket runs Codex on this computer and gives it the staged changes. Codex sends them to OpenAI to write the draft, under the ChatGPT or OpenAI account Codex is signed in with and OpenAI's terms. A larger diff is shortened, binary files are named only, and unstaged or untracked files are never sent."),
                         );
                         pages::note(
                             ui,
-                            "Codex runs read-only from an empty folder, without your Codex settings (config.toml), rules, MCP servers, apps, plugins, hooks, web search or a saved session, and with its shell and other tools switched off, so it cannot run commands, read other files or change anything. Codex still adds your own global instructions (AGENTS.md in your Codex folder), if you have any, as it does in every Codex run.",
+                            tr("Codex runs read-only from an empty folder, without your Codex settings (config.toml), rules, MCP servers, apps, plugins, hooks, web search or a saved session, and with its shell and other tools switched off, so it cannot run commands, read other files or change anything. Codex still adds your own global instructions (AGENTS.md in your Codex folder), if you have any, as it does in every Codex run."),
                         );
                         pages::note(
                             ui,
-                            "Nothing is committed: the draft goes into the message fields for you to edit. Rocket's logs record only sizes and timings.",
+                            tr("Nothing is committed: the draft goes into the message fields for you to edit. Rocket's logs record only sizes and timings."),
                         );
-                        pages::field(ui, "Data use", CODEX_DATA_USAGE_URL, true);
+                        pages::field(ui, tr("Data use"), CODEX_DATA_USAGE_URL, true);
                         pages::callout(
                             ui,
                             BLUE(),
-                            "This is asked once for Codex, separately from Claude Code. Afterwards each Draft with Codex click sends the staged changes; turn drafting off in Preferences at any time.",
+                            tr("This is asked once for Codex, separately from Claude Code. Afterwards each Draft with Codex click sends the staged changes; turn drafting off in Preferences at any time."),
                         );
                     } else {
                         pages::note(
                             ui,
-                            "Rocket runs Claude Code on this computer and gives it the staged changes. Claude Code sends them to Anthropic to write the draft, under your Claude account and Anthropic's terms. A larger diff is shortened, binary files are named only, and unstaged or untracked files are never sent.",
+                            tr("Rocket runs Claude Code on this computer and gives it the staged changes. Claude Code sends them to Anthropic to write the draft, under your Claude account and Anthropic's terms. A larger diff is shortened, binary files are named only, and unstaged or untracked files are never sent."),
                         );
                         pages::note(
                             ui,
-                            "Claude Code runs without tools, settings, hooks, MCP servers or a saved session, so it cannot run commands, read other files or change anything. Nothing is committed: the draft goes into the message fields for you to edit. Rocket's logs record only sizes and timings.",
+                            tr("Claude Code runs without tools, settings, hooks, MCP servers or a saved session, so it cannot run commands, read other files or change anything. Nothing is committed: the draft goes into the message fields for you to edit. Rocket's logs record only sizes and timings."),
                         );
-                        pages::field(ui, "Data use", DATA_USAGE_URL, true);
+                        pages::field(ui, tr("Data use"), DATA_USAGE_URL, true);
                         pages::callout(
                             ui,
                             BLUE(),
-                            "This is asked once. Afterwards each Draft with Claude click sends the staged changes; turn drafting off in Preferences at any time.",
+                            tr("This is asked once. Afterwards each Draft with Claude click sends the staged changes; turn drafting off in Preferences at any time."),
                         );
                     }
                 }
                 pages::Part::Footer => {
-                    let label = format!("Send staged changes to {}", short_name(provider));
+                    let label = trf!("Send staged changes to {name}", name = short_name(provider));
                     let r = pages::primary(ui, staged > 0, &label);
                     pages::control(widgets, "dialog-submit", &r, ui.clip_rect());
                     send = r.clicked();
@@ -442,24 +429,22 @@ pub(crate) fn composer_button(
     if d.running() {
         ui.spinner();
         let r = ui
-            .add(crate::style::quiet(Button::new(RichText::new("Stop drafting").size(12.5))))
-            .on_hover_text(format!("Stop {name}; the message stays as it was"));
+            .add(crate::style::quiet(Button::new(RichText::new(tr("Stop drafting")).size(12.5))))
+            .on_hover_text(trf!("Stop {name}; the message stays as it was", name));
         widgets.insert("composer-draft-cancel".into(), (&r).into());
         if r.clicked() {
             d.cancel();
         }
         return;
     }
-    let label = format!("Draft with {}", short_name(d.provider));
+    let label = trf!("Draft with {name}", name = short_name(d.provider));
     let r = ui
         .add_enabled(
             enabled,
             crate::style::quiet(Button::new(RichText::new(label).size(12.5))),
         )
-        .on_hover_text(format!(
-            "Write a draft of the message from the staged changes with {name}"
-        ))
-        .on_disabled_hover_text("Stage changes to draft a message from them");
+        .on_hover_text(trf!("Write a draft of the message from the staged changes with {name}", name))
+        .on_disabled_hover_text(tr("Stage changes to draft a message from them"));
     widgets.insert("composer-draft".into(), (&r).into());
     if r.clicked() {
         d.requested = true;
@@ -476,10 +461,7 @@ pub(crate) fn composer_status(
 ) -> bool {
     if d.running() {
         ui.label(
-            RichText::new(format!(
-                "{} is drafting from the staged changes…",
-                d.provider.label()
-            ))
+            RichText::new(trf!("{name} is drafting from the staged changes…", name = d.provider.label()))
             .size(11.5)
             .color(FAINT()),
         );
@@ -487,7 +469,7 @@ pub(crate) fn composer_status(
     }
     let (text, color, full) = match (&d.error, &d.notice) {
         (Some(error), _) => (
-            format!("Draft failed: {}", error.lines().next().unwrap_or_default()),
+            trf!("Draft failed: {reason}", reason = error.lines().next().unwrap_or_default()),
             AMBER(),
             error.clone(),
         ),
@@ -498,7 +480,7 @@ pub(crate) fn composer_status(
     ui.horizontal(|ui| {
         if d.previous.is_some() {
             let r = ui.add(crate::style::quiet(Button::new(
-                RichText::new("Restore previous").size(11.5),
+                RichText::new(tr("Restore previous")).size(11.5),
             )));
             widgets.insert("composer-draft-restore".into(), (&r).into());
             if r.clicked() {
@@ -510,7 +492,7 @@ pub(crate) fn composer_status(
     });
     if let Some(previous) = restore {
         d.drafted = None;
-        d.notice = Some("Restored the message from before the draft.".into());
+        d.notice = Some(tr("Restored the message from before the draft.").into());
         *message = previous;
     }
     true
@@ -604,7 +586,7 @@ pub(crate) fn preferences(
     field_row(ui, tr("Language"), |ui| {
         let r = ui.add(
             TextEdit::singleline(&mut settings.language)
-                .hint_text("English")
+                .hint_text(tr("English"))
                 .char_limit(DRAFT_LANGUAGE_LIMIT)
                 .desired_width(240.0),
         );
@@ -657,6 +639,24 @@ mod tests {
             scope_notice(&scope, DraftProvider::Codex),
             "Drafted by Codex from 40 staged files. Review it before committing. The diff was shortened to 128 KiB of 300 KiB; 3 files were named only. 2 binary files were named only."
         );
+    }
+
+    #[test]
+    fn localized_scope_keeps_provider_sizes_and_counts_separate_from_the_draft_language() {
+        let scope = DraftScope { files: 41, binary_files: 7, omitted_files: 16, diff_bytes: 301 * 1024, sent_bytes: 128 * 1024 };
+        let settings = Settings { provider: DraftProvider::Codex, language: "Italian".into(), ..Settings::default() };
+        for language in crate::i18n::Language::ALL.into_iter().skip(1) {
+            crate::i18n::scoped(language, || {
+                let notice = scope_notice(&scope, settings.provider);
+                for part in ["Codex", "41", "7", "16", "301", "128"] {
+                    assert!(notice.contains(part), "{language:?}: {notice}");
+                }
+                for english in ["Drafted by", "named only", "binary files", "{"] {
+                    assert!(!notice.contains(english), "{language:?}: {notice}");
+                }
+                assert_eq!(settings.request().language, "Italian");
+            });
+        }
     }
 
     #[test]

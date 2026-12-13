@@ -1,4 +1,5 @@
 //! Scope checks are repeated on the worker immediately before filesystem reads.
+use crate::i18n::tr;
 use super::linked;
 use rocket_git::{Error, Result};
 use std::{
@@ -9,7 +10,7 @@ use std::{
 
 fn refused() -> Error {
     Error::InvalidInput(
-        "This test window can only browse normal folders inside its test repositories folder."
+        tr("This test window can only browse normal folders inside its test repositories folder.")
             .into(),
     )
 }

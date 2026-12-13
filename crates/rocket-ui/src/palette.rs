@@ -6,7 +6,8 @@
 //! ranked list across groups with the match highlighted and the group named on the right.
 //! A command that cannot run stays in that list with its reason instead of its shortcut,
 //! and the arrow keys skip it. Entries reuse the menus' intents; nothing runs on hover.
-use crate::{app::*, backend::Action, style::*};
+use crate::{app::*, backend::Action, i18n::{mark, tr, trf, trn}, style::*};
+use std::borrow::Cow;
 use eframe::egui::{text::LayoutJob, *};
 use rocket_git::{BranchKind, CommitActionRequest, CommitOperation, MailImportAction, RebaseAction};
 
@@ -60,6 +61,8 @@ struct Entry {
     group: &'static str,
     image: Icon,
     label: String,
+    /// Built-in commands can also be found by their English names.
+    english: Option<&'static str>,
     /// Muted text after the label, such as the upstream or a repository's folder.
     detail: String,
     shortcut: String,
@@ -84,22 +87,22 @@ impl Entry {
     }
     /// The group a search result names on its right.
     fn tag(&self) -> &'static str {
-        match self.group {
+        tr(match self.group {
             "Go to" => "View",
             "Branches" => "Branch",
             "Suggested" | "Recent repositories" => "Repository",
-            "Start" => "App",
+            "Start" => mark("App"),
             "Custom commands" => "Custom command",
-            "Extensions" => "Extension",
+            "Extensions" => mark("Extension"),
             other => other,
-        }
+        })
     }
 }
 
 /// One command per theme, as in View → Appearance.
 fn themes(group: &'static str) -> impl Iterator<Item = Entry> {
     crate::theme::Choice::ALL.into_iter().map(move |choice| {
-        entry(group, Icon::Contrast, format!("{} theme", choice.label()), "", "", Effect::Theme(choice))
+        entry(group, Icon::Contrast, trf!("{name} theme", name = choice.label()), "", "", Effect::Theme(choice))
             .key(format!("theme:{}", choice.key()))
     })
 }
@@ -107,16 +110,25 @@ fn themes(group: &'static str) -> impl Iterator<Item = Entry> {
 fn entry(
     group: &'static str,
     image: Icon,
-    label: impl Into<String>,
+    label: impl Into<Cow<'static, str>>,
     shortcut: &'static str,
     reason: &'static str,
     effect: Effect,
 ) -> Entry {
-    let label = command_label(&label.into()).to_owned();
+    // Only static Rocket labels are catalog keys. A branch, extension or
+    // user command can have the very same name in a different language.
+    let (english, label) = match label.into() {
+        Cow::Borrowed(text) => (Some(command_label(text)), command_label(tr(text)).to_owned()),
+        Cow::Owned(mut text) => {
+            text.truncate(command_label(&text).len());
+            (None, text)
+        }
+    };
     Entry {
         group,
         image,
-        key: label.clone(),
+        key: english.unwrap_or(&label).to_owned(),
+        english,
         label,
         detail: String::new(),
         shortcut: shortcut.into(),
@@ -131,11 +143,11 @@ fn unmet(checks: &[(bool, &'static str)]) -> &'static str {
 }
 
 /// "Pull", "Pull 1 commit" or "Pull 3 commits".
-fn counted(verb: &str, commits: u64) -> String {
-    match commits {
-        0 => verb.to_owned(),
-        1 => format!("{verb} 1 commit"),
-        n => format!("{verb} {n} commits"),
+fn counted(verb: &'static str, commits: u64) -> String {
+    if commits == 0 {
+        tr(verb).to_owned()
+    } else {
+        trn!(commits, "{verb} {n} commit", "{verb} {n} commits", verb = tr(verb))
     }
 }
 
@@ -168,7 +180,7 @@ fn sections(entries: &[Entry], recent: &[String], query: &str) -> Vec<Section> {
         if !rows.is_empty() {
             sections.push(Section {
                 name: "Recent",
-                note: "this session".into(),
+                note: tr("this session").into(),
                 rows,
             });
         }
@@ -187,7 +199,7 @@ fn sections(entries: &[Entry], recent: &[String], query: &str) -> Vec<Section> {
                 .collect();
             let mut note = String::new();
             if group == "Branches" && rows.len() > BRANCHES_SHOWN {
-                note = format!("{BRANCHES_SHOWN} of {} · type to find more", rows.len());
+                note = trf!("{shown} of {total} · type to find more", shown = BRANCHES_SHOWN, total = rows.len());
                 rows.truncate(BRANCHES_SHOWN);
             }
             if !rows.is_empty() {
@@ -215,6 +227,12 @@ fn sections(entries: &[Entry], recent: &[String], query: &str) -> Vec<Section> {
             (if at == 0 { 0 } else if word { 1 } else { 2 }, exact.then_some((at, end)))
         } else if words.len() > 1 && words.iter().all(|w| lower.contains(w)) {
             (3, None)
+        } else if e.english.is_some_and(|english| {
+            let lower = english.to_lowercase();
+            words.iter().all(|word| lower.contains(word))
+        }) {
+            // English byte offsets cannot highlight the translated label.
+            (4, None)
         } else {
             continue;
         };
@@ -425,8 +443,8 @@ impl Rocket {
                     }
                 };
                 let wanting = match command.target {
-                    Some(Target::Commit) => "Select a commit first",
-                    Some(Target::Branch) => "No branch is checked out",
+                    Some(Target::Commit) => tr("Select a commit first"),
+                    Some(Target::Branch) => tr("No branch is checked out"),
                     None => "",
                 };
                 let detail = match target.as_ref().map(|t| &t.chosen) {
@@ -448,17 +466,17 @@ impl Rocket {
     }
     fn palette_entries(&self) -> Vec<Entry> {
         let go = |intent| Effect::Intent(Box::new(intent));
-        let git = (self.backend.is_some(), "Git is not ready yet");
-        let idle = (self.write.is_none(), "Wait for the current operation");
+        let git = (self.backend.is_some(), tr("Git is not ready yet"));
+        let idle = (self.write.is_none(), tr("Wait for the current operation"));
         let Some(tab) = self.tab() else {
             // No repository: start or reopen one, or change settings.
             let mut list = vec![
-                entry("Start", Icon::Folder, "Open repository", "Ctrl+O", unmet(&[git]), go(Intent::Dialog(DialogKind::Open))),
-                entry("Start", Icon::Fetch, "Clone repository", "Ctrl+Shift+O", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::Clone))),
-                entry("Start", Icon::Compass, "Explore repositories", "Ctrl+Shift+E", unmet(&[git]), go(Intent::Explore(None))),
-                entry("Start", Icon::Plus, "New repository", "Ctrl+N", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::NewRepository))),
-                entry("Start", Icon::Database, "Repository manager", "Ctrl+Shift+M", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::RepositoryManager))),
-                entry("Start", Icon::Info, "Setup Guide", "", unmet(&[idle]), go(Intent::GuidedSetup)),
+                entry(mark("Start"), Icon::Folder, mark("Open repository"), "Ctrl+O", unmet(&[git]), go(Intent::Dialog(DialogKind::Open))),
+                entry("Start", Icon::Fetch, mark("Clone repository"), "Ctrl+Shift+O", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::Clone))),
+                entry("Start", Icon::Compass, mark("Explore repositories"), "Ctrl+Shift+E", unmet(&[git]), go(Intent::Explore(None))),
+                entry("Start", Icon::Plus, mark("New repository"), "Ctrl+N", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::NewRepository))),
+                entry("Start", Icon::Database, mark("Repository manager"), "Ctrl+Shift+M", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::RepositoryManager))),
+                entry("Start", Icon::Info, mark("Setup Guide"), "", unmet(&[idle]), go(Intent::GuidedSetup)),
             ];
             for path in &self.recent {
                 let full = crate::views::display_path(path);
@@ -466,84 +484,84 @@ impl Rocket {
                     .file_name()
                     .map_or_else(|| full.clone(), |n| n.to_string_lossy().into_owned());
                 list.push(
-                    entry("Recent repositories", Icon::Folder, format!("Open {name}"), "", unmet(&[git]), go(Intent::Open(path.clone())))
+                    entry(mark("Recent repositories"), Icon::Folder, trf!("Open {name}", name), "", unmet(&[git]), go(Intent::Open(path.clone())))
                         .detail(full)
                         .key(format!("open:{}", path.display())),
                 );
             }
             list.extend([
-                entry("App", Icon::Sliders, "Preferences", "Ctrl+,", "", go(Intent::Dialog(DialogKind::Preferences))),
-                entry("App", Icon::Info, "Guide", "F1", "", Effect::Guide),
-                entry("App", Icon::Keyboard, "Shortcuts", "", "", go(Intent::Preferences(crate::preferences::Page::Shortcuts))),
-                entry("App", Icon::Prompt, "Terminal settings", "", "", go(Intent::Preferences(crate::preferences::Page::Terminal))),
-                entry("App", Icon::User, "Accounts", "", "", go(Intent::Preferences(crate::preferences::Page::Accounts))),
-                entry("App", Icon::Key, "SSH keys", "", "", go(Intent::Preferences(crate::preferences::Page::SshKeys))),
-                entry("App", Icon::Console, "Edit custom commands", "", unmet(&[idle]), go(Intent::Preferences(crate::preferences::Page::Commands))),
-                entry("App", Icon::Puzzle, "Extensions", "", "", go(Intent::Preferences(crate::preferences::Page::Integrations))),
-                entry("App", Icon::Pull, "Install extension from file", "", unmet(&[git]), go(Intent::InstallExtension)),
-                entry("App", Icon::Console, "Lua playground", "", unmet(&[git]), go(Intent::Playground)),
-                entry("App", Icon::Search, "Zoom in", "Ctrl++", "", Effect::Zoom(0.1)),
-                entry("App", Icon::Search, "Zoom out", "Ctrl+−", "", Effect::Zoom(-0.1)),
+                entry("App", Icon::Sliders, mark("Preferences"), "Ctrl+,", "", go(Intent::Dialog(DialogKind::Preferences))),
+                entry("App", Icon::Info, mark("Guide"), "F1", "", Effect::Guide),
+                entry("App", Icon::Keyboard, mark("Shortcuts"), "", "", go(Intent::Preferences(crate::preferences::Page::Shortcuts))),
+                entry("App", Icon::Prompt, mark("Terminal settings"), "", "", go(Intent::Preferences(crate::preferences::Page::Terminal))),
+                entry("App", Icon::User, mark("Accounts"), "", "", go(Intent::Preferences(crate::preferences::Page::Accounts))),
+                entry("App", Icon::Key, mark("SSH keys"), "", "", go(Intent::Preferences(crate::preferences::Page::SshKeys))),
+                entry("App", Icon::Console, mark("Edit custom commands"), "", unmet(&[idle]), go(Intent::Preferences(crate::preferences::Page::Commands))),
+                entry("App", Icon::Puzzle, mark("Extensions"), "", "", go(Intent::Preferences(crate::preferences::Page::Integrations))),
+                entry("App", Icon::Pull, mark("Install extension from file"), "", unmet(&[git]), go(Intent::InstallExtension)),
+                entry("App", Icon::Console, mark("Lua playground"), "", unmet(&[git]), go(Intent::Playground)),
+                entry("App", Icon::Search, mark("Zoom in"), "Ctrl++", "", Effect::Zoom(0.1)),
+                entry("App", Icon::Search, mark("Zoom out"), "Ctrl+−", "", Effect::Zoom(-0.1)),
             ]);
             list.extend(self.extension_entries(git));
             list.extend(self.extension_commands(None));
-            list.extend(themes("App"));
+            list.extend(themes(mark("App")));
             return list;
         };
         let snapshot = tab.snapshot.as_ref();
         let status = snapshot.and_then(|s| s.status.as_ref());
         let (ahead, behind) = status.and_then(|s| s.ahead_behind).unwrap_or((0, 0));
         let upstream = status.and_then(|s| s.upstream.as_deref()).map(short_ref);
-        let remotes = (snapshot.is_some_and(|s| !s.remotes.is_empty()), "Add a remote first");
+        let remotes = (snapshot.is_some_and(|s| !s.remotes.is_empty()), tr("Add a remote first"));
         let write_reason = if self.quitting {
-            "Rocket is closing"
+            tr("Rocket is closing")
         } else if self.write.is_some() {
-            "Wait for the current operation"
+            tr("Wait for the current operation")
         } else if tab.loading() {
-            "Wait for the repository to load"
+            tr("Wait for the repository to load")
         } else if tab.is_preview() {
-            "Keep this preview to change it"
+            tr("Keep this preview to change it")
         } else if !tab.worktree() {
-            "Needs a working tree"
+            tr("Needs a working tree")
         } else {
-            "Not available right now"
+            tr("Not available right now")
         };
         let write = (self.can_write(), write_reason);
         let settled = (
             snapshot
                 .and_then(|s| s.state.as_ref())
                 .is_some_and(|s| s.is_idle()),
-            "Finish the operation in progress first",
+            tr("Finish the operation in progress first"),
         );
-        let free = (!self.busy(), "Wait for the current work to finish");
-        let calm = (!self.interaction_busy(), "Wait for the current work to finish");
+        let free = (!self.busy(), tr("Wait for the current work to finish"));
+        let calm = (!self.interaction_busy(), tr("Wait for the current work to finish"));
 
         let mut list = vec![
-            entry("Repository", Icon::Commit, "Undo last commit", "", unmet(&[write, (tab.undo_commit.is_some(), "No ordinary Rocket commit is available to undo in this session")]), go(Intent::Dialog(DialogKind::UndoCommit))),
-            entry("App", Icon::Info, "Setup Guide", "", unmet(&[idle]), go(Intent::GuidedSetup)),
-            entry("Suggested", Icon::Pull, counted("Pull", behind), "", unmet(&[write]), go(Intent::Dialog(DialogKind::Pull)))
-                .detail(upstream.as_ref().map_or_else(String::new, |u| format!("from {u}")))
+            entry("Repository", Icon::Commit, mark("Undo last commit"), "", unmet(&[write, (tab.undo_commit.is_some(), tr("No ordinary Rocket commit is available to undo in this session"))]), go(Intent::Dialog(DialogKind::UndoCommit))),
+            entry("App", Icon::Info, mark("Setup Guide"), "", unmet(&[idle]), go(Intent::GuidedSetup)),
+            entry(mark("Suggested"), Icon::Pull, counted("Pull", behind), "", unmet(&[write]), go(Intent::Dialog(DialogKind::Pull)))
+                .detail(upstream.as_ref().map_or_else(String::new, |u| trf!("from {upstream}", upstream = u)))
                 .key("pull"),
             entry("Suggested", Icon::Push, counted("Push", ahead), "", unmet(&[write, remotes]), go(Intent::Dialog(DialogKind::Push)))
-                .detail(upstream.as_ref().map_or_else(String::new, |u| format!("to {u}")))
+                .detail(upstream.as_ref().map_or_else(String::new, |u| trf!("to {upstream}", upstream = u)))
                 .key("push"),
-            entry("Suggested", Icon::Branch, "New branch", "Ctrl+Shift+B", unmet(&[write]), go(Intent::Dialog(DialogKind::NewBranch))),
-            entry("Suggested", Icon::Refresh, "Refresh repository", "F5", unmet(&[idle]), go(Intent::Refresh)),
+            entry("Suggested", Icon::Branch, mark("New branch"), "Ctrl+Shift+B", unmet(&[write]), go(Intent::Dialog(DialogKind::NewBranch))),
+            entry("Suggested", Icon::Refresh, mark("Refresh repository"), "F5", unmet(&[idle]), go(Intent::Refresh)),
         ];
         for (label, view, image) in [
-            ("Repository summary", View::Summary, Icon::Folder),
-            ("Changes", View::Changes, Icon::File),
-            ("Commits", View::Commits, Icon::Commit),
-            ("Compare commits and branches", View::Compare, Icon::Columns),
-            ("Repository map", View::Map, Icon::Map),
-            ("Files", View::Tree, Icon::Folder),
-            ("Branches", View::Branches, Icon::Branch),
-            ("Remotes", View::Remotes, Icon::Remote),
-            ("Stashes", View::Stashes, Icon::Stash),
-            ("File history", View::FileHistory, Icon::Clock),
-            ("AI review", View::BranchReview, Icon::Sparkle),
+            (mark("Repository summary"), View::Summary, Icon::Folder),
+            (mark("Changes"), View::Changes, Icon::File),
+            (mark("Commits"), View::Commits, Icon::Commit),
+            (mark("Compare commits and branches"), View::Compare, Icon::Columns),
+            (mark("Repository map"), View::Map, Icon::Map),
+            (mark("Files"), View::Tree, Icon::Folder),
+            (mark("Branches"), View::Branches, Icon::Branch),
+            (mark("Remotes"), View::Remotes, Icon::Remote),
+            (mark("Stashes"), View::Stashes, Icon::Stash),
+            (mark("File history"), View::FileHistory, Icon::Clock),
+            (mark("AI review"), View::BranchReview, Icon::Sparkle),
             // Found by the host's words too: CI, runs, pipelines.
-            ("Actions: CI runs and pipelines", View::Actions, Icon::Actions),
+            (mark("Actions: CI runs and pipelines"), View::Actions, Icon::Actions),
         ] {
             list.push(entry("Go to", image, label, "", "", go(Intent::View(view))).key(format!("view:{label}")));
         }
@@ -561,7 +579,7 @@ impl Rocket {
                     .to_vec();
                 let short = short_ref(&branch.reference);
                 list.push(
-                    entry("Branches", Icon::Branch, format!("Switch to {short}"), "", unmet(&[write]), go(Intent::Execute(tab.id, Action::SwitchBranch(name))))
+                    entry("Branches", Icon::Branch, trf!("Switch to {branch}", branch = short), "", unmet(&[write]), go(Intent::Execute(tab.id, Action::SwitchBranch(name))))
                         .key(format!("branch:{short}")),
                 );
             }
@@ -574,41 +592,41 @@ impl Rocket {
                 recovery: None,
             })))
         };
-        let selected = |verb: &str, n: usize| match n {
-            0 => verb.to_owned(),
-            1 => format!("{verb} selected commit"),
-            n => format!("{verb} {n} selected commits"),
+        let selected = |verb: &'static str, n: usize| match n {
+            0 => tr(verb).to_owned(),
+            1 => trf!("{verb} selected commit", verb = tr(verb)),
+            _ => trn!(n, "{verb} {n} selected commit", "{verb} {n} selected commits", verb = tr(verb)),
         };
         let (picks, reverts) = (
             tab.commit_targets(CommitOperation::CherryPick),
             tab.commit_targets(CommitOperation::Revert),
         );
         let (pick_label, revert_label) = (selected("Cherry-pick", picks.len()), selected("Revert", reverts.len()));
-        let commits = |n: usize| (n > 0, "Select commits first");
+        let commits = |n: usize| (n > 0, tr("Select commits first"));
         list.extend([
-            entry("Repository", Icon::Fetch, "Fetch", "", unmet(&[idle, remotes]), go(Intent::Dialog(DialogKind::Fetch))),
-            entry("Repository", Icon::Merge, "Merge branch", "", unmet(&[write]), go(Intent::Dialog(DialogKind::Merge))),
-            entry("Repository", Icon::Branch, "Rebase", "", unmet(&[write, settled]), go(Intent::Dialog(DialogKind::Rebase(RebaseAction::Start)))),
-            entry("Repository", Icon::Branch, "Interactive rebase", "", unmet(&[write, settled]), go(Intent::Dialog(DialogKind::Rebase(RebaseAction::Interactive)))),
-            entry("Repository", Icon::Stash, "Save changes to stash", "", unmet(&[write]), go(Intent::Dialog(DialogKind::Stash))),
-            entry("Repository", Icon::Commit, "Amend latest commit", "", unmet(&[write, settled]), commit_action(CommitOperation::Amend, Vec::new())),
+            entry("Repository", Icon::Fetch, mark("Fetch"), "", unmet(&[idle, remotes]), go(Intent::Dialog(DialogKind::Fetch))),
+            entry("Repository", Icon::Merge, mark("Merge branch"), "", unmet(&[write]), go(Intent::Dialog(DialogKind::Merge))),
+            entry("Repository", Icon::Branch, mark("Rebase"), "", unmet(&[write, settled]), go(Intent::Dialog(DialogKind::Rebase(RebaseAction::Start)))),
+            entry("Repository", Icon::Branch, mark("Interactive rebase"), "", unmet(&[write, settled]), go(Intent::Dialog(DialogKind::Rebase(RebaseAction::Interactive)))),
+            entry("Repository", Icon::Stash, mark("Save changes to stash"), "", unmet(&[write]), go(Intent::Dialog(DialogKind::Stash))),
+            entry("Repository", Icon::Commit, mark("Amend latest commit"), "", unmet(&[write, settled]), commit_action(CommitOperation::Amend, Vec::new())),
             entry("Repository", Icon::Commit, pick_label, "", unmet(&[write, settled, commits(picks.len())]), commit_action(CommitOperation::CherryPick, picks))
                 .key("cherry-pick"),
             entry("Repository", Icon::Commit, revert_label, "", unmet(&[write, settled, commits(reverts.len())]), commit_action(CommitOperation::Revert, reverts))
                 .key("revert"),
-            entry("Repository", Icon::Branch, "Delete branches", "", unmet(&[write]), go(Intent::Dialog(DialogKind::DeleteBranches))),
+            entry("Repository", Icon::Branch, mark("Delete branches"), "", unmet(&[write]), go(Intent::Dialog(DialogKind::DeleteBranches))),
         ]);
         {
             use crate::gitflow::Request;
             use rocket_git::GitFlowKind as Kind;
             list.extend(
                 [
-                    ("Git Flow: Initialize", Request::Init),
-                    ("Git Flow: Start feature", Request::Start(Kind::Feature)),
-                    ("Git Flow: Start release", Request::Start(Kind::Release)),
-                    ("Git Flow: Start hotfix", Request::Start(Kind::Hotfix)),
-                    ("Git Flow: Start support branch", Request::Start(Kind::Support)),
-                    ("Git Flow: Finish", Request::Finish),
+                    (mark("Git Flow: Initialize"), Request::Init),
+                    (mark("Git Flow: Start feature"), Request::Start(Kind::Feature)),
+                    (mark("Git Flow: Start release"), Request::Start(Kind::Release)),
+                    (mark("Git Flow: Start hotfix"), Request::Start(Kind::Hotfix)),
+                    (mark("Git Flow: Start support branch"), Request::Start(Kind::Support)),
+                    (mark("Git Flow: Finish"), Request::Finish),
                 ]
                 .map(|(label, request)| {
                     entry("Repository", Icon::Branch, label, "", unmet(&[write]), go(Intent::Dialog(DialogKind::GitFlow(request))))
@@ -618,92 +636,97 @@ impl Rocket {
         // Tags, Worktrees, Submodules, Git LFS and Insights open at any time, as in the
         // sidebar; what they change waits for running work.
         list.extend([
-            entry("Repository", Icon::Tag, "Tags", "", "", go(Intent::Dialog(DialogKind::Tags))),
-            entry("Repository", Icon::Worktree, "Worktrees", "", "", go(Intent::Dialog(DialogKind::Worktrees))),
-            entry("Repository", Icon::Modules, "Submodules", "", "", go(Intent::Dialog(DialogKind::Submodules))),
-            entry("Repository", Icon::Database, "Git LFS", "", "", go(Intent::Dialog(DialogKind::Lfs))),
-            entry("Repository", Icon::Branch, "Branch workflows & cleanup", "", unmet(&[write]), go(Intent::Dialog(DialogKind::Workflows))),
-            entry("Repository", Icon::Refresh, "Reflog & recovery", "", unmet(&[free]), go(Intent::Dialog(DialogKind::Recovery))),
-            entry("Repository", Icon::File, "File backups & restore", "", unmet(&[free]), go(Intent::Dialog(DialogKind::FileEdit(None)))),
-            entry("Repository", Icon::Search, "Bisect", "", unmet(&[free]), go(Intent::Dialog(DialogKind::Bisect))),
-            entry("Repository", Icon::Bolt, "Speed up history", "", unmet(&[free]), go(Intent::Dialog(DialogKind::HistoryIndex))),
-            entry("Repository", Icon::Folder, "Browse files at commit", "", unmet(&[calm]), go(Intent::Tree(crate::tree::TreeIntent::OpenSelected))),
-            entry("Repository", Icon::Search, "Search in files", "", unmet(&[calm]), go(Intent::Tree(crate::tree::TreeIntent::FocusSearch))),
-            entry("Repository", Icon::File, "Import patch", "", unmet(&[free]), go(Intent::Dialog(DialogKind::Patch(crate::patches::Mode::Import)))),
-            entry("Repository", Icon::File, "Apply patch from clipboard", "Ctrl+V", unmet(&[free]), go(Intent::PastePatch)),
-            entry("Repository", Icon::File, "Export patch", "", unmet(&[free]), go(Intent::Dialog(DialogKind::Patch(crate::patches::Mode::Export)))),
-            entry("Repository", Icon::Commit, "Import commit series", "", unmet(&[write, free]), go(Intent::Dialog(DialogKind::MailImport(MailImportAction::Start)))),
-            entry("Repository", Icon::File, "Export commit series", "", unmet(&[free]), go(Intent::ExportSeries(None))),
-            entry("Repository", Icon::Activity, "Insights", "", "", go(Intent::Dialog(DialogKind::Statistics))),
-            entry("Repository", Icon::Remote, "Hosting", "", "", go(Intent::Dialog(DialogKind::Hosting))),
-            entry("Repository", Icon::Remote, "GitHub repositories & notifications", "", "", go(Intent::Dialog(DialogKind::GitHub))),
-            entry("Repository", Icon::Remote, "Add remote", "", unmet(&[idle]), go(Intent::Dialog(DialogKind::AddRemote))),
-            entry("Repository", Icon::Sliders, "Repository settings", "", unmet(&[idle]), go(Intent::Dialog(DialogKind::RepositorySettings))),
+            entry("Repository", Icon::Tag, mark("Tags"), "", "", go(Intent::Dialog(DialogKind::Tags))),
+            entry("Repository", Icon::Worktree, mark("Worktrees"), "", "", go(Intent::Dialog(DialogKind::Worktrees))),
+            entry("Repository", Icon::Modules, mark("Submodules"), "", "", go(Intent::Dialog(DialogKind::Submodules))),
+            entry("Repository", Icon::Database, mark("Git LFS"), "", "", go(Intent::Dialog(DialogKind::Lfs))),
+            entry("Repository", Icon::Branch, mark("Branch workflows & cleanup"), "", unmet(&[write]), go(Intent::Dialog(DialogKind::Workflows))),
+            entry("Repository", Icon::Refresh, mark("Reflog & recovery"), "", unmet(&[free]), go(Intent::Dialog(DialogKind::Recovery))),
+            entry("Repository", Icon::File, mark("File backups & restore"), "", unmet(&[free]), go(Intent::Dialog(DialogKind::FileEdit(None)))),
+            entry("Repository", Icon::Search, mark("Bisect"), "", unmet(&[free]), go(Intent::Dialog(DialogKind::Bisect))),
+            entry("Repository", Icon::Bolt, mark("Speed up history"), "", unmet(&[free]), go(Intent::Dialog(DialogKind::HistoryIndex))),
+            entry("Repository", Icon::Folder, mark("Browse files at commit"), "", unmet(&[calm]), go(Intent::Tree(crate::tree::TreeIntent::OpenSelected))),
+            entry("Repository", Icon::Search, mark("Search in files"), "", unmet(&[calm]), go(Intent::Tree(crate::tree::TreeIntent::FocusSearch))),
+            entry("Repository", Icon::File, mark("Import patch"), "", unmet(&[free]), go(Intent::Dialog(DialogKind::Patch(crate::patches::Mode::Import)))),
+            entry("Repository", Icon::File, mark("Apply patch from clipboard"), "Ctrl+V", unmet(&[free]), go(Intent::PastePatch)),
+            entry("Repository", Icon::File, mark("Export patch"), "", unmet(&[free]), go(Intent::Dialog(DialogKind::Patch(crate::patches::Mode::Export)))),
+            entry("Repository", Icon::Commit, mark("Import commit series"), "", unmet(&[write, free]), go(Intent::Dialog(DialogKind::MailImport(MailImportAction::Start)))),
+            entry("Repository", Icon::File, mark("Export commit series"), "", unmet(&[free]), go(Intent::ExportSeries(None))),
+            entry("Repository", Icon::Activity, mark("Insights"), "", "", go(Intent::Dialog(DialogKind::Statistics))),
+            entry("Repository", Icon::Remote, mark("Hosting"), "", "", go(Intent::Dialog(DialogKind::Hosting))),
+            entry("Repository", Icon::Remote, mark("GitHub repositories & notifications"), "", "", go(Intent::Dialog(DialogKind::GitHub))),
+            entry("Repository", Icon::Remote, mark("Add remote"), "", unmet(&[idle]), go(Intent::Dialog(DialogKind::AddRemote))),
+            entry("Repository", Icon::Sliders, mark("Repository settings"), "", unmet(&[idle]), go(Intent::Dialog(DialogKind::RepositorySettings))),
         ]);
         // Only while something is paused, where the banner offers the same three.
         let state = snapshot.and_then(|s| s.state.as_ref());
         if state.is_some_and(|s| s.mail_import) {
             for (label, action) in [
-                ("Continue import", MailImportAction::Continue),
-                ("Skip patch", MailImportAction::Skip),
-                ("Abort import", MailImportAction::Abort),
+                (mark("Continue import"), MailImportAction::Continue),
+                (mark("Skip patch"), MailImportAction::Skip),
+                (mark("Abort import"), MailImportAction::Abort),
             ] {
                 list.push(entry("Repository", Icon::Commit, label, "", unmet(&[write]), go(Intent::Dialog(DialogKind::MailImport(action)))));
             }
         } else if state.is_some_and(|s| s.rebase) {
             for (label, action) in [
-                ("Continue rebase", RebaseAction::Continue),
-                ("Skip commit", RebaseAction::Skip),
-                ("Abort rebase", RebaseAction::Abort),
+                (mark("Continue rebase"), RebaseAction::Continue),
+                (mark("Skip commit"), RebaseAction::Skip),
+                (mark("Abort rebase"), RebaseAction::Abort),
             ] {
                 list.push(entry("Repository", Icon::Branch, label, "", unmet(&[write]), go(Intent::Dialog(DialogKind::Rebase(action)))));
             }
         } else if let Some(crate::chrome::Recover::Commit { operation, skip }) = state.and_then(|s| crate::chrome::Recover::of(s, snapshot.and_then(|t| t.sequence.as_ref()))) {
-            let word = operation.label();
+            let word = match operation {
+                CommitOperation::CherryPick => tr("cherry-pick"),
+                CommitOperation::Revert => tr("revert"),
+                CommitOperation::Amend => tr("amend"),
+            };
             let ways = [
-                Some((format!("Continue {word}"), rocket_git::CommitRecovery::Continue)),
-                skip.filter(|&stopped| stopped).map(|_| ("Skip commit".to_owned(), rocket_git::CommitRecovery::Skip)),
-                Some((format!("Abort {word}"), rocket_git::CommitRecovery::Abort)),
+                Some((trf!("Continue {word}", word), rocket_git::CommitRecovery::Continue)),
+                skip.filter(|&stopped| stopped).map(|_| (tr("Skip commit").to_owned(), rocket_git::CommitRecovery::Skip)),
+                Some((trf!("Abort {word}", word), rocket_git::CommitRecovery::Abort)),
             ];
             for (label, recovery) in ways.into_iter().flatten() {
                 let request = rocket_git::CommitActionRequest { operation, targets: Vec::new(), mainline: None, recovery: Some(recovery) };
-                list.push(entry("Repository", Icon::Commit, label, "", unmet(&[write]), go(Intent::Dialog(DialogKind::CommitAction(request)))));
+                list.push(entry("Repository", Icon::Commit, label, "", unmet(&[write]), go(Intent::Dialog(DialogKind::CommitAction(request))))
+                    .key(format!("recover:{operation:?}:{recovery:?}")));
             }
         }
         for (i, command) in self.commands.iter().enumerate().filter(|(_, c)| c.scope == rocket_git::CommandScope::Repository) {
             let name = command.name.trim();
             list.push(
-                entry("Custom commands", Icon::Console, format!("Run {}", rocket_git::custom_command_display(name)), "", unmet(&[write]), go(Intent::Dialog(DialogKind::RunCommand(i))))
+                entry("Custom commands", Icon::Console, trf!("Run {command}", command = rocket_git::custom_command_display(name)), "", unmet(&[write]), go(Intent::Dialog(DialogKind::RunCommand(i))))
                     .key(format!("command:{name}")),
             );
         }
         list.extend(self.extension_commands(Some(tab)));
         list.extend([
-            entry("View", Icon::Activity, "Toggle activity", "Ctrl+`", "", Effect::Console),
-            entry("View", Icon::Console, "Toggle terminal", "Ctrl+Shift+`", "", go(Intent::Terminal)),
-            entry("View", Icon::Layout, "Toggle sidebar", "Ctrl+B", "", Effect::Sidebar),
-            entry("View", Icon::Layout, "Toggle sidebar labels", "", "", Effect::Labels),
-            entry("View", Icon::Activity, "Activity & diagnostics", "", "", Effect::Activity),
-            entry("View", Icon::Commit, "Collapse all merges", "", "", go(Intent::FoldAllMerges(true))),
-            entry("View", Icon::Commit, "Expand all merges", "", "", go(Intent::FoldAllMerges(false))),
-            entry("View", Icon::Search, "Zoom in", "Ctrl++", "", Effect::Zoom(0.1)),
-            entry("View", Icon::Search, "Zoom out", "Ctrl+−", "", Effect::Zoom(-0.1)),
-            entry("App", Icon::Folder, "Open repository", "Ctrl+O", unmet(&[git]), go(Intent::Dialog(DialogKind::Open))),
-            entry("App", Icon::Fetch, "Clone repository", "Ctrl+Shift+O", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::Clone))),
-            entry("App", Icon::Compass, "Explore repositories", "Ctrl+Shift+E", unmet(&[git]), go(Intent::Explore(None))),
-            entry("App", Icon::Plus, "New repository", "Ctrl+N", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::NewRepository))),
-            entry("App", Icon::Database, "Repository manager", "Ctrl+Shift+M", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::RepositoryManager))),
-            entry("App", Icon::Close, "Close repository", "Ctrl+W", "", go(Intent::CloseTab(tab.id))),
-            entry("App", Icon::Console, "Edit custom commands", "", unmet(&[idle]), go(Intent::Preferences(crate::preferences::Page::Commands))),
-            entry("App", Icon::Sliders, "Preferences", "Ctrl+,", "", go(Intent::Dialog(DialogKind::Preferences))),
-            entry("App", Icon::Info, "Guide", "F1", "", Effect::Guide),
-            entry("App", Icon::Keyboard, "Shortcuts", "", "", go(Intent::Preferences(crate::preferences::Page::Shortcuts))),
-            entry("App", Icon::Prompt, "Terminal settings", "", "", go(Intent::Preferences(crate::preferences::Page::Terminal))),
-            entry("App", Icon::User, "Accounts", "", "", go(Intent::Preferences(crate::preferences::Page::Accounts))),
-            entry("App", Icon::Key, "SSH keys", "", "", go(Intent::Preferences(crate::preferences::Page::SshKeys))),
-            entry("App", Icon::Puzzle, "Extensions", "", "", go(Intent::Preferences(crate::preferences::Page::Integrations))),
-            entry("App", Icon::Pull, "Install extension from file", "", unmet(&[git]), go(Intent::InstallExtension)),
-            entry("App", Icon::Console, "Lua playground", "", unmet(&[git]), go(Intent::Playground)),
+            entry("View", Icon::Activity, mark("Toggle activity"), "Ctrl+`", "", Effect::Console),
+            entry("View", Icon::Console, mark("Toggle terminal"), "Ctrl+Shift+`", "", go(Intent::Terminal)),
+            entry("View", Icon::Layout, mark("Toggle sidebar"), "Ctrl+B", "", Effect::Sidebar),
+            entry("View", Icon::Layout, mark("Toggle sidebar labels"), "", "", Effect::Labels),
+            entry("View", Icon::Activity, mark("Activity & diagnostics"), "", "", Effect::Activity),
+            entry("View", Icon::Commit, mark("Collapse all merges"), "", "", go(Intent::FoldAllMerges(true))),
+            entry("View", Icon::Commit, mark("Expand all merges"), "", "", go(Intent::FoldAllMerges(false))),
+            entry("View", Icon::Search, mark("Zoom in"), "Ctrl++", "", Effect::Zoom(0.1)),
+            entry("View", Icon::Search, mark("Zoom out"), "Ctrl+−", "", Effect::Zoom(-0.1)),
+            entry("App", Icon::Folder, mark("Open repository"), "Ctrl+O", unmet(&[git]), go(Intent::Dialog(DialogKind::Open))),
+            entry("App", Icon::Fetch, mark("Clone repository"), "Ctrl+Shift+O", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::Clone))),
+            entry("App", Icon::Compass, mark("Explore repositories"), "Ctrl+Shift+E", unmet(&[git]), go(Intent::Explore(None))),
+            entry("App", Icon::Plus, mark("New repository"), "Ctrl+N", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::NewRepository))),
+            entry("App", Icon::Database, mark("Repository manager"), "Ctrl+Shift+M", unmet(&[git, idle]), go(Intent::Dialog(DialogKind::RepositoryManager))),
+            entry("App", Icon::Close, mark("Close repository"), "Ctrl+W", "", go(Intent::CloseTab(tab.id))),
+            entry("App", Icon::Console, mark("Edit custom commands"), "", unmet(&[idle]), go(Intent::Preferences(crate::preferences::Page::Commands))),
+            entry("App", Icon::Sliders, mark("Preferences"), "Ctrl+,", "", go(Intent::Dialog(DialogKind::Preferences))),
+            entry("App", Icon::Info, mark("Guide"), "F1", "", Effect::Guide),
+            entry("App", Icon::Keyboard, mark("Shortcuts"), "", "", go(Intent::Preferences(crate::preferences::Page::Shortcuts))),
+            entry("App", Icon::Prompt, mark("Terminal settings"), "", "", go(Intent::Preferences(crate::preferences::Page::Terminal))),
+            entry("App", Icon::User, mark("Accounts"), "", "", go(Intent::Preferences(crate::preferences::Page::Accounts))),
+            entry("App", Icon::Key, mark("SSH keys"), "", "", go(Intent::Preferences(crate::preferences::Page::SshKeys))),
+            entry("App", Icon::Puzzle, mark("Extensions"), "", "", go(Intent::Preferences(crate::preferences::Page::Integrations))),
+            entry("App", Icon::Pull, mark("Install extension from file"), "", unmet(&[git]), go(Intent::InstallExtension)),
+            entry("App", Icon::Console, mark("Lua playground"), "", unmet(&[git]), go(Intent::Playground)),
         ]);
         list.extend(themes("View"));
         list
@@ -752,14 +775,11 @@ impl Rocket {
         let width = (ctx.content_rect().width() - 32.0).clamp(280.0, 640.0);
         let repository = self.tab().is_some();
         let status = if searching {
-            match rows.len() {
-                1 => "1 match".to_owned(),
-                n => format!("{n} matches"),
-            }
+            trn!(rows.len(), "{n} match", "{n} matches")
         } else if repository {
-            "Type to search every command, branch and view".to_owned()
+            tr("Type to search every command, branch and view").to_owned()
         } else {
-            "Repository commands appear once a repository is open".to_owned()
+            tr("Repository commands appear once a repository is open").to_owned()
         };
         let palette = &mut self.palette;
         let widgets = &mut self.frame_widgets;
@@ -777,9 +797,9 @@ impl Rocket {
                     icon(ui.painter(), rect, Icon::Search, HINT());
                     ui.add_space(12.0);
                     let hint = if repository {
-                        "Search commands, branches and views"
+                        tr("Search commands, branches and views")
                     } else {
-                        "Search commands and recent repositories"
+                        tr("Search commands and recent repositories")
                     };
                     let edit = ui.add(
                         TextEdit::singleline(&mut palette.query)
@@ -815,10 +835,7 @@ impl Rocket {
                                 ui.add_space(28.0);
                                 ui.vertical_centered(|ui| {
                                     ui.label(
-                                        RichText::new(format!(
-                                            "No command, branch or view matches “{}”.",
-                                            palette.query.trim()
-                                        ))
+                                        RichText::new(trf!("No command, branch or view matches “{query}”.", query = palette.query.trim()))
                                         .color(HINT()),
                                     );
                                 });
@@ -830,7 +847,7 @@ impl Rocket {
                             let mut index = 0;
                             for section in &sections {
                                 if !section.name.is_empty() {
-                                    section_title(ui, section.name, &section.note);
+                                    section_title(ui, tr(section.name), &section.note);
                                 }
                                 for row in &section.rows {
                                     let e = &entries[row.entry];
@@ -862,7 +879,7 @@ impl Rocket {
                     .show(ui, |ui| {
                         ui.allocate_ui_with_layout(vec2(width - 28.0, 38.0), Layout::left_to_right(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
-                            for (keys, action) in [(&["↑", "↓"][..], "Move"), (&["↵"][..], "Run"), (&["Esc"][..], "Close")] {
+                            for (keys, action) in [(&["↑", "↓"][..], tr("Move")), (&["↵"][..], tr("Run")), (&["Esc"][..], tr("Close"))] {
                                 for key in keys {
                                     crate::preferences::keycap(ui, key);
                                 }
@@ -923,6 +940,25 @@ mod tests {
                 .filter(|e| e.group == group)
                 .map(|e| (e.label, e.detail, e.reason))
                 .collect()
+        }
+    }
+
+    #[test]
+    fn language_switch_preserves_search_and_recents_without_translating_user_commands() {
+        let name = "Open repository";
+        for language in crate::i18n::Language::ALL {
+            crate::i18n::scoped(language, || {
+                let builtins = [entry("Start", Icon::Folder, name, "", "", Effect::Sidebar)];
+                let translated = tr(name);
+                assert_eq!(builtins[0].label, translated);
+                assert_eq!(builtins[0].key, name);
+                assert_eq!(sections(&builtins, &[name.into()], "")[0].name, "Recent");
+                for query in [name, translated] {
+                    assert_eq!(sections(&builtins, &[], query)[0].rows.len(), 1);
+                }
+                let custom = entry("App", Icon::Folder, name.to_owned(), "", "", Effect::Sidebar);
+                assert_eq!(custom.label, name);
+            });
         }
     }
 

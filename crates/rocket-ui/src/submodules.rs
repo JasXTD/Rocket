@@ -1244,7 +1244,7 @@ fn action_review(ui: &mut Ui, p: &SubmoduleActionPreview, entry: Option<&Submodu
             if !note.is_empty() {
                 note.push(' ');
             }
-            note.push_str("Nothing is staged and no commit changes. Other clones aren't affected.");
+            note.push_str(crate::i18n::tr("Nothing is staged and no commit changes. Other clones aren't affected."));
             effects_card(
                 ui,
                 &[

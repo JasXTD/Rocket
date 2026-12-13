@@ -1,6 +1,7 @@
 use crate::{
     app::*,
     backend::{Action, Outcome, user_error},
+    i18n::tr,
     pages::{self, control},
     style::*,
 };
@@ -83,7 +84,7 @@ impl Rocket {
         let (Some(path), Some(backend), Some(remote)) =
             (path, backend, d.remotes.get(d.remote).cloned())
         else {
-            d.error = Some("Add a remote before reviewing an atomic push.".into());
+            d.error = Some(tr("Add a remote before reviewing an atomic push.").into());
             return;
         };
         let selected = s.selection();
@@ -102,7 +103,7 @@ impl Rocket {
             match r {
                 Ok(p) => s.preview = Some(Arc::new(p)),
                 Err(Error::Cancelled) => {
-                    s.notice = Some("Review cancelled. No push started.".into())
+                    s.notice = Some(tr("Review cancelled. No push started.").into())
                 }
                 Err(e) => d.error = Some(user_error(&e)),
             }
@@ -154,8 +155,8 @@ impl Rocket {
             "rocket-atomic-push",
             pages::ReviewHeader {
                 image: Icon::Push,
-                title: "Push branches together",
-                subtitle: "Review every selected branch, then publish one atomic transaction.",
+                title: tr("Push branches together"),
+                subtitle: tr("Review every selected branch, then publish one atomic transaction."),
                 danger: false,
             },
             &mut self.frame_widgets,
@@ -164,7 +165,7 @@ impl Rocket {
             |ui, part, widgets| match part {
                 pages::Part::Body => {
                     ui.add_enabled_ui(!busy, |ui| {
-                        pages::caption(ui, "Remote");
+                        pages::caption(ui, tr("Remote"));
                         let combo = ComboBox::from_id_salt("atomic-remote")
                             .selected_text(
                                 d.remotes
@@ -194,7 +195,7 @@ impl Rocket {
                             &combo.response,
                             ui.clip_rect(),
                         );
-                        pages::caption(ui, "Local branch → remote branch");
+                        pages::caption(ui, tr("Local branch → remote branch"));
                         for (i, row) in s.rows.iter_mut().enumerate() {
                             ui.horizontal(|ui| {
                                 let r = ui.checkbox(
@@ -225,7 +226,7 @@ impl Rocket {
                         }
                     });
                     if let Some(p) = &s.preview {
-                        pages::field(ui, "Destination", &p.destination_display(), false);
+                        pages::field(ui, tr("Destination"), &p.destination_display(), false);
                         for e in p.entries() {
                             pages::well(ui, |ui| {
                                 ui.label(
@@ -237,14 +238,14 @@ impl Rocket {
                                     .strong(),
                                 );
                                 let label = match e.kind {
-                                    AtomicPushKind::Create => "Create branch",
-                                    AtomicPushKind::FastForward => "Fast-forward",
-                                    AtomicPushKind::UpToDate => "Already up to date",
+                                    AtomicPushKind::Create => tr("Create branch"),
+                                    AtomicPushKind::FastForward => tr("Fast-forward"),
+                                    AtomicPushKind::UpToDate => tr("Already up to date"),
                                     AtomicPushKind::NonFastForward => {
-                                        "Blocked: integrate remote history first"
+                                        tr("Blocked: integrate remote history first")
                                     }
                                     AtomicPushKind::FetchFirst => {
-                                        "Blocked: fetch remote history first"
+                                        tr("Blocked: fetch remote history first")
                                     }
                                 };
                                 ui.label(RichText::new(label).color(if e.kind.allowed() {
@@ -254,11 +255,11 @@ impl Rocket {
                                 }));
                                 pages::field(
                                     ui,
-                                    "From",
-                                    e.expected.as_ref().map_or("Absent", |id| id.as_str()),
+                                    tr("From"),
+                                    e.expected.as_ref().map_or(tr("Absent"), |id| id.as_str()),
                                     true,
                                 );
-                                pages::field(ui, "To", e.source.as_str(), true);
+                                pages::field(ui, tr("To"), e.source.as_str(), true);
                             });
                         }
                     }
@@ -272,9 +273,9 @@ impl Rocket {
                         pages::waiting(
                             ui,
                             if s.stopping {
-                                "Stopping review…"
+                                tr("Stopping review…")
                             } else {
-                                "Reading the selected remote branches…"
+                                tr("Reading the selected remote branches…")
                             },
                         )
                     }
@@ -286,21 +287,21 @@ impl Rocket {
                     ui.horizontal_wrapped(|ui| {
                         let r = ui.add_enabled(
                             !busy && idle && !s.selection().is_empty(),
-                            Button::new("Review branches"),
+                            Button::new(tr("Review branches")),
                         );
                         control(widgets, "dialog-atomic-review", &r, ui.clip_rect());
                         review = r.clicked();
                         if busy {
                             let r = ui.add_enabled(
                                 write.map_or(!s.stopping, ActiveWrite::can_cancel),
-                                Button::new(write.map_or("Stop review", ActiveWrite::cancel_label)),
+                                Button::new(write.map_or(tr("Stop review"), ActiveWrite::cancel_label)),
                             );
                             control(widgets, "dialog-atomic-cancel", &r, ui.clip_rect());
                             cancel = r.clicked();
                         }
                         let r = ui.add_enabled(
                             !busy && writable && s.preview.as_ref().is_some_and(|p| p.can_apply()),
-                            Button::new("Push atomically").fill(BLUE()),
+                            Button::new(tr("Push atomically")).fill(BLUE()),
                         );
                         control(widgets, "dialog-submit", &r, ui.clip_rect());
                         apply = r.clicked();
@@ -347,7 +348,7 @@ impl Rocket {
                 s.applying = false;
                 s.preview = None;
                 d.error =
-                    Some("Could not start. Wait for repository tasks and review again.".into())
+                    Some(tr("Could not start. Wait for repository tasks and review again.").into())
             }
         }
     }

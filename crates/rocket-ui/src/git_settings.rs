@@ -415,7 +415,7 @@ impl Rocket {
             };
             let identity = backend
                 .as_ref()
-                .ok_or_else(|| "Git is unavailable. Choose a Git that works, then restart Rocket.".to_owned())
+                .ok_or_else(|| crate::i18n::tr("Git is unavailable. Choose a Git that works, then restart Rocket.").to_owned())
                 .and_then(|b| b.global_identity(&cancel).map_err(|e| user_error(&e)));
             cancel.check()?;
             let run = |path: &Path| match &only {

@@ -10,6 +10,7 @@ use crate::{
     conflicts::pane_header,
     diff::{FilePatch, Kind as LineKind, Patch},
     folder_browser::PickTarget,
+    i18n::{tr, trf, trn},
     pages,
     preferences::{card_foot, card_frame, card_header, choices},
     style::*,
@@ -253,9 +254,9 @@ impl State {
         if self.running() {
             self.stop();
             self.notice = Some(if self.reading.is_some() {
-                "Stopped reading. Nothing was sent.".into()
+                tr("Stopped reading. Nothing was sent.").into()
             } else {
-                format!("Stopped. {} may already have the preview.", self.asked.label())
+                trf!("Stopped. {name} may already have the preview.", name = self.asked.label())
             });
             self.reading = None;
             self.reviewing = None;
@@ -283,7 +284,7 @@ impl State {
         if let Some((base, target)) = self.moved.take() {
             let p = &changes.preview;
             let name = if p.target != target || p.base == base { p.target_input() } else { p.base_input() };
-            self.notice = Some(format!("{name} moved, so Rocket read it again. Nothing was sent."));
+            self.notice = Some(trf!("{name} moved, so Rocket read it again. Nothing was sent.", name));
         }
         // The selected file stays selected while it is there.
         let kept = self.selected.and_then(|i| self.changes.as_ref()?.rows.get(i)).map(|r| r.label.clone());
@@ -300,7 +301,7 @@ impl State {
     }
     fn read_failed(&mut self, e: Error) {
         if self.moved.take().is_some() {
-            self.notice = Some("A name moved, so Rocket read the changes again. Nothing was sent.".into());
+            self.notice = Some(tr("A name moved, so Rocket read the changes again. Nothing was sent.").into());
         }
         let (base, target) = self.reading_inputs.take().unwrap_or_default();
         self.failure = Some(code(&e));
@@ -353,13 +354,13 @@ fn code(e: &Error) -> &'static str {
 fn read_problem(e: &Error, base: &str, target: &str) -> String {
     match e {
         Error::BranchReview(BranchReviewFailure::NoUniqueBase) => {
-            format!("{target} and {base} have no single common ancestor. Choose another base.")
+            trf!("{target} and {base} have no single common ancestor. Choose another base.", target, base)
         }
         Error::BranchReview(BranchReviewFailure::TooLarge) => {
-            format!("The changes on {target} are over 16 MiB, too big to read. Choose a shorter range.")
+            trf!("The changes on {target} are over 16 MiB, too big to read. Choose a shorter range.", target)
         }
         Error::BranchReview(f) => f.guidance().to_owned(),
-        Error::Git { .. } => "Rocket couldn't read these changes. Check that both commits are in this repository.".into(),
+        Error::Git { .. } => tr("Rocket couldn't read these changes. Check that both commits are in this repository.").into(),
         e => user_error(e),
     }
 }
@@ -372,20 +373,21 @@ fn problem(e: &Error) -> Problem {
             let name = provider.label();
             let text = match (failure, provider) {
                 (DraftFailure::SignInRequired, DraftProvider::Claude) => {
-                    "Claude Code isn't signed in. Run claude in a terminal, sign in, then send again.".into()
+                    tr("Claude Code isn't signed in. Run claude in a terminal, sign in, then send again.").into()
                 }
                 (DraftFailure::SignInRequired, DraftProvider::Codex) => {
-                    "Codex isn't signed in. Sign in to the Codex app, or run codex login in a terminal, then send again.".into()
+                    tr("Codex isn't signed in. Sign in to the Codex app, or run codex login in a terminal, then send again.").into()
                 }
-                (DraftFailure::ClaudeFailed | DraftFailure::CodexFailed, _) => format!(
-                    "{name} didn't return a review. Run {} in a terminal to check sign-in and usage limits, then try again.",
-                    provider.code()
+                (DraftFailure::ClaudeFailed | DraftFailure::CodexFailed, _) => trf!(
+                    "{name} didn't return a review. Run {program} in a terminal to check sign-in and usage limits, then try again.",
+                    name, program = provider.code()
                 ),
-                (DraftFailure::TimedOut, _) => format!(
-                    "{name} didn't answer within {} minutes and was stopped. It may already have the preview.",
-                    DRAFT_TIMEOUT.as_secs() / 60
+                (DraftFailure::TimedOut, _) => trn!(
+                    DRAFT_TIMEOUT.as_secs() / 60,
+                    "{name} didn't answer within {n} minute and was stopped. It may already have the preview.",
+                    "{name} didn't answer within {n} minutes and was stopped. It may already have the preview.", name
                 ),
-                (DraftFailure::InvalidReply, _) => format!("{name}'s reply couldn't be used. Try sending again."),
+                (DraftFailure::InvalidReply, _) => trf!("{name}'s reply couldn't be used. Try sending again.", name),
                 _ => failure.guidance(*provider).to_owned(),
             };
             let details = matches!(
@@ -587,7 +589,7 @@ impl Rocket {
                         s.reading_inputs = None;
                         s.moved = None;
                         if stopped {
-                            s.notice = Some("Stopped reading. Nothing was sent.".into());
+                            s.notice = Some(tr("Stopped reading. Nothing was sent.").into());
                         }
                     }
                     Err(e) => s.read_failed(e),
@@ -601,7 +603,7 @@ impl Rocket {
                 let stopped = std::mem::take(&mut s.cancelling);
                 match result {
                     Ok(_) | Err(Error::Cancelled) if stopped => {
-                        s.notice = Some(format!("Stopped. {} may already have the preview.", s.asked.label()));
+                        s.notice = Some(trf!("Stopped. {name} may already have the preview.", name = s.asked.label()));
                     }
                     Ok((text, reply)) => {
                         s.result = Some(text);
@@ -612,7 +614,7 @@ impl Rocket {
                         s.show_exact = false;
                     }
                     Err(Error::Cancelled) => {
-                        s.notice = Some(format!("Stopped. {} may already have the preview.", s.asked.label()));
+                        s.notice = Some(trf!("Stopped. {name} may already have the preview.", name = s.asked.label()));
                     }
                     Err(Error::BranchReview(BranchReviewFailure::Changed)) => {
                         // A name moved since the read: read again, and say so then.
@@ -712,9 +714,9 @@ pub(crate) fn view(
 /// The title, and the main button, which keeps its place: Send, then Stop while
 /// reviewing, then Send again once the shown changes have findings.
 fn header(ui: &mut Ui, s: &State, found: bool, intents: &mut Vec<Intent>, widgets: &mut HashMap<String, UiControl>) {
-    pages::header(ui, Icon::Sparkle, "AI review", "Read only · nothing is sent until you press Send", |ui| {
+    pages::header(ui, Icon::Sparkle, tr("AI review"), tr("Read only · nothing is sent until you press Send"), |ui| {
         if s.sending() {
-            let r = ui.add_enabled(!s.cancelling, Button::new(if s.cancelling { "Stopping" } else { "Stop" }));
+            let r = ui.add_enabled(!s.cancelling, Button::new(if s.cancelling { tr("Stopping") } else { tr("Stop") }));
             pages::control(widgets, "review-cancel", &r, ui.clip_rect());
             if r.clicked() {
                 intent(intents, ReviewIntent::Cancel);
@@ -723,9 +725,9 @@ fn header(ui: &mut Ui, s: &State, found: bool, intents: &mut Vec<Intent>, widget
         }
         let ready = s.can_send(found);
         let r = if s.reviewed_now() {
-            ui.add_enabled(ready, Button::new("Send again"))
+            ui.add_enabled(ready, Button::new(tr("Send again")))
         } else {
-            pages::primary(ui, ready, &format!("Send to {}", s.provider.label()))
+            pages::primary(ui, ready, &trf!("Send to {name}", name = s.provider.label()))
         };
         pages::control(widgets, "review-send", &r, ui.clip_rect());
         if r.clicked() {
@@ -754,16 +756,16 @@ fn bar(ui: &mut Ui, s: &mut State, intents: &mut Vec<Intent>, widgets: &mut Hash
                     };
                     let (base_bad, target_bad) = (bad(Input::Base, &s.base), bad(Input::Target, &s.target));
                     let mut enter = false;
-                    let field = RefField { key: "review-base", label: "BASE", hint: "Branch, tag or commit", invalid: base_bad, short_labels: true };
+                    let field = RefField { key: "review-base", label: tr("BASE"), hint: tr("Branch, tag or commit"), invalid: base_bad, short_labels: true };
                     let mut picked = ref_field(ui, widgets, field, &mut s.base, &s.branch_choices, width, &mut enter);
                     let swap = swap_button(ui, widgets, "review-swap", true);
-                    let field = RefField { key: "review-target", label: "TARGET", hint: "Choose a branch", invalid: target_bad, short_labels: true };
+                    let field = RefField { key: "review-target", label: tr("TARGET"), hint: tr("Choose a branch"), invalid: target_bad, short_labels: true };
                     picked |= ref_field(ui, widgets, field, &mut s.target, &s.branch_choices, width, &mut enter);
                     let filled = !s.base.trim().is_empty() && !s.target.trim().is_empty();
                     let r = ui
                         .add_enabled(filled, Button::new("").min_size(vec2(30.0, 30.0)))
-                        .on_hover_text("Read the changes again");
-                    r.widget_info(|| WidgetInfo::labeled(Role::Button, filled, "Read the changes again"));
+                        .on_hover_text(tr("Read the changes again"));
+                    r.widget_info(|| WidgetInfo::labeled(Role::Button, filled, tr("Read the changes again")));
                     icon(ui.painter(), Rect::from_center_size(r.rect.center(), vec2(14.0, 14.0)), Icon::Refresh, if filled { TEXT() } else { FAINT() });
                     pages::control(widgets, "review-read", &r, ui.clip_rect());
                     if swap {
@@ -786,9 +788,9 @@ fn status(ui: &mut Ui, s: &State, wide: bool, widgets: &mut HashMap<String, UiCo
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 2.0;
             if let Some((_, name)) = &s.invalid {
-                ui.label(RichText::new(format!("No branch, tag or commit named {name}.")).size(12.5).color(RED()));
+                ui.label(RichText::new(trf!("No branch, tag or commit named {name}.", name)).size(12.5).color(RED()));
                 if s.changes.is_some() {
-                    ui.label(RichText::new("The last preview stays until a name is found.").size(12.0).color(HINT()));
+                    ui.label(RichText::new(tr("The last preview stays until a name is found.")).size(12.0).color(HINT()));
                 }
             } else if let Some(text) = &s.read_problem {
                 ui.add(Label::new(RichText::new(text).size(12.5).color(RED())).wrap());
@@ -810,24 +812,24 @@ fn result_line(ui: &mut Ui, s: &State, c: &Changes, widgets: &mut HashMap<String
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
             // Keep "… ago" current while the page is idle.
             ui.ctx().request_repaint_after(Duration::from_secs(30));
-            format!("Reviewed by {} · {}", who.label(), ago(age, now.saturating_sub(age) as i64))
+            trf!("Reviewed by {name} · {time}", name = who.label(), time = ago(age, now.saturating_sub(age) as i64))
         }
-        None if s.reply.is_some() => "The findings are for other commits".into(),
-        None => "Nothing sent yet".into(),
+        None if s.reply.is_some() => tr("The findings are for other commits").into(),
+        None => tr("Nothing sent yet").into(),
     };
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(RichText::new(sent).size(12.0).color(HINT()));
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                let split = format!("Where {} split from {}", p.target_input(), p.base_input());
+                let split = trf!("Where {target} split from {base}", target = p.target_input(), base = p.base_input());
                 sha(ui, widgets, "review-copy-base", &p.merge_base, &split);
                 ui.label(RichText::new("→").color(HINT()));
                 sha(ui, widgets, "review-copy-target", &p.target, p.target_input());
-                let commits = if p.commits == 1 { "1 commit".to_owned() } else { format!("{} commits", p.commits) };
+                let commits = trn!(p.commits, "{n} commit", "{n} commits");
                 ui.label(RichText::new(commits).font(semibold(13.0)));
                 let n = p.files.len();
-                ui.label(RichText::new(format!("{n} file{}", if n == 1 { "" } else { "s" })).font(semibold(13.0)));
+                ui.label(RichText::new(trn!(n, "{n} file", "{n} files")).font(semibold(13.0)));
                 for (count, word, kind) in kinds(&p.files) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
@@ -859,9 +861,9 @@ fn panel(ui: &mut Ui, s: &mut State, narrow: bool, height: f32, intents: &mut Ve
                 ui.ctx().request_repaint_after(QUICK);
             } else if s.preparing() {
                 let stopping = s.cancelling;
-                pages::loading_with(ui, "Reading the changes", 38.0, |ui| {
+                pages::loading_with(ui, tr("Reading the changes"), 38.0, |ui| {
                     ui.add_space(8.0);
-                    let r = ui.add_enabled(!stopping, Button::new(if stopping { "Stopping" } else { "Stop" }));
+                    let r = ui.add_enabled(!stopping, Button::new(if stopping { tr("Stopping") } else { tr("Stop") }));
                     pages::control(widgets, "review-cancel", &r, ui.clip_rect());
                     if r.clicked() {
                         intent(intents, ReviewIntent::Cancel);
@@ -874,12 +876,12 @@ fn panel(ui: &mut Ui, s: &mut State, narrow: bool, height: f32, intents: &mut Ve
                 return;
             }
             if s.nothing.as_ref().is_some_and(|(b, t)| *b == base && *t == target) {
-                let hint = format!("It has no changes since it split from {base}.");
-                message(ui, Some((Icon::Sparkle, BLUE())), &format!("Nothing new on {target}"), &hint, |_| ());
+                let hint = trf!("It has no changes since it split from {base}.", base);
+                message(ui, Some((Icon::Sparkle, BLUE())), &trf!("Nothing new on {target}", target), &hint, |_| ());
                 return;
             }
             let Some(changes) = s.changes.clone() else {
-                message(ui, None, "Nothing to show until the changes are read.", "", |_| ());
+                message(ui, None, tr("Nothing to show until the changes are read."), "", |_| ());
                 return;
             };
             tabs_bar(ui, s, &changes, narrow, widgets);
@@ -915,17 +917,17 @@ fn panel(ui: &mut Ui, s: &mut State, narrow: bool, height: f32, intents: &mut Ve
 fn choose(ui: &mut Ui, s: &mut State, intents: &mut Vec<Intent>, widgets: &mut HashMap<String, UiControl>) {
     let base = s.base.trim().to_owned();
     let hint = if base.is_empty() {
-        "Pick a base and a branch above. Branches, tags and commit IDs all work.".to_owned()
+        tr("Pick a base and a branch above. Branches, tags and commit IDs all work.").to_owned()
     } else {
-        format!("Rocket reads its commits since it split from {base}.")
+        trf!("Rocket reads its commits since it split from {base}.", base)
     };
-    message(ui, Some((Icon::Sparkle, BLUE())), "Choose a branch to review", &hint, |ui| {
+    message(ui, Some((Icon::Sparkle, BLUE())), tr("Choose a branch to review"), &hint, |ui| {
         ui.add_space(6.0);
         let choices: Vec<String> = s.branch_choices.iter().filter(|b| **b != base).cloned().collect();
         // A combo box lays itself out in a row; its own cell keeps it under the message.
         ui.allocate_ui_with_layout(vec2(150.0, 26.0), Layout::left_to_right(Align::Center), |ui| {
             ui.spacing_mut().combo_width = 150.0;
-            if let Some(name) = crate::branch_picker::pick_ref(ui, widgets, "review-choose", "Choose branch", &choices) {
+            if let Some(name) = crate::branch_picker::pick_ref(ui, widgets, "review-choose", tr("Choose branch"), &choices) {
                 if s.target.trim().is_empty() {
                     s.target = name;
                 } else {
@@ -982,19 +984,19 @@ fn tabs_bar(ui: &mut Ui, s: &mut State, c: &Changes, narrow: bool, widgets: &mut
             Some(ReviewReply::Text(t)) => t.clone(),
             None => String::new(),
         };
-        let r = pages::tool(&mut bar, Icon::Copy, "Copy findings", !text.is_empty());
+        let r = pages::tool(&mut bar, Icon::Copy, tr("Copy findings"), !text.is_empty());
         pages::control(widgets, "review-copy", &r, bar.clip_rect());
         if r.clicked() {
             bar.ctx().copy_text(text);
         }
     } else if narrow && !s.show_exact {
-        let items = [("Files", s.show_files), ("Diff", !s.show_files)];
+        let items = [(tr("Files"), s.show_files), (tr("Diff"), !s.show_files)];
         let ids = ["review-files".to_owned(), "review-diff".to_owned()];
         if let Some(i) = choices(&mut bar, widgets, &items, &ids) {
             s.show_files = i == 0;
         }
     } else {
-        bar.label(RichText::new(format!("Exactly what {} gets", s.provider.label())).size(12.0).color(HINT()));
+        bar.label(RichText::new(trf!("Exactly what {name} gets", name = s.provider.label())).size(12.0).color(HINT()));
     }
     bar.with_layout(Layout::left_to_right(Align::Center), |ui| {
         Frame::new()
@@ -1007,7 +1009,7 @@ fn tabs_bar(ui: &mut Ui, s: &mut State, c: &Changes, narrow: bool, widgets: &mut
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.spacing_mut().button_padding = vec2(10.0, 3.0);
                     let total = c.rows.len().to_string();
-                    let r = tab_button(ui, "Changes", Some(&total), !s.show_findings, true);
+                    let r = tab_button(ui, tr("Changes"), Some(&total), !s.show_findings, true);
                     pages::control(widgets, "review-tab-changes", &r, ui.clip_rect());
                     if r.clicked() {
                         s.show_findings = false;
@@ -1017,7 +1019,7 @@ fn tabs_bar(ui: &mut Ui, s: &mut State, c: &Changes, narrow: bool, widgets: &mut
                         Some(ReviewReply::Text(_)) => Some("·".to_owned()),
                         None => None,
                     };
-                    let r = tab_button(ui, "Findings", count.as_deref(), s.show_findings, s.reply.is_some());
+                    let r = tab_button(ui, tr("Findings"), count.as_deref(), s.show_findings, s.reply.is_some());
                     pages::control(widgets, "review-tab-findings", &r, ui.clip_rect());
                     if r.clicked() {
                         s.show_findings = true;
@@ -1060,9 +1062,9 @@ fn file_list(ui: &mut Ui, s: &mut State, c: &Changes, widgets: &mut HashMap<Stri
                             paint(format!("+{}", file.added), GREEN());
                         }
                     }
-                    Sent::Cut(_) => paint("start only".into(), AMBER()),
-                    Sent::Binary => paint("binary, named only".into(), FAINT()),
-                    Sent::Named => paint("named only".into(), FAINT()),
+                    Sent::Cut(_) => paint(tr("start only").into(), AMBER()),
+                    Sent::Binary => paint(tr("binary, named only").into(), FAINT()),
+                    Sent::Named => paint(tr("named only").into(), FAINT()),
                 }
                 let (dir, name) = row.label.rsplit_once('/').unwrap_or(("", row.label.as_str()));
                 let detail = match &row.file.original_path {
@@ -1085,10 +1087,10 @@ fn file_list(ui: &mut Ui, s: &mut State, c: &Changes, widgets: &mut HashMap<Stri
                     clipped_text(ui, rest, &detail, 12.0, FAINT());
                 }
                 let what = match row.sent {
-                    Sent::Diff(_) => "sent whole",
-                    Sent::Cut(_) => "only the start of its diff is sent",
-                    Sent::Binary => "binary: only its name is sent",
-                    Sent::Named => "left out to fit: only its name is sent",
+                    Sent::Diff(_) => tr("sent whole"),
+                    Sent::Cut(_) => tr("only the start of its diff is sent"),
+                    Sent::Binary => tr("binary: only its name is sent"),
+                    Sent::Named => tr("left out to fit: only its name is sent"),
                 };
                 let r = r.on_hover_text(format!("{}\n{}, {what}", row.label, crate::compare::change_label(row.file.change)));
                 r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}: {what}", row.label)));
@@ -1109,7 +1111,7 @@ fn file_list(ui: &mut Ui, s: &mut State, c: &Changes, widgets: &mut HashMap<Stri
 /// The selected file's part of the diff, exactly as sent.
 fn diff_pane(ui: &mut Ui, s: &mut State, c: &Changes, widgets: &mut HashMap<String, UiControl>) {
     let Some(index) = s.selected.filter(|i| *i < c.rows.len()) else {
-        message(ui, None, "Select a file to see what is sent.", "", |_| ());
+        message(ui, None, tr("Select a file to see what is sent."), "", |_| ());
         return;
     };
     let row = &c.rows[index];
@@ -1117,9 +1119,9 @@ fn diff_pane(ui: &mut Ui, s: &mut State, c: &Changes, widgets: &mut HashMap<Stri
     let painter = ui.painter();
     painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, CARD_LINE()));
     let (note, note_color) = match row.sent {
-        Sent::Diff(_) => ("As sent", HINT()),
-        Sent::Cut(_) => ("Only the start is sent", AMBER()),
-        Sent::Binary | Sent::Named => ("Named only", HINT()),
+        Sent::Diff(_) => (tr("As sent"), HINT()),
+        Sent::Cut(_) => (tr("Only the start is sent"), AMBER()),
+        Sent::Binary | Sent::Named => (tr("Named only"), HINT()),
     };
     let note = painter.layout_no_wrap(note.to_owned(), FontId::proportional(12.0), note_color);
     let end = rect.right() - 12.0 - note.size().x;
@@ -1142,18 +1144,18 @@ fn diff_pane(ui: &mut Ui, s: &mut State, c: &Changes, widgets: &mut HashMap<Stri
     }
     match row.sent {
         Sent::Named => {
-            let hint = format!("Its changes were left out to fit the {} KiB limit.", DRAFT_DIFF_LIMIT / 1024);
-            message(ui, Some((Icon::File, AMBER())), "Only its name is sent", &hint, |_| ());
+            let hint = trf!("Its changes were left out to fit the {limit} KiB limit.", limit = DRAFT_DIFF_LIMIT / 1024);
+            message(ui, Some((Icon::File, AMBER())), tr("Only its name is sent"), &hint, |_| ());
         }
         Sent::Binary => {
-            message(ui, Some((Icon::File, MUTED())), "Binary file", "Only its name is sent. Rocket never sends binary contents.", |_| ());
+            message(ui, Some((Icon::File, MUTED())), tr("Binary file"), tr("Only its name is sent. Rocket never sends binary contents."), |_| ());
         }
         Sent::Diff(part) | Sent::Cut(part) => {
             if c.shown[part].is_empty() {
                 if row.file.original_path.is_some() {
                     rename_card(ui, &row.file);
                 } else {
-                    message(ui, None, "No lines changed", "Only the file's mode or type changed.", |_| ());
+                    message(ui, None, tr("No lines changed"), tr("Only the file's mode or type changed."), |_| ());
                 }
             } else {
                 lines(ui, s, c, index, part, widgets);
@@ -1215,7 +1217,7 @@ fn lines(ui: &mut Ui, s: &mut State, c: &Changes, row: usize, part: usize, widge
 /// The payload as text, exactly as the reviewer gets it.
 fn exact(ui: &mut Ui, s: &State, c: &Changes, widgets: &mut HashMap<String, UiControl>) {
     let payload = c.preview.payload();
-    pane_header(ui, "Exact data", &format!("what {} gets", s.provider.label()), &pages_size(payload.len()), BLUE());
+    pane_header(ui, tr("Exact data"), &trf!("what {name} gets", name = s.provider.label()), &pages_size(payload.len()), BLUE());
     let font = FontId::monospace(12.0);
     let height = ui.text_style_height(&TextStyle::Monospace) + 3.0;
     let glyph = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
@@ -1302,7 +1304,7 @@ fn findings_text(f: &ReviewFindings) -> String {
         out.push_str("\n\n");
     }
     for finding in &f.findings {
-        let kind = if finding.kind == FindingKind::Bug { "Bug" } else { "Check" };
+        let kind = if finding.kind == FindingKind::Bug { tr("Bug") } else { tr("Check") };
         out.push_str(&format!("{kind}: {}", finding.title));
         match (finding.file.is_empty(), finding.line) {
             (false, Some(line)) => out.push_str(&format!(" ({}:{line})", finding.file)),
@@ -1310,7 +1312,7 @@ fn findings_text(f: &ReviewFindings) -> String {
             _ => {}
         }
         out.push('\n');
-        for (prefix, text) in [("", &finding.why), ("Fix: ", &finding.fix)] {
+        for (prefix, text) in [("", &finding.why), (tr("Fix: "), &finding.fix)] {
             if !text.is_empty() {
                 out.push_str(&format!("{prefix}{text}\n"));
             }
@@ -1318,7 +1320,8 @@ fn findings_text(f: &ReviewFindings) -> String {
         out.push('\n');
     }
     if !f.not_checked.is_empty() {
-        out.push_str(&format!("Not checked: {}\n", f.not_checked));
+        out.push_str(tr("Not checked: "));
+        out.push_str(&f.not_checked);
     }
     out.trim_end().to_owned()
 }
@@ -1341,8 +1344,8 @@ fn findings(ui: &mut Ui, s: &mut State, c: &Changes, widgets: &mut HashMap<Strin
                         ui.add_space(40.0);
                         ui.vertical_centered(|ui| {
                             ui.spacing_mut().item_spacing.y = 8.0;
-                            found(ui, "No problems found");
-                            ui.label(RichText::new("That is not proof the code is right.").size(12.5).color(HINT()));
+                            found(ui, tr("No problems found"));
+                            ui.label(RichText::new(tr("That is not proof the code is right.")).size(12.5).color(HINT()));
                             if !f.summary.is_empty() {
                                 ui.add(Label::new(RichText::new(&f.summary).size(12.5).color(MUTED())).wrap());
                             }
@@ -1369,7 +1372,7 @@ fn findings(ui: &mut Ui, s: &mut State, c: &Changes, widgets: &mut HashMap<Strin
                                     ui.set_width(ui.available_width());
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing.x = 0.0;
-                                        ui.label(RichText::new("Not checked: ").font(semibold(12.5)));
+                                        ui.label(RichText::new(tr("Not checked: ")).font(semibold(12.5)));
                                         ui.label(RichText::new(&f.not_checked).size(12.5).color(MUTED()));
                                     });
                                 });
@@ -1410,7 +1413,7 @@ fn findings(ui: &mut Ui, s: &mut State, c: &Changes, widgets: &mut HashMap<Strin
                                     });
                                 }
                             });
-                        ui.label(RichText::new("Shown as written: the reply didn't come as a list.").size(12.0).color(HINT()));
+                        ui.label(RichText::new(tr("Shown as written: the reply didn't come as a list.")).size(12.0).color(HINT()));
                     }
                 }
             });
@@ -1432,12 +1435,12 @@ fn for_line(ui: &mut Ui, s: &State) {
         return;
     };
     let (text, color) = if s.reviewed_now() {
-        (format!("For {} → {} · check each one, nothing was changed", &base.as_str()[..7], &target.as_str()[..7]), HINT())
+        (trf!("For {base} → {target} · check each one, nothing was changed", base = &base.as_str()[..7], target = &target.as_str()[..7]), HINT())
     } else {
-        (format!("For {} → {}, not the changes now shown", &base.as_str()[..7], &target.as_str()[..7]), AMBER())
+        (trf!("For {base} → {target}, not the changes now shown", base = &base.as_str()[..7], target = &target.as_str()[..7]), AMBER())
     };
     ui.horizontal(|ui| {
-        ui.label(RichText::new("SUMMARY").font(semibold(11.0)).extra_letter_spacing(0.6).color(FAINT()));
+        ui.label(RichText::new(tr("SUMMARY")).font(semibold(11.0)).extra_letter_spacing(0.6).color(FAINT()));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add(Label::new(RichText::new(text).size(12.0).color(color)).truncate());
         });
@@ -1458,7 +1461,7 @@ fn card_of(ui: &mut Ui, i: usize, f: &ReviewFinding, known: bool, widgets: &mut 
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                let (word, color) = if f.kind == FindingKind::Bug { ("Bug", RED()) } else { ("Check", AMBER()) };
+                let (word, color) = if f.kind == FindingKind::Bug { (tr("Bug"), RED()) } else { (tr("Check"), AMBER()) };
                 pages::pill(ui, word, color);
                 let at = match f.line {
                     Some(line) if !f.file.is_empty() => format!("{}:{line}", f.file),
@@ -1466,7 +1469,7 @@ fn card_of(ui: &mut Ui, i: usize, f: &ReviewFinding, known: bool, widgets: &mut 
                 };
                 if known {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if link(ui, widgets, &format!("review-finding-{i}"), "Show in Changes ›", MUTED()) {
+                        if link(ui, widgets, &format!("review-finding-{i}"), tr("Show in Changes ›"), MUTED()) {
                             jump = true;
                         }
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -1486,7 +1489,7 @@ fn card_of(ui: &mut Ui, i: usize, f: &ReviewFinding, known: bool, widgets: &mut 
             if !f.fix.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.label(RichText::new("Fix: ").font(semibold(12.5)));
+                    ui.label(RichText::new(tr("Fix: ")).font(semibold(12.5)));
                     ui.label(RichText::new(&f.fix).size(12.5));
                 });
             }
@@ -1507,7 +1510,7 @@ fn notes(ui: &mut Ui, s: &mut State, widgets: &mut HashMap<String, UiControl>) {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add(Label::new(RichText::new(&problem.text).size(12.5).color(RED())).wrap());
-                if problem.details && link(ui, widgets, "review-details", "Details", RED()) {
+                if problem.details && link(ui, widgets, "review-details", tr("Details"), RED()) {
                     open = !open;
                 }
                 if open && problem.details {
@@ -1577,21 +1580,21 @@ fn who_reviews(ui: &mut Ui, s: &mut State, widgets: &mut HashMap<String, UiContr
 /// Who gets the changes, and what stands in the way. A narrow card leaves out the account line.
 fn goes_to(ui: &mut Ui, s: &State, check: &ProgramCheck, last: bool, compact: bool, intents: &mut Vec<Intent>, widgets: &mut HashMap<String, UiControl>) {
     let (to, pays) = match s.provider {
-        DraftProvider::Claude => ("Anthropic, through Claude Code on this computer", "Your Claude plan or API usage applies"),
-        DraftProvider::Codex => ("OpenAI, through Codex on this computer", "Your ChatGPT or OpenAI account applies"),
+        DraftProvider::Claude => (tr("Anthropic, through Claude Code on this computer"), tr("Your Claude plan or API usage applies")),
+        DraftProvider::Codex => (tr("OpenAI, through Codex on this computer"), tr("Your ChatGPT or OpenAI account applies")),
     };
     let name = s.provider.label();
     let program = s.provider.program_name();
     let side = |ui: &mut Ui| match check {
         ProgramCheck::Found(path) => {
-            found(ui, "Found");
+            found(ui, tr("Found"));
             ui.interact(ui.min_rect(), Id::unique("review-found"), Sense::hover()).on_hover_text(path.as_str());
         }
         _ => {
-            pages::pill(ui, "Not found", AMBER());
+            pages::pill(ui, tr("Not found"), AMBER());
         }
     };
-    field(ui, "Goes to", last, side, |ui| {
+    field(ui, tr("Goes to"), last, side, |ui| {
         ui.add(Label::new(to).wrap());
         let offer = match check {
             ProgramCheck::Found(_) => {
@@ -1600,12 +1603,12 @@ fn goes_to(ui: &mut Ui, s: &State, check: &ProgramCheck, last: bool, compact: bo
                 }
                 None
             }
-            ProgramCheck::Missing => Some(format!("Install {name}, or choose its {program}.")),
+            ProgramCheck::Missing => Some(trf!("Install {name}, or choose its {program}.", name, program)),
             ProgramCheck::Problem(text) => Some(text.clone()),
         };
         if let Some(text) = offer
             && !s.sending()
-            && fix(ui, widgets, &text, "review-browse", "Browse")
+            && fix(ui, widgets, &text, "review-browse", tr("Browse"))
         {
             intent(intents, ReviewIntent::Browse);
         }
@@ -1616,11 +1619,13 @@ fn goes_to(ui: &mut Ui, s: &State, check: &ProgramCheck, last: bool, compact: bo
 fn shortened(rows: &[Row]) -> String {
     let named = rows.iter().filter(|r| r.sent == Sent::Named).count();
     let cut = rows.iter().any(|r| matches!(r.sent, Sent::Cut(_)));
-    let files = |n: usize| if n == 1 { "1 file is".to_owned() } else { format!("{n} files are") };
     match (named, cut) {
-        (0, _) => "Shortened to fit: only the start of the diff is sent.".into(),
-        (n, false) => format!("Shortened to fit. {} named only.", files(n)),
-        (n, true) => format!("Shortened to fit: one file is cut short and {} named only.", files(n)),
+        (0, _) => tr("Shortened to fit: only the start of the diff is sent.").into(),
+        (n, false) => trn!(n, "Shortened to fit. {n} file is named only.", "Shortened to fit. {n} files are named only."),
+        (n, true) => trn!(n,
+            "Shortened to fit: one file is cut short and {n} file is named only.",
+            "Shortened to fit: one file is cut short and {n} files are named only."
+        ),
     }
 }
 
@@ -1632,7 +1637,7 @@ fn sends(ui: &mut Ui, s: &mut State, last: bool, compact: bool, widgets: &mut Ha
         if let Some(c) = &changes {
             let scope = &c.preview.scope;
             let text = if scope.shortened() {
-                format!("{} of {}", pages_size(scope.sent_bytes), pages_size(scope.diff_bytes))
+                trf!("{count} of {total}", count = pages_size(scope.sent_bytes), total = pages_size(scope.diff_bytes))
             } else {
                 pages_size(c.preview.payload().len())
             };
@@ -1641,11 +1646,11 @@ fn sends(ui: &mut Ui, s: &mut State, last: bool, compact: bool, widgets: &mut Ha
     };
     let provider = s.provider;
     let (base, target) = (s.base.trim().to_owned(), s.target.trim().to_owned());
-    field(ui, "Sends", last, size, |ui| {
+    field(ui, tr("Sends"), last, size, |ui| {
         let text = match (base.is_empty() || target.is_empty(), compact) {
-            (true, _) => "The commits on a branch since it split from its base: file names and diff.".to_owned(),
-            (false, true) => format!("The commits on {target} since {base}"),
-            (false, false) => format!("The commits on {target} since {base}: file names and diff. Binary files are named only."),
+            (true, _) => tr("The commits on a branch since it split from its base: file names and diff.").to_owned(),
+            (false, true) => trf!("The commits on {target} since {base}", target, base),
+            (false, false) => trf!("The commits on {target} since {base}: file names and diff. Binary files are named only.", target, base),
         };
         ui.add(Label::new(text).wrap());
         if let Some(c) = changes.as_ref().filter(|c| c.preview.scope.shortened()) {
@@ -1660,9 +1665,9 @@ fn sends(ui: &mut Ui, s: &mut State, last: bool, compact: bool, widgets: &mut Ha
                 });
         }
         if provider == DraftProvider::Codex {
-            ui.label(RichText::new("Codex may add your global AGENTS instructions. Its tools are off for this request.").size(12.0).color(HINT()));
+            ui.label(RichText::new(tr("Codex may add your global AGENTS instructions. Its tools are off for this request.")).size(12.0).color(HINT()));
         }
-        let label = if show { "Show the changes" } else { "Show exact data" };
+        let label = if show { tr("Show the changes") } else { tr("Show exact data") };
         if changes.is_some() && link(ui, widgets, "review-exact", label, BLUE()) {
             show = !show;
         }
@@ -1678,11 +1683,11 @@ fn sends(ui: &mut Ui, s: &mut State, last: bool, compact: bool, widgets: &mut Ha
 /// The running review's row at the foot of the card: the time, and when it gives up.
 fn progress(ui: &mut Ui, s: &State) {
     card_foot(ui, Some(CARD()), |ui| {
-        ui.label(RichText::new(format!("Stops after {} min", DRAFT_TIMEOUT.as_secs() / 60)).size(11.5).color(HINT()));
+        ui.label(RichText::new(trf!("Stops after {minutes} min", minutes = DRAFT_TIMEOUT.as_secs() / 60)).size(11.5).color(HINT()));
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.add(Spinner::new().size(14.0));
-            let text = format!("{} is reviewing · {}", s.asked.label(), elapsed(s.started));
+            let text = trf!("{name} is reviewing · {time}", name = s.asked.label(), time = elapsed(s.started));
             ui.add(Label::new(RichText::new(text).size(12.5)).truncate());
         });
     });
@@ -1692,8 +1697,8 @@ fn progress(ui: &mut Ui, s: &State) {
 fn card(ui: &mut Ui, s: &mut State, check: &ProgramCheck, intents: &mut Vec<Intent>, widgets: &mut HashMap<String, UiControl>) {
     let sending = s.sending();
     card_frame(ui, |ui| {
-        card_header(ui, "Send for review", |_| {});
-        field(ui, "Who reviews", false, |_| {}, |ui| who_reviews(ui, s, widgets));
+        card_header(ui, tr("Send for review"), |_| {});
+        field(ui, tr("Who reviews"), false, |_| {}, |ui| who_reviews(ui, s, widgets));
         goes_to(ui, s, check, sending, false, intents, widgets);
         if sending {
             progress(ui, s);
@@ -1708,7 +1713,7 @@ fn card(ui: &mut Ui, s: &mut State, check: &ProgramCheck, intents: &mut Vec<Inte
 fn stacked_card(ui: &mut Ui, s: &mut State, check: &ProgramCheck, intents: &mut Vec<Intent>, widgets: &mut HashMap<String, UiControl>) {
     let sending = s.sending();
     card_frame(ui, |ui| {
-        card_header(ui, "Send for review", |ui| {
+        card_header(ui, tr("Send for review"), |ui| {
             let items = [("Claude Code", s.provider == DraftProvider::Claude), ("Codex", s.provider == DraftProvider::Codex)];
             let ids = ["review-provider-claude".to_owned(), "review-provider-codex".to_owned()];
             let picked = ui.add_enabled_ui(!sending, |ui| choices(ui, widgets, &items, &ids)).inner;
@@ -1921,6 +1926,28 @@ mod tests {
         }
         assert_eq!(code(&Error::BranchReview(BranchReviewFailure::TargetNotFound)), "review_target_not_found");
         assert!(read_problem(&Error::BranchReview(BranchReviewFailure::NoUniqueBase), "main", "fix").starts_with("fix and main"));
+    }
+
+    #[test]
+    fn localized_failure_preserves_provider_details_and_inputs() {
+        let detail = "Invalid reply: {name} · 未変更";
+        let error = Error::CommitDraft {
+            provider: DraftProvider::Codex,
+            failure: DraftFailure::InvalidReply,
+            detail: Some(detail.to_owned()),
+        };
+        let english = problem(&error);
+        for language in crate::i18n::Language::ALL.into_iter().skip(1) {
+            crate::i18n::scoped(language, || {
+                let shown = problem(&error);
+                assert_ne!(shown.text, english.text);
+                assert!(shown.text.contains("Codex"));
+                assert_eq!(shown.code, english.code);
+                assert_eq!(shown.said.as_deref(), Some(detail));
+                let msg = read_problem(&Error::BranchReview(BranchReviewFailure::NoUniqueBase), "base/{target}", "fix/文");
+                assert!(msg.contains("base/{target}") && msg.contains("fix/文"), "{language:?}: {msg}");
+            });
+        }
     }
 
     #[test]

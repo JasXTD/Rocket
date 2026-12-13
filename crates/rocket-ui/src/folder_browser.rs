@@ -3,6 +3,7 @@
 //! branch, and a typed path for anything else. Folder reads run on a worker and only
 //! read. In the MCP test host browsing stays inside the fixture folder.
 use crate::{
+    i18n::{mark, tr, trf},
     app::{DialogKind, Rocket, UiControl},
     pages,
     style::*,
@@ -225,7 +226,7 @@ pub(crate) fn branch_label(head: &str) -> String {
             .to_owned();
     }
     if head.len() >= 40 && head.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return format!("detached at {}", &head[..7]);
+        return trf!("detached at {id}", id = &head[..7]);
     }
     String::new()
 }
@@ -284,11 +285,11 @@ fn typed_folder(text: &str, scope: Option<&Path>) -> std::result::Result<PathBuf
             .components()
             .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
     {
-        return Err(if cfg!(windows) { "Enter a full folder path, such as C:\\Projects\\app." }
-            else { "Enter an absolute folder path, such as /Users/name/Projects/app." }.into());
+        return Err(if cfg!(windows) { tr("Enter a full folder path, such as C:\\Projects\\app.") }
+            else { tr("Enter an absolute folder path, such as /Users/name/Projects/app.") }.into());
     }
     if scope.is_some_and(|s| !inside(&path, s)) {
-        return Err("This test window can only browse its test repositories folder.".into());
+        return Err(tr("This test window can only browse its test repositories folder.").into());
     }
     Ok(path)
 }
@@ -335,7 +336,7 @@ pub struct Place {
 fn places(scope: Option<&Path>) -> (Vec<Place>, Vec<Place>) {
     if let Some(scope) = scope {
         let place = Place {
-            label: "Test repositories".into(),
+            label: tr("Test repositories").into(),
             path: scope.to_path_buf(),
             icon: Icon::Folder,
         };
@@ -345,16 +346,16 @@ fn places(scope: Option<&Path>) -> (Vec<Place>, Vec<Place>) {
     if let Some(home) = home() {
         let label = home
             .file_name()
-            .map_or_else(|| "Home".into(), |n| n.to_string_lossy().into_owned());
+            .map_or_else(|| tr("Home").into(), |n| n.to_string_lossy().into_owned());
         folders.push(Place {
             label,
             path: home.clone(),
             icon: Icon::Home,
         });
         for (name, icon) in [
-            ("Desktop", Icon::Monitor),
-            ("Documents", Icon::File),
-            ("Downloads", Icon::Pull),
+            (mark("Desktop"), Icon::Monitor),
+            (mark("Documents"), Icon::File),
+            (mark("Downloads"), Icon::Pull),
         ] {
             // Folders redirected to OneDrive live under it instead.
             if let Some(path) = [home.join(name), home.join("OneDrive").join(name)]
@@ -362,7 +363,7 @@ fn places(scope: Option<&Path>) -> (Vec<Place>, Vec<Place>) {
                 .find(|p| p.is_dir())
             {
                 folders.push(Place {
-                    label: name.into(),
+                    label: tr(name).into(),
                     path,
                     icon,
                 });
@@ -379,7 +380,7 @@ fn places(scope: Option<&Path>) -> (Vec<Place>, Vec<Place>) {
         })
         .collect();
     #[cfg(not(windows))]
-    let drives = vec![Place { label: "File system".into(), path: PathBuf::from("/"), icon: Icon::Drive }];
+    let drives = vec![Place { label: tr("File system").into(), path: PathBuf::from("/"), icon: Icon::Drive }];
     (folders, drives)
 }
 
@@ -637,13 +638,13 @@ impl Browser {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let back = crate::chrome::icon_button(ui, Icon::ArrowLeft, !self.history.is_empty(), false, 30.0)
-                .on_hover_text("Back (Alt+Left)");
+                .on_hover_text(tr("Back (Alt+Left)"));
             pages::control(widgets, format!("{}-back", ids.prefix), &back, ui.clip_rect());
             if back.clicked() {
                 self.back();
             }
             let up = crate::chrome::icon_button(ui, Icon::ArrowUp, self.can_go_up(), false, 30.0)
-                .on_hover_text("Up one folder (Backspace)");
+                .on_hover_text(tr("Up one folder (Backspace)"));
             pages::control(widgets, format!("{}-up", ids.prefix), &up, ui.clip_rect());
             if up.clicked() {
                 self.up();
@@ -659,7 +660,7 @@ impl Browser {
                 let edit = ui.add(
                     TextEdit::singleline(&mut self.filter)
                         .frame(Frame::NONE)
-                        .hint_text(if self.mode == Mode::Program { "Filter" } else { "Filter folders" })
+                        .hint_text(if self.mode == Mode::Program { tr("Filter") } else { tr("Filter folders") })
                         .char_limit(128)
                         .desired_width(ui.available_width()),
                 );
@@ -688,7 +689,7 @@ impl Browser {
                 }
                 pages::control(widgets, ids.path, &edit, ui.clip_rect());
                 apply = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                let go = ui.add(quiet(Button::new(RichText::new("Go").size(12.5))));
+                let go = ui.add(quiet(Button::new(RichText::new(tr("Go")).size(12.5))));
                 pages::control(widgets, format!("{}-go", ids.prefix), &go, ui.clip_rect());
                 apply |= go.clicked();
             });
@@ -705,7 +706,7 @@ impl Browser {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 1.0;
                 let pencil = crate::chrome::icon_button(ui, Icon::Pencil, true, false, 24.0)
-                    .on_hover_text("Type or paste a path (Ctrl+L)");
+                    .on_hover_text(tr("Type or paste a path (Ctrl+L)"));
                 pages::control(widgets, format!("{}-edit-path", ids.prefix), &pencil, ui.clip_rect());
                 edit = pencil.clicked();
                 ui.add_space(4.0);
@@ -794,7 +795,7 @@ impl Browser {
         };
         let recent: Vec<&Recent> = recent.iter().filter(|r| self.within(&r.path)).take(5).collect();
         if !recent.is_empty() && self.mode == Mode::Repository {
-            section(ui, "Recent");
+            section(ui, tr("Recent"));
             for r in recent {
                 let name = r
                     .path
@@ -806,14 +807,14 @@ impl Browser {
         }
         let (folders, drives) = self.places.clone();
         if !folders.is_empty() {
-            section(ui, if self.scope.is_some() { "Folders" } else { "This PC" });
+            section(ui, if self.scope.is_some() { tr("Folders") } else { tr("This PC") });
             for p in &folders {
                 place(ui, p.icon, &p.label, "", &p.path, None);
             }
             ui.add_space(8.0);
         }
         if !drives.is_empty() {
-            section(ui, "Drives");
+            section(ui, tr("Drives"));
             for p in &drives {
                 place(ui, p.icon, &p.label, "", &p.path, None);
             }
@@ -847,14 +848,14 @@ impl Browser {
                 HINT(),
             );
         };
-        caption(header.left() + 50.0, "Name", Align2::LEFT_CENTER);
+        caption(header.left() + 50.0, tr("Name"), Align2::LEFT_CENTER);
         let modified_right = header.right() - 34.0;
         let repository_left = modified_right - if modified_column { 120.0 } else { 0.0 } - 200.0;
         if repository_column {
-            caption(repository_left, "Repository", Align2::LEFT_CENTER);
+            caption(repository_left, tr("Repository"), Align2::LEFT_CENTER);
         }
         if modified_column {
-            caption(modified_right, "Modified", Align2::RIGHT_CENTER);
+            caption(modified_right, tr("Modified"), Align2::RIGHT_CENTER);
         }
         // This folder is itself a repository.
         if self.mode == Mode::Repository
@@ -873,9 +874,9 @@ impl Browser {
                         let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
                         icon(ui.painter(), rect, Icon::Check, GREEN());
                         let label = if branch.is_empty() {
-                            "This folder is a Git repository. Open it, or pick a folder inside.".to_owned()
+                            tr("This folder is a Git repository. Open it, or pick a folder inside.").to_owned()
                         } else {
-                            format!("This folder is a Git repository on {branch}. Open it, or pick a folder inside.")
+                            trf!("This folder is a Git repository on {branch}. Open it, or pick a folder inside.", branch)
                         };
                         ui.add(Label::new(RichText::new(label).size(12.5).color(TEXT())).truncate());
                     });
@@ -944,7 +945,7 @@ impl Browser {
                 let chevron = Rect::from_min_max(pos2(rect.right() - 30.0, rect.top()), rect.max);
                 let into = (!entry.program).then(|| {
                     ui.interact(chevron, ui.scope_id().with(("enter", index)), Sense::click())
-                        .on_hover_text(format!("Go into {}", entry.name))
+                        .on_hover_text(trf!("Go into {name}", name = entry.name))
                 });
                 paint_row(ui, rect, entry, selected, response.hovered() || response.has_focus(), repository_column, modified_column);
                 if let Some(into) = &into {
@@ -982,19 +983,19 @@ impl Browser {
         }
         // Loading, errors and empty folders.
         let notice = if self.read.is_some() && self.listing.is_none() {
-            Some("Reading folder…".to_owned())
+            Some(tr("Reading folder…").to_owned())
         } else if self.listing.is_none() {
             None
         } else if rows.is_empty() && !self.filter.trim().is_empty() {
-            Some(format!("No folders match “{}”.", self.filter.trim()))
+            Some(trf!("No folders match “{query}”.", query = self.filter.trim()))
         } else if rows.is_empty() {
             Some(match self.mode {
-                Mode::Program => "No subfolders or programs here.".to_owned(),
-                Mode::File => "No files or subfolders here.".to_owned(),
-                _ => "This folder has no subfolders.".to_owned(),
+                Mode::Program => tr("No subfolders or programs here.").to_owned(),
+                Mode::File => tr("No files or subfolders here.").to_owned(),
+                _ => tr("This folder has no subfolders.").to_owned(),
             })
         } else if self.listing.as_ref().is_some_and(|l| l.truncated) {
-            Some(format!("Showing the first {LIMIT} items. Filter or type a path to narrow it."))
+            Some(trf!("Showing the first {LIMIT} items. Filter or type a path to narrow it.", LIMIT))
         } else {
             None
         };
@@ -1126,7 +1127,7 @@ fn paint_row(
                 truncated(ui, pos2(pill.left() + 8.0, pill.center().y), width - 16.0, branch, FontId::proportional(11.5), BLUE());
             }
             Some(_) => {
-                painter.text(pos2(repository_left, rect.center().y), Align2::LEFT_CENTER, "Repository", FontId::proportional(12.0), BLUE());
+                painter.text(pos2(repository_left, rect.center().y), Align2::LEFT_CENTER, tr("Repository"), FontId::proportional(12.0), BLUE());
             }
             None => {
                 painter.text(pos2(repository_left, rect.center().y), Align2::LEFT_CENTER, "—", FontId::proportional(12.0), FAINT());
@@ -1281,12 +1282,12 @@ impl Rocket {
         };
         let mut action = None;
         let mut close = false;
-        let response = browse_modal(ctx, "rocket-open", Icon::Folder, "Open repository", "Choose a folder that contains a Git repository.", |ui, part| match part {
+        let response = browse_modal(ctx, "rocket-open", Icon::Folder, tr("Open repository"), tr("Choose a folder that contains a Git repository."), |ui, part| match part {
             Part::Nav => browser.nav(ui, widgets, ids),
             Part::Body => action = browser.body(ui, widgets, ids, &recent),
             Part::Status => repository_status(ui, browser, widgets, &mut action),
             Part::Buttons => {
-                let open = pages::primary(ui, target.is_some(), "Open");
+                let open = pages::primary(ui, target.is_some(), tr("Open"));
                 pages::control(widgets, "dialog-submit", &open, ui.clip_rect());
                 if open.clicked() {
                     action = target.clone().map(|(path, _)| Action::Choose(path));
@@ -1416,15 +1417,15 @@ impl Rocket {
         let choice = browser.choice();
         let picture = picker.target == PickTarget::ThemePicture;
         let (image, title, subtitle) = if picture {
-            (Icon::Image, "Choose a picture", "A PNG, JPG or WebP picture for the Custom theme.")
+            (Icon::Image, tr("Choose a picture"), tr("A PNG, JPG or WebP picture for the Custom theme."))
         } else if picker.target == PickTarget::ExtensionFile {
-            (Icon::Puzzle, "Choose a package", "Pick its integration.json. main.lua must be in the same folder.")
+            (Icon::Puzzle, tr("Choose a package"), tr("Pick its integration.json. main.lua must be in the same folder."))
         } else {
             match browser.mode {
-            Mode::Program => (Icon::Console, "Choose a program", if cfg!(windows) { "Pick the tool's .exe file." } else { "Pick the tool's executable file." }),
-            Mode::File => (Icon::File, "Choose a file", "Pick a file for the command. It will appear as one literal argument."),
-            Mode::Repository => (Icon::Folder, "Choose a repository", "Pick a local Git repository."),
-            Mode::Folder => (Icon::Folder, "Choose a folder", "Pick a folder, or open one and choose it."),
+            Mode::Program => (Icon::Console, tr("Choose a program"), if cfg!(windows) { tr("Pick the tool's .exe file.") } else { tr("Pick the tool's executable file.") }),
+            Mode::File => (Icon::File, tr("Choose a file"), tr("Pick a file for the command. It will appear as one literal argument.")),
+            Mode::Repository => (Icon::Folder, tr("Choose a repository"), tr("Pick a local Git repository.")),
+            Mode::Folder => (Icon::Folder, tr("Choose a folder"), tr("Pick a folder, or open one and choose it.")),
             }
         };
         let widgets = &mut self.frame_widgets;
@@ -1440,7 +1441,7 @@ impl Rocket {
             Part::Status => {
                 let text = choice.as_ref().map_or_else(
                     || match browser.mode {
-                        Mode::Program => if cfg!(windows) { "Select a program (.exe)." } else { "Select an executable program." }.to_owned(),
+                        Mode::Program => if cfg!(windows) { tr("Select a program (.exe).") } else { tr("Select an executable program.") }.to_owned(),
                         _ => String::new(),
                     },
                     |path| crate::views::display_path(path),
@@ -1449,11 +1450,11 @@ impl Rocket {
             }
             Part::Buttons => {
                 let label = match browser.mode {
-                    Mode::Program => "Choose",
-                    Mode::File if picture => "Choose picture",
-                    Mode::File => "Choose file",
-                    Mode::Repository => "Choose repository",
-                    Mode::Folder => "Choose folder",
+                    Mode::Program => tr("Choose"),
+                    Mode::File if picture => tr("Choose picture"),
+                    Mode::File => tr("Choose file"),
+                    Mode::Repository => tr("Choose repository"),
+                    Mode::Folder => tr("Choose folder"),
                 };
                 let choose = pages::primary(ui, choice.is_some(), label);
                 pages::control(widgets, "picker-choose", &choose, ui.clip_rect());
@@ -1605,9 +1606,9 @@ fn repository_status(
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.label(RichText::new(name).font(semibold(13.0)));
                 if branch.is_empty() {
-                    ui.label(RichText::new("· Git repository").color(MUTED()));
+                    ui.label(RichText::new(tr("· Git repository")).color(MUTED()));
                 } else {
-                    ui.label(RichText::new("· Git repository on").color(MUTED()));
+                    ui.label(RichText::new(tr("· Git repository on")).color(MUTED()));
                     ui.add(Label::new(RichText::new(branch).color(BLUE())).truncate());
                 }
             });
@@ -1620,10 +1621,10 @@ fn repository_status(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.add(Label::new(RichText::new(&entry.name).font(semibold(13.0))).truncate());
-                ui.label(RichText::new("is not a Git repository").color(MUTED()));
+                ui.label(RichText::new(tr("is not a Git repository")).color(MUTED()));
             });
             let create = ui.add(
-                Button::new(RichText::new("Create a repository here").size(12.0).color(BLUE())).frame(false),
+                Button::new(RichText::new(tr("Create a repository here")).size(12.0).color(BLUE())).frame(false),
             );
             pages::control(widgets, "open-create-here", &create, ui.clip_rect());
             if create.clicked() {
@@ -1632,7 +1633,7 @@ fn repository_status(
         });
     } else {
         ui.label(
-            RichText::new("Select a repository, or double-click a folder to look inside.")
+            RichText::new(tr("Select a repository, or double-click a folder to look inside."))
                 .size(12.5)
                 .color(HINT()),
         );
@@ -1690,7 +1691,7 @@ fn browse_modal(
                         });
                         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                             let close = crate::chrome::icon_button(ui, Icon::Close, true, false, 28.0)
-                                .on_hover_text("Close (Esc)");
+                                .on_hover_text(tr("Close (Esc)"));
                             content(ui, Part::Close(close));
                             if crate::guide::available(ui.ctx()) {
                                 crate::guide::header_button(ui);
