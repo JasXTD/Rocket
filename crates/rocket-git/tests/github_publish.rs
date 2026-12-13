@@ -561,6 +561,42 @@ fn publish_org_public_and_secret_history_preflight() {
 }
 
 #[test]
+fn publish_checks_metadata_before_lookup_and_rechecks_before_creation() {
+    isolated("ROCKET_PUBLISH_CASE", "publish_checks_metadata_before_lookup_and_rechecks_before_creation", || {
+        let f = fixture();
+        let api = Api::new();
+        let session = api.session(&f);
+        let repo = f.repo();
+        let c = CancellationToken::new();
+        let secret = format!("ghp_{}", "A7".repeat(18));
+        let refused = |err: Error| {
+            assert!(matches!(&err, Error::SecretProtection(f) if f.code() == "github_token_detected"));
+            assert!(!format!("{err} {err:?}").contains(&secret));
+        };
+        // An existing-repository response would win if the lookup happened first.
+        api.mode.store(4, Ordering::Release);
+        for field in ["name", "description", "branch"] {
+            let mut d = draft();
+            match field {
+                "name" => d.name.clone_from(&secret),
+                "branch" => d.branch.clone_from(&secret),
+                _ => d.description.clone_from(&secret),
+            }
+            refused(repo.preview_github_publish(&session, d, &c).unwrap_err());
+        }
+        api.mode.store(0, Ordering::Release);
+        let mut d = draft();
+        d.description = format!("Deploy {secret}");
+        f.git.set_secret_protection(false);
+        let preview = repo.preview_github_publish(&session, d, &c).unwrap();
+        f.git.set_secret_protection(true);
+        refused(repo.publish_github(&session, &preview, &GitHubPublishProgress::default(), &c).err().unwrap());
+        assert_eq!(api.posts.load(Ordering::Acquire), 0);
+        assert!(api.bodies.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
 fn ai_guard_prevents_remote_creation_with_general_guard_off() {
     isolated("ROCKET_PUBLISH_CASE", "ai_guard_prevents_remote_creation_with_general_guard_off", || {
         let f = fixture();

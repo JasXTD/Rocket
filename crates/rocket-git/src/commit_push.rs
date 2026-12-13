@@ -168,6 +168,7 @@ impl Repository {
     }
     fn check_commit_push(&self, p: &CommitPushPreview, c: &CancellationToken) -> Result<()> {
         c.check()?;
+        crate::secret_guard::check_outgoing_ref(&self.runner, self.cwd(), &p.destination, c)?;
         self.require_idle(c)?;
         if self.info().git_dir != p.repository
             || self.head(c)? != p.head

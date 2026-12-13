@@ -90,7 +90,7 @@ fn scan_budget_is_snapshotted_and_cancel_stops_content_reads() {
         let release = f.root.join("release");
         let relay = f.root.join("git-relay");
         let quote = |p: &std::path::Path| format!("'{}'", p.to_str().unwrap().replace('\'', "'\\''"));
-        fs::write(&relay, format!("#!/bin/sh\nfor arg in \"$@\"; do\n if [ \"$arg\" = --batch ]; then\n  : > {}\n  while [ ! -f {} ]; do sleep 0.02; done\n fi\ndone\nexec {} \"$@\"\n", quote(&marker), quote(&release), quote(f.git.executable()))).unwrap();
+        fs::write(&relay, format!("#!/bin/sh\nfor arg in \"$@\"; do\n if [ \"$arg\" = --batch-command ]; then\n  : > {}\n  while [ ! -f {} ]; do sleep 0.02; done\n fi\ndone\nexec {} \"$@\"\n", quote(&marker), quote(&release), quote(f.git.executable()))).unwrap();
         fs::set_permissions(&relay, fs::Permissions::from_mode(0o700)).unwrap();
         let log = DiagnosticLog::open(f.root.join("logs")).unwrap();
         let client = GitClient::new_with_log(&relay, CommandLimits { timeout: Duration::from_secs(20), ..Default::default() }, log.clone()).unwrap();

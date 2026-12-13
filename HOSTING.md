@@ -639,7 +639,9 @@ unused remote name. Private is the default. Public publishing requires an
 acknowledgement that the branch's entire committed history will be readable.
 
 **Review publish** checks the branch, configuration, destination and outgoing
-history. **Create repository and push** rechecks that review, creates an empty
+history. Enabled secret guards check the owner, repository name, description
+and branch before the GitHub lookup. **Create repository and push** repeats
+those checks and the history scan, creates an empty
 GitHub repository, appends the local remote and pushes the reviewed commit. It
 does not stage or commit changes, initialize a README/license/ignore template,
 publish other branches/tags, or overwrite an existing remote. With secret

@@ -877,6 +877,7 @@ kept only in memory; Activity & diagnostics retains the individual read events.
 
 - Edit → Preferences → Security → Secret protection is on by default. You can turn it off and back on; Rocket remembers your choice for this profile. An amber warning appears while protection is off.
 - Rocket checks staged content before explicit commits and checks reachable history before pushes. Recognized GitHub tokens, AWS access keys, private keys (including JSON Web Keys), OAuth client secrets, likely credential literals and .env files cause a refusal with a location and instructions. AWS's documentation example keys are allowed. Deleting a secret only from the newest commit does not remove it from history.
+- Checks include destination branch and tag names, GitHub publication details, likely PostgreSQL passwords, HTTP Basic and Bearer credentials, and Stripe secret and restricted keys. If Rocket flags a name or description, correct it before retrying.
 - Use placeholder-only .env.example, .env.sample or .env.template files. Keep real secrets outside Git. Revoke credentials that have already been exposed.
 - MCP cannot change this preference. This guard covers Rocket operations; raw Git and custom shell commands are outside it. Detection is bounded and cannot recognize every secret or encoding. An incomplete scan also refuses the write.
 - **Total scan budget** is a row of the Secret protection card and defaults to **256 MiB**. Enter a positive whole number of MiB and select **Apply** or press Enter, or reset to the default; until then the row says which budget is in use. Guard AI API keys scans with the same budget, so the row stays while Secret protection is off. This counts uncompressed objects, including unchanged staged content for a commit and reachable older history for a push; it is not the compressed upload size. Raising it can take longer. The separate 128 MiB per-object cap, time limit and cancellation remain active. Changes apply to future scans and are saved for this desktop profile; the CLI uses its own 256 MiB default.
@@ -884,6 +885,7 @@ kept only in memory; Activity & diagnostics retains the individual read events.
 ### Guard AI API keys
 
 - **Guard AI API keys** is a separate switch in Edit → Preferences → Security, on by default. It checks supported OpenAI, Anthropic, Amazon Bedrock, DeepSeek, GLM/Z.ai, Google, Groq, xAI, OpenRouter and Hugging Face key shapes locally, without contacting providers. DeepSeek and GLM/Z.ai shapes require a credential assignment because ordinary IDs can look similar. Unknown formats can be missed.
+- The guard also checks for long, varied values in provider fields such as GEMINI_API_KEY, GOOGLE_API_KEY and OPENAI_API_KEY. Use a reference to your secret manager in place of a literal value.
 - The two guards are independent: switching off Secret protection leaves the AI guard on, and switching off the AI guard leaves general credential checks on. Both inspect outgoing history. Only the user in the normal desktop app can change them; MCP cannot. The CLI always enables both.
 
 ### Dependency advisories

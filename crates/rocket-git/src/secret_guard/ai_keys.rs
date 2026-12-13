@@ -54,7 +54,7 @@ fn base64_byte(byte: &u8) -> bool {
 /// A complete standard-base64 value at the start of `bytes`: at most `limit`
 /// characters, up to two `=`, a whole number of four-character groups and no
 /// key character after it. A truncated key or a slice of a longer one fails.
-fn complete_base64(bytes: &[u8], limit: usize) -> Option<&[u8]> {
+pub(super) fn complete_base64(bytes: &[u8], limit: usize) -> Option<&[u8]> {
     let run = bytes
         .iter()
         .take(limit)
@@ -71,7 +71,7 @@ fn complete_base64(bytes: &[u8], limit: usize) -> Option<&[u8]> {
 
 /// Decodes standard base64 by complete four-character groups, as AWS writes
 /// Bedrock keys. Malformed input only yields bytes that fail the checks below.
-fn decode(text: &[u8]) -> Vec<u8> {
+pub(super) fn decode(text: &[u8]) -> Vec<u8> {
     let sextet = |byte: u8| match byte {
         b'A'..=b'Z' => byte - b'A',
         b'a'..=b'z' => byte - b'a' + 26,
@@ -148,6 +148,32 @@ fn bedrock_short_term(bytes: &[u8]) -> bool {
         })
 }
 
+/// Keep the opaque-key fallback specific to provider fields. Generic fields
+/// still need a provider fingerprint when only the AI guard is enabled.
+pub(super) fn provider_field(key: &[u8]) -> bool {
+    matches!(
+        key,
+        b"openaiapikey"
+            | b"azureopenaiapikey"
+            | b"anthropicapikey"
+            | b"geminiapikey"
+            | b"googleapikey"
+            | b"xgoogapikey"
+            | b"groqapikey"
+            | b"xaiapikey"
+            | b"openrouterapikey"
+            | b"huggingfaceapikey"
+            | b"hftoken"
+            | b"deepseekapikey"
+            | b"deepseekkey"
+            | b"zaiapikey"
+            | b"zhipuapikey"
+            | b"zhipuaiapikey"
+            | b"glmapikey"
+            | b"glmkey"
+    )
+}
+
 /// These formats lack a unique provider fingerprint, so only recognize them in
 /// credential assignments. Hashes, dotted identifiers and URLs elsewhere remain
 /// ordinary data. Names identify provider settings, never a project or fixture.
@@ -161,13 +187,6 @@ pub(super) fn context_name(key: &[u8]) -> bool {
             | b"authtoken"
             | b"secret"
             | b"password"
-            | b"deepseekapikey"
-            | b"deepseekkey"
-            | b"zaiapikey"
-            | b"zhipuapikey"
-            | b"zhipuaiapikey"
-            | b"glmapikey"
-            | b"glmkey"
     )
 }
 

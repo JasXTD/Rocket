@@ -629,9 +629,13 @@ credential assignments and `.env` paths cause exit
 1 before the write process starts. The JSON error has a fixed detection `code`,
 sanitized `location`, optional `line`, `operation_started: false` and
 `retry_requires_changes: true`, plus corrective `guidance`. Normal push results
-report `remote_outcome: "not_attempted"`. The matching secret is never echoed.
+report `remote_outcome: "not_attempted"`. On a secret refusal, `status` and
+`branches` are null to avoid repeating a sensitive branch name. Checks include
+destination branch and tag names, likely PostgreSQL passwords, HTTP Basic and
+Bearer credentials, Stripe secret and restricted keys and provider-specific
+AI key assignments.
 
-Remove the content from the staged snapshot and all history being published
+Correct the destination name or remove the content from staging and outgoing history
 before retrying; a later deletion is insufficient. Do not retry through another
 tool to bypass the refusal. The optional desktop setting applies to its own
 profile; the CLI has no bypass flag. See [AI key coverage](SECURITY.md#ai-api-key-guard)

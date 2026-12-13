@@ -101,7 +101,7 @@ impl SecretProtectionFailure {
         if self.kind == SecretKind::Incomplete {
             "The safety scan could not finish. Inspect missing objects, repository size and scan limits. For a total-budget refusal, increase Total scan budget under Secret protection in Preferences > Security and retry; per-object and time limits still apply. No commit or push process was started. Do not bypass protection or retry through another tool."
         } else {
-            "Remove the secret or environment file from the staged snapshot and every commit being published, then retry. Deleting it only in the latest commit is insufficient. Keep secrets outside Git and use a placeholder-only .env.example. Revoke exposed credentials. Do not bypass protection or retry through another tool."
+            "Remove the secret from the indicated name, description or message. Remove affected files or credentials from staging and every commit being published. Deleting them only in the latest commit is insufficient. Use a placeholder-only .env.example. Revoke exposed credentials. Do not bypass protection or retry through another tool."
         }
     }
 }
@@ -205,7 +205,7 @@ fn check_commit(
         let id = scan.resolve("HEAD")?;
         // Message reuse must not bypass detection. The staged snapshot below is
         // the new tree, so do not inspect the old tree when removing a secret.
-        scan.single(&id, "reused commit message".into(), false)?;
+        scan.single(&id, "reused commit message".into())?;
     }
     let command = args(&["--no-replace-objects", "ls-files", "--stage", "-z"]);
     let before = scan.read(&command, vec![])?;
@@ -236,6 +236,42 @@ fn check_commit(
     Ok(())
 }
 
+const OUTGOING_REF: &str = "an outgoing branch or tag name (hidden)";
+
+/// Also guard preview operations that send names before a push starts. The
+/// actual write repeats the check on the destination in each pinned refspec.
+pub(crate) fn check_outgoing_ref(
+    runner: &Runner,
+    cwd: &Path,
+    name: &[u8],
+    cancel: &CancellationToken,
+) -> Result<()> {
+    if runner.content_guard_enabled() {
+        objects::Scan::new(runner, cwd, "push", cancel).content(name, OUTGOING_REF.into())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_publish_metadata(
+    runner: &Runner,
+    cwd: &Path,
+    draft: &crate::GitHubPublishDraft,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    if runner.content_guard_enabled() {
+        let scan = objects::Scan::new(runner, cwd, "push", cancel);
+        for (field, location) in [
+            (&draft.owner, "the GitHub owner (hidden)"),
+            (&draft.name, "the GitHub repository name (hidden)"),
+            (&draft.description, "the GitHub repository description (hidden)"),
+            (&draft.branch, OUTGOING_REF),
+        ] {
+            scan.content(field.as_bytes(), location.into())?;
+        }
+    }
+    Ok(())
+}
+
 fn check_push(
     runner: &Runner,
     cwd: &Path,
@@ -261,6 +297,7 @@ fn check_push(
         if source.is_empty() {
             continue;
         } // Ref deletion publishes no objects.
+        scan.content(destination.as_bytes(), OUTGOING_REF.into())?;
         // All callers pin the source object before scanning. This binds the
         // checked graph to the actual push even if a hook moves a local branch.
         let id = objects::oid(source.as_bytes()).ok_or_else(|| incomplete("push"))?;

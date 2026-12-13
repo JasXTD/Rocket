@@ -5,7 +5,7 @@ use crate::{
 };
 use std::{
     ffi::OsString,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     sync::{
@@ -78,6 +78,11 @@ mod privilege;
 /// Receives a streamed read's standard output as it arrives. Returning false
 /// ends the command: the process tree is stopped and nothing more is read.
 pub(crate) type StdoutSink<'a> = &'a mut (dyn FnMut(&[u8]) -> bool + Send);
+type BatchReader<'a> = &'a mut (dyn FnMut(&mut dyn Write, &mut dyn BufRead) -> Result<()> + Send);
+enum ReadHandler<'a> {
+    Stream(StdoutSink<'a>),
+    Batch(BatchReader<'a>),
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Runner {
@@ -473,7 +478,31 @@ impl Runner {
         limits: &CommandLimits,
         sink: StdoutSink<'_>,
     ) -> Result<Output> {
-        self.execute_with(cwd, args, input, cancel, ExecutionKind::Read, None, Some((sink, limits)))
+        self.execute_with(
+            cwd, args, input, cancel, ExecutionKind::Read, None,
+            Some((ReadHandler::Stream(sink), limits)),
+        )
+    }
+
+    /// One owned process for a bounded object walk. Only the caller's explicit
+    /// info/contents requests go to Git. The usual process watchdog, environment,
+    /// stderr limit and process-tree cleanup remain in force during the exchange.
+    pub(crate) fn read_object_batch(
+        &self,
+        cwd: &Path,
+        cancel: &CancellationToken,
+        limits: &CommandLimits,
+        reader: BatchReader<'_>,
+    ) -> Result<Output> {
+        self.execute_with(
+            cwd,
+            &args(&["--no-replace-objects", "cat-file", "--batch-command", "--buffer"]),
+            Vec::new(),
+            cancel,
+            ExecutionKind::Read,
+            None,
+            Some((ReadHandler::Batch(reader), limits)),
+        )
     }
 
     /// A tool run whose standard output streams to `sink`, as `read_streamed` does for Git.
@@ -496,7 +525,7 @@ impl Runner {
             cancel,
             ExecutionKind::Tool { executable, label },
             None,
-            Some((sink, limits)),
+            Some((ReadHandler::Stream(sink), limits)),
         )
     }
 
@@ -521,7 +550,7 @@ impl Runner {
         cancel: &CancellationToken,
         kind: ExecutionKind<'_>,
         progress: Option<ProgressSink<'_>>,
-        stream: Option<(StdoutSink<'_>, &CommandLimits)>,
+        stream: Option<(ReadHandler<'_>, &CommandLimits)>,
     ) -> Result<Output> {
         let (sink, limits) = match stream {
             Some((sink, limits)) => (Some(sink), limits),
@@ -1047,7 +1076,7 @@ fn run_process_tracked(
     timings: &mut ProcessTimings,
     started: Option<&AtomicBool>,
     runtime: Option<&crate::ManagedGitRuntime>,
-    sink: Option<StdoutSink<'_>>,
+    sink: Option<ReadHandler<'_>>,
 ) -> Result<Output> {
     cancel.check()?;
     privilege::check()?;
@@ -1137,15 +1166,44 @@ fn stream(
     }
 }
 
+fn exchange(
+    mut stdin: impl Write,
+    stdout: impl Read,
+    limit: usize,
+    reader: BatchReader<'_>,
+) -> Result<Vec<u8>> {
+    // Keep the buffer alive through the EOF check. Extra output, including any
+    // bytes read ahead by BufReader, must never be mistaken for a complete scan.
+    let allowance = (limit as u64).saturating_add(1);
+    let mut stdout = BufReader::new(stdout.take(allowance));
+    reader(&mut stdin, &mut stdout)?;
+    drop(stdin);
+    if !stdout.fill_buf().map_err(|e| Error::io("finish Git batch", e))?.is_empty()
+        || stdout.get_ref().limit() == 0
+    {
+        return Err(Error::InvalidOutput {
+            operation: "cat-file",
+            detail: "unexpected batch output".into(),
+        });
+    }
+    Ok(Vec::new())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_process(
     process: &mut impl RunningProcess,
     pipes: ProcessPipes<impl Write + Send, impl Read + Send, impl Read + Send>,
     input: Vec<u8>, limits: &CommandLimits, cancel: &CancellationToken,
     progress: Option<ProgressSink<'_>>, timings: &mut ProcessTimings,
-    sink: Option<StdoutSink<'_>>,
+    sink: Option<ReadHandler<'_>>,
 ) -> Result<Output> {
-    let ProcessPipes { mut stdin, stdout, stderr } = pipes;
+    let ProcessPipes { stdin, stdout, stderr } = pipes;
+    let mut stdin = Some(stdin);
+    let batch_input = if matches!(sink, Some(ReadHandler::Batch(_))) {
+        stdin.take()
+    } else {
+        None
+    };
     let started = Instant::now();
     let stop = AtomicBool::new(false);
     // Scoped workers always join before returning. Draining both pipes concurrently avoids
@@ -1159,7 +1217,21 @@ fn collect_process(
             // progress remains stderr-only; never parse file/blob stdout as status.
             let stdout_progress = progress.filter(|p| matches!(p, ProgressSink::Lfs(_)));
             move || match sink {
-                Some(sink) => stream(stdout, limits.stdout_bytes, faults, sink, stop),
+                Some(ReadHandler::Stream(sink)) => {
+                    stream(stdout, limits.stdout_bytes, faults, sink, stop)
+                }
+                Some(ReadHandler::Batch(reader)) => {
+                    let result = exchange(
+                        batch_input.expect("batch owns stdin"),
+                        stdout,
+                        limits.stdout_bytes,
+                        reader,
+                    );
+                    if result.is_err() {
+                        stop.store(true, Ordering::Release);
+                    }
+                    result
+                }
                 None => drain(
                     stdout,
                     limits.stdout_bytes,
@@ -1178,11 +1250,7 @@ fn collect_process(
                 progress.map(ProgressParser::new),
             )
         });
-        let writer = scope.spawn(move || {
-            let result = stdin.write_all(&input);
-            drop(stdin);
-            result
-        });
+        let writer = stdin.map(|mut stdin| scope.spawn(move || stdin.write_all(&input)));
         let mut failure = None;
         let mut stopped = false;
         let status = loop {
@@ -1193,7 +1261,7 @@ fn collect_process(
             } else if let Ok(error) = fault_receiver.try_recv() {
                 failure = Some(error);
             } else if stop.load(Ordering::Acquire) {
-                // The streamed read has what it needs; nothing else is read.
+                // A streamed read finished early or a batch exchange failed.
                 stopped = true;
             }
             if failure.is_some() || stopped {
@@ -1232,7 +1300,10 @@ fn collect_process(
         let phase = Instant::now();
         let stdout = stdout_reader.join().map_err(|_| Error::WorkerPanicked)?;
         let stderr = stderr_reader.join().map_err(|_| Error::WorkerPanicked)?;
-        let written = writer.join().map_err(|_| Error::WorkerPanicked)?;
+        let written = match writer {
+            Some(writer) => writer.join().map_err(|_| Error::WorkerPanicked)?,
+            None => Ok(()),
+        };
         timings.drain = Some(phase.elapsed());
         if matches!(failure, Some(Error::Cancelled)) {
             // The owned process is reaped and all pipe workers have joined. Capture
@@ -1456,7 +1527,39 @@ mod tests {
     }
 
     fn streamed(command: Command, limits: &CommandLimits, cancel: &CancellationToken, sink: StdoutSink<'_>) -> Result<Output> {
-        run_process_tracked(command, Vec::new(), limits, cancel, None, &mut ProcessTimings::default(), None, None, Some(sink))
+        run_process_tracked(command, Vec::new(), limits, cancel, None, &mut ProcessTimings::default(), None, None, Some(ReadHandler::Stream(sink)))
+    }
+
+    #[test]
+    fn batch_rejects_read_ahead_and_over_limit_output() {
+        let read = |reply: &[u8], limit| {
+            exchange(Vec::new(), reply, limit, &mut |_, output| {
+                let mut bytes = [0; 3];
+                output.read_exact(&mut bytes).unwrap();
+                assert_eq!(&bytes, b"abc");
+                Ok(())
+            })
+        };
+        assert!(read(b"abc", 3).is_ok());
+        assert!(read(b"abcd", 4).is_err());
+        assert!(read(b"abc", 2).is_err());
+    }
+
+    #[test]
+    fn cancellation_ends_a_batch_waiting_for_a_reply() {
+        let cancel = CancellationToken::new();
+        let mut timings = ProcessTimings::default();
+        let mut reader = |_: &mut dyn Write, output: &mut dyn BufRead| {
+            cancel.cancel();
+            output.read_to_end(&mut Vec::new()).map_err(|e| Error::io("batch", e))?;
+            Ok(())
+        };
+        let result = run_process_tracked(
+            fixture("wait"), Vec::new(), &CommandLimits::default(), &cancel,
+            None, &mut timings, None, None, Some(ReadHandler::Batch(&mut reader)),
+        );
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert!(timings.cancel_to_stop.is_some());
     }
 
     #[test]

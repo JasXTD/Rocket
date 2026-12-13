@@ -548,6 +548,26 @@ fn merge_conflicts_are_structured_and_continue_and_abort_restore_expected_state(
 }
 
 #[test]
+fn refused_push_does_not_repeat_a_key_in_local_branch_observations() {
+    let f = Fixture::new();
+    f.seed();
+    let bare = f.root.join("remote.git");
+    f.git(&f.root, &[OsStr::new("init"), OsStr::new("--bare"), bare.as_os_str()]);
+    f.g(&["remote", "add", "origin", bare.to_str().unwrap()]);
+    let name = format!("feature/ghp_{}", "A7".repeat(18));
+    f.g(&["switch", "-c", &name]);
+    let output = f.command(&f.repo, &["push", "origin", &name, &name]).output().unwrap();
+    for bytes in [&output.stdout, &output.stderr] {
+        assert!(!String::from_utf8_lossy(bytes).contains("ghp_"));
+    }
+    let result = f.check(output, &["push"], 1);
+    assert_eq!(result["error"]["code"], "github_token_detected");
+    assert_eq!(result["data"]["remote_outcome"], "not_attempted");
+    assert!(result["data"]["status"].is_null());
+    assert!(result["data"]["branches"].is_null());
+}
+
+#[test]
 fn local_remote_clone_fetch_pull_push_and_rejections_have_authoritative_reports() {
     let f = Fixture::new();
     f.seed();

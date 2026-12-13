@@ -1453,6 +1453,78 @@ fn replacement_refs_cannot_hide_secret_history() {
 }
 
 #[test]
+fn configuration_secrets_are_refused_in_staging_and_deleted_history() {
+    isolated(
+        "ROCKET_SECRET",
+        "configuration_secrets_are_refused_in_staging_and_deleted_history",
+        || {
+            let (f, remote) = base("sha1");
+            let repo = f.repo();
+            let value = "Ab3xW9s5NyqR6F7XrTj0Z2upLtK4ehC8";
+            let head = f.run(&["rev-parse", "HEAD"]);
+            for (source, code) in [
+                (format!("{{\"password\":\n \"{value}\"}}"), "credential_detected"),
+                (format!("api_key: {value}123="), "credential_detected"),
+                (format!("POSTGRES_PASSWORD={value}"), "credential_detected"),
+                (format!("DATABASE_URL=postgresql://app:{value}@db.invalid/db"), "credential_detected"),
+                (format!("Authorization: Bearer {value}"), "credential_detected"),
+                (format!("STRIPE_SECRET_KEY=sk_live_{value}"), "credential_detected"),
+                (format!("GEMINI_API_KEY=AQ.{value}"), "ai_api_key_detected"),
+            ] {
+                f.write("service.cfg", &source);
+                f.run(&["add", "service.cfg"]);
+                let err = repo.commit("config", &c()).unwrap().result.unwrap_err();
+                blocked(&err, code);
+                assert!(!format!("{err:?} {err}").contains(value));
+                assert_eq!(f.run(&["rev-parse", "HEAD"]), head);
+            }
+            f.commit("synthetic settings");
+            f.run(&["rm", "service.cfg"]);
+            f.commit("remove settings");
+            let report = push(&f);
+            assert_eq!(report.remote_outcome, PushRemoteOutcome::NotAttempted);
+            blocked(report.result.as_ref().unwrap_err(), "ai_api_key_detected");
+            assert!(refs(&f, &remote).is_empty());
+        },
+    );
+}
+
+#[test]
+fn outgoing_names_are_checked_before_transport_without_echoing_them() {
+    isolated(
+        "ROCKET_SECRET",
+        "outgoing_names_are_checked_before_transport_without_echoing_them",
+        || {
+            let (f, remote) = base("sha1");
+            let repo = f.repo();
+            let name = format!("preview/{}", token());
+            let report = repo.push("origin", "main", &name, PushOptions::default(), &c()).unwrap();
+            assert_eq!(report.remote_outcome, PushRemoteOutcome::NotAttempted);
+            blocked(report.result.as_ref().unwrap_err(), "github_token_detected");
+            let selection = AtomicPushSelection {
+                local_branch: b"main".to_vec(),
+                remote_branch: name.as_bytes().to_vec(),
+            };
+            blocked(
+                repo.preview_atomic_push(b"origin", &[selection], &c()).as_ref().unwrap_err(),
+                "github_token_detected",
+            );
+            blocked(
+                repo.preview_force_push(b"origin", b"main", name.as_bytes(), &c()).as_ref().unwrap_err(),
+                "github_token_detected",
+            );
+            f.run(&["tag", "--no-sign", &name]);
+            let tags = repo.remote_tags(b"origin", &c()).unwrap();
+            f.git.set_secret_protection(false);
+            let preview = repo.preview_remote_tag(&tags, name.as_bytes(), RemoteTagAction::Publish, &c()).unwrap();
+            f.git.set_secret_protection(true);
+            blocked(repo.apply_remote_tag(&preview, &c()).as_ref().unwrap_err(), "github_token_detected");
+            assert!(refs(&f, &remote).is_empty());
+        },
+    );
+}
+
+#[test]
 fn force_atomic_and_annotated_tag_pushes_use_the_same_guard() {
     isolated(
         "ROCKET_SECRET",
@@ -1722,7 +1794,7 @@ fn cancellation_while_reading_large_objects_stops_commit_and_push() {
                 if marker.exists() {
                     fs::remove_file(&marker).unwrap();
                 }
-                fs::write(&gate, "after:--batch").unwrap();
+                fs::write(&gate, "after:--batch-command").unwrap();
                 let cancel = c();
                 let watch_cancel = cancel.clone();
                 let watch_marker = marker.clone();
@@ -1831,6 +1903,11 @@ fn diagnostics_record_only_fixed_refusal_codes_and_cancellation_stops_preflight(
         "diagnostics_record_only_fixed_refusal_codes_and_cancellation_stops_preflight",
         || {
             let (f, remote) = base("sha1");
+            // Cross a request boundary before reaching the final sensitive blob.
+            for index in 0..70 {
+                f.write(&format!("00-clean-{index}.txt"), format!("row {index}\n"));
+            }
+            f.commit("many unique blobs");
             f.write("PRIVATE-file.cfg", token());
             f.commit("private");
             let log = DiagnosticLog::open(f.root.join("logs")).unwrap();
@@ -1853,6 +1930,7 @@ fn diagnostics_record_only_fixed_refusal_codes_and_cancellation_stops_preflight(
             blocked(report.result.as_ref().unwrap_err(), "github_token_detected");
             drop(repo);
             drop(log);
+            let mut readers = 0;
             for entry in fs::read_dir(f.root.join("logs")).unwrap() {
                 let path = entry.unwrap().path();
                 if !path.is_file() {
@@ -1860,9 +1938,17 @@ fn diagnostics_record_only_fixed_refusal_codes_and_cancellation_stops_preflight(
                 }
                 let bytes = fs::read(&path).unwrap();
                 let text = String::from_utf8_lossy(&bytes);
+                readers += text
+                    .lines()
+                    .filter(|line| {
+                        line.contains("\"event\":\"git_start\"")
+                            && line.contains("\"operation\":\"cat-file\"")
+                    })
+                    .count();
                 assert!(!text.contains(&token()));
                 assert!(!text.contains("PRIVATE-file.cfg"));
             }
+            assert_eq!(readers, 1, "one cat-file process for the whole walk");
             let cancel = c();
             cancel.cancel();
             assert!(matches!(

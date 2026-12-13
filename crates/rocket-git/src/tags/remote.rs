@@ -334,6 +334,7 @@ impl Repository {
         }
         match action {
             RemoteTagAction::Publish => {
+                crate::secret_guard::check_outgoing_ref(&self.runner, self.cwd(), name, cancel)?;
                 if entry.remote_id.is_some() {
                     return refused(TagFailure::RemoteExists);
                 }

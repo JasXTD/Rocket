@@ -156,7 +156,12 @@ pub(super) fn annotated_value(right: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let at = type_end(bounded)?;
-    (bounded.get(at) == Some(&b'=')).then(|| right[at + 1..].trim_ascii_start())
+    if bounded.get(at) != Some(&b'=') {
+        return None;
+    }
+    // A final '=' can be base64 padding in an unquoted YAML scalar.
+    let value = right[at + 1..].trim_ascii_start();
+    (!value.is_empty() && !value.starts_with(b"#")).then_some(value)
 }
 
 /// Go places its type after the variable name without an annotation colon.

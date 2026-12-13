@@ -465,6 +465,17 @@ fn commit_push_keeps_secret_protection_enabled() {
         f.write(".env", "SYNTHETIC_CONFIG=not-a-credential\n");
         f.run(&["add", ".env"]);
         let repo = f.repo();
+        let destination = format!("preview/ghp_{}", "A7".repeat(18));
+        let preview = || repo.preview_commit_push("review", b"origin", destination.as_bytes(), &c());
+        assert!(matches!(preview(), Err(Error::SecretProtection(_))));
+        f.git.set_secret_protection(false);
+        let unchecked = preview().unwrap();
+        f.git.set_secret_protection(true);
+        assert!(matches!(
+            repo.apply_commit_push(&unchecked, &c()),
+            Err(Error::SecretProtection(ref failure)) if failure.code() == "github_token_detected"
+        ));
+        assert_eq!(id(&f, "HEAD"), before);
         let p = repo
             .preview_commit_push("blocked synthetic environment", b"origin", b"main", &c())
             .unwrap();

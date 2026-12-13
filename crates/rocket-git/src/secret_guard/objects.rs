@@ -6,15 +6,17 @@ use crate::{
 use std::{
     collections::{HashSet, VecDeque},
     ffi::OsString,
+    io::{BufRead, Read, Write},
     path::Path,
     time::Instant,
 };
 
 const OBJECT_LIMIT: usize = 100_000;
 const OBJECT_BYTES: usize = 128 * 1024 * 1024;
-// Group small objects to amortize Git startup. A single larger object is read
-// separately within OBJECT_BYTES; the configurable total is never an allocation.
-const BATCH_BYTES: usize = 8 * 1024 * 1024;
+const INDEX_LIMIT: usize = 8 * 1024 * 1024 + 64 * 1024;
+// SHA-256, type, decimal size and separators fit comfortably in 96 bytes.
+const HEADER_LIMIT: usize = 96;
+const BATCH_COUNT: usize = 64;
 
 pub(super) fn oid(bytes: &[u8]) -> Option<String> {
     if !matches!(bytes.len(), 40 | 64)
@@ -54,7 +56,9 @@ impl<'a> Scan<'a> {
             queue: VecDeque::new(),
             seen: HashSet::new(),
             bytes: 0,
-            byte_limit: runner.secret_scan_bytes.load(std::sync::atomic::Ordering::Acquire),
+            byte_limit: runner
+                .secret_scan_bytes
+                .load(std::sync::atomic::Ordering::Acquire),
             policy: patterns::Policy {
                 secrets: runner
                     .secret_protection
@@ -73,28 +77,10 @@ impl<'a> Scan<'a> {
         Ok(())
     }
     pub(super) fn read(&self, arguments: &[OsString], input: Vec<u8>) -> Result<Vec<u8>> {
-        self.read_bounded(
-            arguments,
-            input,
-            self.runner.limits.stdout_bytes.min(BATCH_BYTES + 64 * 1024),
-        )
-    }
-    fn read_bounded(
-        &self,
-        arguments: &[OsString],
-        input: Vec<u8>,
-        output_bytes: usize,
-    ) -> Result<Vec<u8>> {
         self.check()?;
         let mut runner = self.runner.clone();
-        runner.limits.timeout = self
-            .runner
-            .limits
-            .timeout
-            .saturating_sub(self.started.elapsed());
-        // Only this scan's immutable object read gets a size-derived allowance.
-        // The caller's ordinary command/diff output limits remain unchanged.
-        runner.limits.stdout_bytes = output_bytes;
+        runner.limits.timeout = runner.limits.timeout.saturating_sub(self.started.elapsed());
+        runner.limits.stdout_bytes = runner.limits.stdout_bytes.min(INDEX_LIMIT);
         match runner.run(self.cwd, arguments, input, self.cancel) {
             Ok(output) if output.status.success() => Ok(output.stdout),
             Err(Error::Cancelled) => Err(Error::Cancelled),
@@ -155,43 +141,70 @@ impl<'a> Scan<'a> {
         }
         Ok(())
     }
-    pub(super) fn single(&mut self, id: &str, location: String, follow: bool) -> Result<()> {
-        self.batch(vec![(id.to_owned(), location)], follow)
+    pub(super) fn single(&mut self, id: &str, location: String) -> Result<()> {
+        self.queue.push_back((id.to_owned(), location));
+        self.walk(false)
     }
+
     pub(super) fn finish(&mut self) -> Result<()> {
-        while !self.queue.is_empty() {
-            self.check()?;
-            let batch = (0..64).filter_map(|_| self.queue.pop_front()).collect();
-            self.batch(batch, true)?;
-        }
-        Ok(())
+        self.walk(true)
     }
-    fn batch(&mut self, requested: Vec<(String, String)>, follow: bool) -> Result<()> {
-        let input = requested
-            .iter()
-            .map(|(id, _)| format!("{id}\n"))
-            .collect::<String>()
-            .into_bytes();
-        let metadata = self.read(
-            &args(&[
-                "--no-replace-objects",
-                "cat-file",
-                "--batch-check=%(objectname) %(objecttype) %(objectsize)",
-            ]),
-            input,
-        )?;
-        let rows = metadata
-            .split(|b| *b == b'\n')
-            .filter(|r| !r.is_empty())
-            .collect::<Vec<_>>();
-        if rows.len() != requested.len() {
-            return Err(incomplete(self.operation));
+
+    fn walk(&mut self, follow: bool) -> Result<()> {
+        self.check()?;
+        if self.queue.is_empty() {
+            return Ok(());
         }
-        // Validate and charge the complete metadata response before reading any
-        // payload. A known over-budget batch must not spend the scan deadline
-        // decoding its first large object before reaching the later size row.
+        let mut limits = self.runner.limits.clone();
+        limits.timeout = limits.timeout.saturating_sub(self.started.elapsed());
+        // Two bounded headers and one content terminator per object. This is
+        // a stream cap, never a request to allocate the whole scan budget.
+        limits.stdout_bytes = self
+            .byte_limit
+            .saturating_add(OBJECT_LIMIT * (2 * HEADER_LIMIT + 1));
+        let runner = self.runner;
+        let result =
+            runner.read_object_batch(self.cwd, self.cancel, &limits, &mut |input, output| {
+                while !self.queue.is_empty() {
+                    self.check()?;
+                    self.batch(input, output, follow)?;
+                }
+                Ok(())
+            });
+        self.cancel.check()?;
+        match result {
+            Ok(output) if output.status.success() => self.check(),
+            Err(e @ (Error::SecretProtection(_) | Error::Cancelled)) => Err(e),
+            // Never propagate a Git diagnostic or a partial response containing data.
+            _ => Err(incomplete(self.operation)),
+        }
+    }
+
+    fn batch(
+        &mut self,
+        input: &mut dyn Write,
+        output: &mut dyn BufRead,
+        follow: bool,
+    ) -> Result<()> {
+        let requested: Vec<_> = self
+            .queue
+            .drain(..self.queue.len().min(BATCH_COUNT))
+            .collect();
+        let op = self.operation;
+        // --buffer holds these short commands until flush. Read every response
+        // before sending another request, so neither pipe can block its peer.
+        request(input, "info", requested.iter().map(|(id, _)| id), op)?;
+        let mut row = Vec::with_capacity(HEADER_LIMIT);
         let mut objects = Vec::with_capacity(requested.len());
-        for (row, (id, location)) in rows.into_iter().zip(requested) {
+        let mut metadata_bytes = 0;
+        // Charge the whole batch before requesting any content.
+        for (id, location) in requested {
+            self.check()?;
+            header(output, &mut row, op)?;
+            metadata_bytes += row.len() + 1;
+            if metadata_bytes > self.runner.limits.stdout_bytes {
+                return Err(incomplete(op));
+            }
             let fields = row.split(|b| *b == b' ').collect::<Vec<_>>();
             if fields.len() != 3 || fields[0] != id.as_bytes() {
                 return Err(incomplete(self.operation));
@@ -218,74 +231,21 @@ impl<'a> Scan<'a> {
                 return Err(refusal(
                     self.operation,
                     SecretKind::Incomplete,
-                    format!("the configured {} MiB total Git object scan budget (uncompressed, including reachable history)", self.byte_limit / (1024 * 1024)),
+                    format!(
+                        "the configured {} MiB total Git object scan budget (uncompressed, including reachable history)",
+                        self.byte_limit / (1024 * 1024)
+                    ),
                     None,
                 ));
             }
             self.bytes += length;
             objects.push((id, location, kind, length));
         }
-        let mut group = Vec::new();
-        let mut size = 0;
+        request(input, "contents", objects.iter().map(|(id, ..)| id), op)?;
         for (id, location, kind, length) in objects {
-            if !group.is_empty() && size + length > BATCH_BYTES {
-                self.read_group(std::mem::take(&mut group), follow)?;
-                size = 0;
-            }
-            size += length;
-            group.push((id, location, kind, length));
-        }
-        if !group.is_empty() {
-            self.read_group(group, follow)?;
-        }
-        Ok(())
-    }
-    fn read_group(
-        &mut self,
-        group: Vec<(String, String, String, usize)>,
-        follow: bool,
-    ) -> Result<()> {
-        let input = group
-            .iter()
-            .map(|(id, ..)| format!("{id}\n"))
-            .collect::<String>()
-            .into_bytes();
-        // Metadata already charged every object's raw bytes to the total budget.
-        // Also bound protocol overhead exactly; oversized/truncated output fails.
-        let output_bytes = group
-            .iter()
-            .try_fold(0usize, |total, (id, _, kind, length)| {
-                total
-                    .checked_add(format!("{id} {kind} {length}\n").len())
-                    .and_then(|n| n.checked_add(*length))
-                    .and_then(|n| n.checked_add(1))
-                    .ok_or_else(|| incomplete(self.operation))
-            })?;
-        let bytes = self.read_bounded(
-            &args(&["--no-replace-objects", "cat-file", "--batch"]),
-            input,
-            output_bytes,
-        )?;
-        let mut at = 0;
-        for (id, location, kind, length) in group {
             self.check()?;
-            let header = format!("{id} {kind} {length}\n");
-            if !bytes
-                .get(at..)
-                .is_some_and(|b| b.starts_with(header.as_bytes()))
-            {
-                return Err(incomplete(self.operation));
-            }
-            at += header.len();
-            let end = at
-                .checked_add(length)
-                .ok_or_else(|| incomplete(self.operation))?;
-            let content = bytes
-                .get(at..end)
-                .ok_or_else(|| incomplete(self.operation))?;
-            if bytes.get(end) != Some(&b'\n') {
-                return Err(incomplete(self.operation));
-            }
+            let bytes = read_object(output, &mut row, &id, &kind, length, op)?;
+            let content = bytes.as_slice();
             if kind == "commit" {
                 let header_end = content
                     .windows(2)
@@ -305,10 +265,6 @@ impl<'a> Scan<'a> {
             if follow {
                 self.children(&id, &kind, content)?;
             }
-            at = end + 1;
-        }
-        if at != bytes.len() {
-            return Err(incomplete(self.operation));
         }
         Ok(())
     }
@@ -388,5 +344,87 @@ impl<'a> Scan<'a> {
             _ => return Err(incomplete(self.operation)),
         }
         Ok(())
+    }
+}
+
+fn request<'a>(
+    input: &mut dyn Write,
+    verb: &str,
+    ids: impl Iterator<Item = &'a String>,
+    operation: &'static str,
+) -> Result<()> {
+    let mut commands = String::new();
+    for id in ids {
+        commands.push_str(verb);
+        commands.push(' ');
+        commands.push_str(id);
+        commands.push('\n');
+    }
+    commands.push_str("flush\n");
+    input
+        .write_all(commands.as_bytes())
+        .map_err(|_| incomplete(operation))
+}
+
+fn header(output: &mut dyn BufRead, row: &mut Vec<u8>, operation: &'static str) -> Result<()> {
+    row.clear();
+    output
+        .take(HEADER_LIMIT as u64)
+        .read_until(b'\n', row)
+        .map_err(|_| incomplete(operation))?;
+    if row.pop() != Some(b'\n') {
+        return Err(incomplete(operation));
+    }
+    Ok(())
+}
+
+/// Only one payload is held at once. Its size was checked against both budgets
+/// in the info phase. Verify that Git still agrees before allocating it.
+fn read_object(
+    output: &mut dyn BufRead,
+    row: &mut Vec<u8>,
+    id: &str,
+    kind: &str,
+    length: usize,
+    op: &'static str,
+) -> Result<Vec<u8>> {
+    header(output, row, op)?;
+    if row != format!("{id} {kind} {length}").as_bytes() {
+        return Err(incomplete(op));
+    }
+    let mut bytes = vec![0; length + 1];
+    output.read_exact(&mut bytes).map_err(|_| incomplete(op))?;
+    if bytes.pop() != Some(b'\n') {
+        return Err(incomplete(op));
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_replies_require_the_expected_object_and_exact_framing() {
+        let read =
+            |mut reply: &[u8]| read_object(&mut reply, &mut Vec::new(), "oid", "blob", 3, "push");
+        assert_eq!(read(b"oid blob 3\nx\0y\n").unwrap(), b"x\0y");
+        for invalid in [
+            b"oid missing\n".as_slice(),
+            b"other blob 3\nabc\n",
+            b"oid tree 3\nabc\n",
+            b"oid blob 4\nabc\n",
+            b"oid blob 3",
+            b"oid blob 3\nab\n",
+            b"oid blob 3\nabc!",
+        ] {
+            let Err(Error::SecretProtection(failure)) = read(invalid) else {
+                panic!("malformed reply did not stop the scan")
+            };
+            assert_eq!(failure.kind, SecretKind::Incomplete);
+        }
+        let mut long = [b'x'; HEADER_LIMIT + 1].as_slice();
+        assert!(header(&mut long, &mut Vec::new(), "push").is_err());
+        assert_eq!(long.len(), 1);
     }
 }

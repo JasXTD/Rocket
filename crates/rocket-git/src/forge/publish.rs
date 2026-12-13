@@ -249,6 +249,7 @@ impl Repository {
         self.runner
             .step("github-publish-preview", "review_publish", || {
                 s.publish_validate(&d)?;
+                crate::secret_guard::check_publish_metadata(&self.runner, self.cwd(), &d, c)?;
                 let destination = s.publish_destination(&d)?;
                 let (config, effective, commit) = self.publish_local(&d, c)?;
                 self.publish_scan(&commit, &destination, &d.branch, c)?;
@@ -382,6 +383,7 @@ impl Repository {
                     return Err(stale());
                 }
                 self.publish_revalidate(s, p, c)?;
+                crate::secret_guard::check_publish_metadata(&self.runner, self.cwd(), &p.draft, c)?;
                 self.publish_scan(&p.commit, &p.destination, &p.draft.branch, c)?;
                 s.publish_absent(&p.draft, c)?;
                 self.publish_revalidate(s, p, c)

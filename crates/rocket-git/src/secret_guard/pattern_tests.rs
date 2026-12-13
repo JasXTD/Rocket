@@ -10,6 +10,9 @@ mod sequences;
 #[path = "cloud_key_tests.rs"]
 mod cloud_keys;
 
+#[path = "credential_tests.rs"]
+mod credentials;
+
 #[test]
 fn short_marker_constants_are_not_literal_credentials() {
     for (tag, suffix) in [
@@ -607,6 +610,8 @@ fn large_content_checks_propagate_mid_scan_cancellation_and_deadlines() {
             2 => super::github(&bytes, &mut check).map(|_| ()),
             _ => super::assignment(
                 &bytes,
+                &[],
+                &[],
                 super::Context::Content,
                 super::Policy::ALL,
                 &mut check,

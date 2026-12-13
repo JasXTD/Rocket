@@ -10,6 +10,15 @@ the About dialog, MCP server information and diagnostic session records. Update
 that value and this file together. Record observable changes and migration notes;
 keep detailed test evidence in `VALIDATION.md`.
 
+## Unreleased
+
+- Secret protection checks outgoing branch and tag names and GitHub publication
+  details. It recognizes more PostgreSQL, HTTP, Stripe and AI credentials,
+  including values split across lines in configuration files. GitHub tokens
+  masked entirely with Xs no longer trigger the token rule.
+- History checks reuse one Git process per object walk. The CLI omits local
+  branch and status details when secret protection refuses a push.
+
 ## 0.92.11 — Faster repository loading and safer Git operations
 
 - File search keeps matches visible on lines with tabs and control characters.

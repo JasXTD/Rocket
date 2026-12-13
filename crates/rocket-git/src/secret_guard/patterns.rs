@@ -9,6 +9,8 @@ use syntax::{SCAN_WINDOW, literal};
 mod ai_keys;
 #[path = "cloud_keys.rs"]
 mod cloud_keys;
+#[path = "credentials.rs"]
+mod credentials;
 #[path = "jwk.rs"]
 mod jwk;
 
@@ -148,11 +150,17 @@ fn github(bytes: &[u8], check: &mut dyn FnMut() -> Result<()>) -> Result<bool> {
                 let n = body
                     .iter()
                     .take_while(|b| b.is_ascii_alphanumeric() || extra.contains(b))
-                    .take(30)
+                    .take(SCAN_WINDOW + 1)
                     .count();
                 // Recognize current GitHub families without requiring a valid checksum
                 // or contacting GitHub. Short explanatory placeholders are not tokens.
-                if n >= 30 {
+                // Only a complete run of masking Xs is exempt. Don't ignore a
+                // varying suffix after the minimum length, or repeated pairs.
+                if n >= 30
+                    && !(n <= SCAN_WINDOW
+                        && matches!(body[0], b'x' | b'X')
+                        && body[..n].iter().all(|b| *b == body[0]))
+                {
                     return Some(());
                 }
             }
@@ -455,12 +463,43 @@ fn name_suffix(raw: &[u8], suffix: &[u8]) -> bool {
         .all(|expected| letters.next() == Some(*expected))
 }
 
+/// A JSON string can start on a later line without indentation. Require
+/// indentation for a plain YAML continuation so sibling fields stay separate.
+fn continuation<'a>(
+    following: &'a [u8],
+    quoted_key: bool,
+    check: &mut dyn FnMut() -> Result<()>,
+) -> Result<Option<(&'a [u8], usize)>> {
+    let mut offset = 1;
+    let mut indented = false;
+    for (start, &byte) in following.iter().enumerate() {
+        checkpoint(start, check)?;
+        match byte {
+            b' ' | b'\t' => indented = true,
+            b'\r' => {}
+            b'\n' => {
+                offset += 1;
+                indented = false;
+            }
+            _ if indented || quoted_key && byte == b'"' => {
+                let lookahead = &following[start..following.len().min(start + SCAN_WINDOW + 1)];
+                let line = lookahead.split(|b| *b == b'\n').next().unwrap_or_default();
+                return Ok(Some((line, offset)));
+            }
+            _ => break,
+        }
+    }
+    Ok(None)
+}
+
 fn assignment(
     line: &[u8],
+    previous: &[u8],
+    following: &[u8],
     context: Context,
     policy: Policy,
     check: &mut dyn FnMut() -> Result<()>,
-) -> Result<Option<SecretKind>> {
+) -> Result<Option<(SecretKind, usize)>> {
     // Resolve prefix context once. Repeated `token:` clauses must not rescan
     // the whole prefix for every candidate in a long message line.
     let (first_structure, first_word) = if context == Context::Message {
@@ -481,7 +520,11 @@ fn assignment(
         {
             continue; // Comparisons and arrows are not assignments.
         }
-        let original_left = line[..i].trim_ascii_end();
+        let mut original_left = line[..i].trim_ascii_end();
+        // A JSON member may have whitespace on either side of the colon.
+        if original_left.is_empty() && b == b':' && previous.ends_with(b"\"") {
+            original_left = previous;
+        }
         let quoted_key = matches!(original_left.last(), Some(b'\'' | b'"'));
         let left = original_left
             .strip_suffix(b"\"")
@@ -496,6 +539,14 @@ fn assignment(
             .flatten();
         let (raw_key, key_start) =
             go_binding.unwrap_or((direct_key, left.len() - direct_key.len()));
+        if policy.secrets
+            && b == b':'
+            && (raw_key.eq_ignore_ascii_case(b"postgres")
+                || raw_key.eq_ignore_ascii_case(b"postgresql"))
+            && credentials::postgres_password(&line[i + 1..line.len().min(i + 1 + SCAN_WINDOW)])
+        {
+            return Ok(Some((SecretKind::Credential, 0)));
+        }
         let mut key = Vec::with_capacity(24);
         for (at, &byte) in raw_key.iter().enumerate() {
             checkpoint(at, check)?;
@@ -531,17 +582,33 @@ fn assignment(
                     | b"awssessiontoken"
                     | b"databasepassword"
                     | b"dbpassword"
+                    | b"postgrespassword"
+                    | b"postgresqlpassword"
+                    | b"pgpassword"
             );
-        let ai_key = policy.ai_keys && ai_keys::context_name(&key);
-        if !(policy.secrets && general_key || ai_key) {
+        let header =
+            policy.secrets && matches!(key.as_slice(), b"authorization" | b"proxyauthorization");
+        let provider = policy.ai_keys && ai_keys::provider_field(&key);
+        let ai_key = provider || policy.ai_keys && ai_keys::context_name(&key);
+        if !(policy.secrets && general_key || ai_key || header) {
             continue;
         }
         let shorthand = b == b':' && line.get(i + 1) == Some(&b'=');
         let mut source_binding = shorthand || go_binding.is_some();
         let mut full_right = line[i + 1 + usize::from(shorthand)..].trim_ascii_start();
         let mut colon_value = b == b':' && !shorthand;
+        let mut offset = 0;
+        if colon_value && full_right.is_empty() && !following.is_empty() {
+            let Some((next, lines)) = continuation(following, quoted_key, check)? else {
+                continue;
+            };
+            full_right = next;
+            offset = lines;
+        }
         if colon_value
             && !quoted_key
+            && !header
+            && offset == 0
             && let Some(value) = syntax::annotated_value(full_right)
         {
             full_right = value;
@@ -553,8 +620,41 @@ fn assignment(
             continue;
         };
         let (value, quoted) = (literal.value, literal.quoted);
+        if header && credentials::authorization(if quoted { value } else { right }) {
+            return Ok(Some((SecretKind::Credential, offset)));
+        }
         if ai_key && ai_keys::context_value(value) {
-            return Ok(Some(SecretKind::AiApiKey));
+            return Ok(Some((SecretKind::AiApiKey, offset)));
+        }
+        if !quoted {
+            if source_binding {
+                continue; // A typed/shorthand RHS is a source expression, not bare config.
+            }
+            let mut words = line.trim_ascii_start().split(|b| b.is_ascii_whitespace());
+            let mut first = words.next().unwrap_or_default();
+            if first == b"export" {
+                first = words.next().unwrap_or_default();
+            }
+            if first.starts_with(b"pub(")
+                || matches!(
+                    first,
+                    b"let"
+                        | b"const"
+                        | b"var"
+                        | b"type"
+                        | b"pub"
+                        | b"readonly"
+                        | b"private"
+                        | b"protected"
+                        | b"public"
+                        | b"final"
+                )
+            {
+                continue; // A bare source binding references a value/type.
+            }
+        }
+        if provider && credentials::provider_value(value) {
+            return Ok(Some((SecretKind::AiApiKey, offset)));
         }
         if !policy.secrets || !general_key {
             continue;
@@ -601,35 +701,14 @@ fn assignment(
         {
             continue;
         }
-        if !quoted {
-            if source_binding {
-                continue; // A typed/shorthand RHS is a source expression, not bare config.
-            }
-            let mut words = line.trim_ascii_start().split(|b| b.is_ascii_whitespace());
-            let mut first = words.next().unwrap_or_default();
-            if first == b"export" {
-                first = words.next().unwrap_or_default();
-            }
-            if first.starts_with(b"pub(")
-                || matches!(
-                    first,
-                    b"let"
-                        | b"const"
-                        | b"var"
-                        | b"type"
-                        | b"pub"
-                        | b"readonly"
-                        | b"private"
-                        | b"protected"
-                        | b"public"
-                        | b"final"
-                )
-            {
-                continue; // A bare source binding references a value/type.
-            }
-        }
         // Unquoted source expressions are not credential literals. Quoted values
         // and environment/config-style bare tokens are checked conservatively.
+        if !quoted
+            && matches!(key.as_slice(), b"token" | b"accesstoken" | b"authtoken")
+            && credentials::dotted_token(value)
+        {
+            return Ok(Some((SecretKind::Credential, offset)));
+        }
         if !quoted
             && value
                 .iter()
@@ -638,7 +717,7 @@ fn assignment(
             continue;
         }
         if credential_like(value, quoted) {
-            return Ok(Some(SecretKind::Credential));
+            return Ok(Some((SecretKind::Credential, offset)));
         }
     }
     Ok(None)
@@ -651,7 +730,11 @@ fn ascii_scan(
     check: &mut dyn FnMut() -> Result<()>,
 ) -> Result<Option<(SecretKind, usize)>> {
     let mut fence: Option<(u8, usize)> = None;
-    for (number, line) in bytes.split(|b| *b == b'\n').enumerate() {
+    let mut previous = b"".as_slice();
+    let mut following = bytes;
+    for (number, row) in bytes.split_inclusive(|b| *b == b'\n').enumerate() {
+        following = &following[row.len()..];
+        let line = row.strip_suffix(b"\n").unwrap_or(row);
         // CRLF's final carriage return is a line boundary, not part of an
         // unfinished literal. Keep LF and CRLF refusal behavior identical.
         let line = line.strip_suffix(b"\r").unwrap_or(line);
@@ -665,7 +748,10 @@ fn ascii_scan(
         if policy.secrets && cloud_keys::contains_aws_key_id(line, check)? {
             return Ok(Some((SecretKind::AwsAccessKey, number + 1)));
         }
-        if policy.secrets && cloud_keys::contains_google_client_secret(line, check)? {
+        if policy.secrets
+            && (cloud_keys::contains_google_client_secret(line, check)?
+                || cloud_keys::contains_stripe_key(line, check)?)
+        {
             return Ok(Some((SecretKind::Credential, number + 1)));
         }
         let mut line_context = context;
@@ -690,9 +776,14 @@ fn ascii_scan(
             }
         }
         if (policy.secrets || policy.ai_keys)
-            && let Some(kind) = assignment(line, line_context, policy, check)?
+            && let Some((kind, offset)) =
+                assignment(line, previous, following, line_context, policy, check)?
         {
-            return Ok(Some((kind, number + 1)));
+            return Ok(Some((kind, number + 1 + offset)));
+        }
+        let trimmed = line.trim_ascii_end();
+        if !trimmed.is_empty() {
+            previous = trimmed;
         }
     }
     Ok(None)

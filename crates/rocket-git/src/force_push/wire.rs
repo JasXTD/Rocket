@@ -31,6 +31,7 @@ pub(super) fn advertise_many(
     ]);
     arguments.push(bytes_to_os(destination)?);
     for reference in references {
+        crate::secret_guard::check_outgoing_ref(runner, cwd, reference, cancel)?;
         arguments.push(bytes_to_os(reference)?)
     }
     let output = runner.run(cwd, &arguments, vec![], cancel)?;

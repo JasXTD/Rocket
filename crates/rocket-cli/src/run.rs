@@ -424,6 +424,12 @@ pub(crate) fn push(report: PushReport) -> Outcome {
         json!({"command_result":out::observation(&report.result,out::write_output),"remote_outcome":report.remote_outcome.code(),"update":out::optional(&report.update,push_update),"upstream":out::optional(&report.upstream,|_|Value::Null),"error_diagnostics":report.error_diagnostics}),
     );
     o.primary(&report.result);
+    if matches!(report.result, Err(Error::SecretProtection(_))) {
+        // Both observations may repeat the refused name if it is also local.
+        o.data["status"] = Value::Null;
+        o.data["branches"] = Value::Null;
+        return o;
+    }
     if let Some(u) = &report.update {
         o.observe("push_update", u, push_update);
     }

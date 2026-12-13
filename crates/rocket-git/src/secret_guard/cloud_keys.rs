@@ -1,10 +1,37 @@
-//! Offline recognition of AWS access-key IDs and Google OAuth client secrets.
+//! Offline recognition of AWS access-key IDs, Google OAuth secrets and Stripe keys.
 //! No candidate is sent to a provider. See SECURITY.md for formats and limits.
 use super::{ascii_entropy, find_candidate};
 use crate::Result;
 
 fn key_byte(byte: &u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+}
+
+/// Stripe server keys (full and restricted). Publishable pk_ values are public.
+pub(super) fn contains_stripe_key(
+    bytes: &[u8],
+    check: &mut dyn FnMut() -> Result<()>,
+) -> Result<bool> {
+    Ok(find_candidate(bytes, b'_', check, |at| {
+        let start = at.checked_sub(2)?;
+        if !matches!(&bytes[start..at], b"sk" | b"rk") || start > 0 && key_byte(&bytes[start - 1]) {
+            return None;
+        }
+        let rest = &bytes[at + 1..];
+        let body = rest
+            .strip_prefix(b"live_")
+            .or_else(|| rest.strip_prefix(b"test_"))?;
+        let n = body
+            .iter()
+            .take(256)
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .count();
+        (n >= 20
+            && !body.get(n).is_some_and(key_byte)
+            && ascii_entropy(body[..n].iter().copied()) >= 3.0)
+            .then_some(())
+    })?
+    .is_some())
 }
 
 /// AKIA (long-term), ASIA (temporary STS), ABIA (STS service bearer token) and

@@ -510,6 +510,13 @@ generic `api_key`/`token`/`secret` fields. DeepSeek matching uses `sk-` followed
 secret separated by one dot. These are bounded heuristics, not provider contracts
 or proof of ownership. Hashes and dotted identifiers elsewhere are left alone.
 
+The guard also looks for long, varied literal values assigned to provider
+fields such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`,
+`GOOGLE_API_KEY` and `x-goog-api-key`. This catches some unfamiliar formats,
+including values starting with `AQ.` in these fields. This fallback requires
+a provider field. Generic fields still need a recognizable key shape when
+only the AI guard is enabled.
+
 Provider formats change. Unrecognized versions, computed/escaped credentials,
 short or low-variation values and newer Google authorization-key formats can be
 missed. General Secret protection supplies overlapping coverage for credential
@@ -550,6 +557,12 @@ the latest snapshot do not hide older content. Regular, force, atomic and tag
 pushes use the same check. Ref deletion publishes no objects. Already-remote
 ancestry is scanned conservatively too, so an older secret can block a later push.
 
+Both guards check destination branch and tag names for non-deletion pushes.
+Force and atomic previews also check names before querying the remote.
+GitHub publication checks the owner, repository name, description and branch
+before looking up the destination and again before creating the repository.
+Refusals identify the field and hide the value.
+
 Commit messages use a narrow prose rule for ambiguous `token:` labels: bare
 40/64-character hexadecimal object IDs and PascalCase type references may pass.
 Explicit assignments such as `token=...`, specific labels such as `github_token:`
@@ -575,12 +588,34 @@ bare-dollar values receive the normal literal heuristic. The check is lexical,
 not a language parser, and does not evaluate templates or environment variables.
 The bounded assignment matcher recognizes common colon type annotations and Go
 `var name TYPE` / `:=` bindings. Literal matching includes Rust/Python raw and
-byte prefixes, Rust hash delimiters, backticks and C# verbatim strings. Lookahead
-is limited to 512 bytes, with bounded type nesting; this is not complete language
-syntax support. It does not follow arbitrary expressions or computed credentials.
-Quoted configuration values are not reinterpreted as type annotations, and an
-annotation cannot consume an adjacent field, comment or statement. Incomplete
-literals remain candidates; CRLF line boundaries do not become credential bytes.
+byte prefixes, Rust hash delimiters, backticks and C# verbatim strings. The
+matcher inspects up to 512 bytes of a value and limits type nesting. It does
+not follow arbitrary expressions or computed credentials. Quoted configuration
+values are never treated as type annotations. An annotation cannot consume an
+adjacent field, comment or statement. Incomplete literals remain candidates.
+CRLF line boundaries do not become credential bytes.
+
+The matcher follows whitespace around a JSON member separator and recognizes
+indented YAML values and unquoted base64 padding. It reports the line containing
+the value. General protection also checks the following forms.
+
+- [PostgreSQL connection URIs](https://www.postgresql.org/docs/current/libpq-connect.html)
+  with a likely literal password in the user information, plus `PGPASSWORD`,
+  `POSTGRES_PASSWORD` and `POSTGRESQL_PASSWORD` assignments.
+- `Authorization` and `Proxy-Authorization` headers with a varied
+  [Bearer token](https://www.rfc-editor.org/rfc/rfc6750.html) or a
+  [Basic value](https://www.rfc-editor.org/rfc/rfc7617.html) that decodes
+  locally to a username and nonempty password. Complete example labels can
+  pass for Bearer tokens and Basic credentials with an empty username. This
+  exception is limited to short words with an explicit placeholder marker.
+  Three-part tokens are also checked in bare `token`, `access_token` and
+  `auth_token` assignments.
+- Likely [Stripe secret and restricted keys](https://docs.stripe.com/keys)
+  with live or test prefixes. Publishable `pk_` keys alone pass this rule.
+
+The GitHub token rule allows a completely masked body made of repeated `X`
+or repeated `x`. A varying suffix still counts toward detection.
+
 For ambiguous `token` fields, complete quoted protocol identifiers such as
 `REQUEST_ACCEPTED_V2:local-worker` are classified by structure and component
 entropy, without application/event/provider allowlists. The form requires at least
@@ -638,7 +673,8 @@ content passes the same scan. Untracked files are not inspected for commits.
 Refusals include a fixed reason, sanitized location and corrective guidance, never
 the matching value. Diagnostic logs retain only fixed failure codes. CLI JSON
 includes `operation_started: false` and `retry_requires_changes: true`; refused
-normal pushes report `remote_outcome: "not_attempted"`.
+normal pushes report `remote_outcome: "not_attempted"` and return null for
+`status` and `branches` so a local name cannot repeat the refused destination.
 
 AWS access-key IDs are refused on their own, with the code `aws_access_key_detected`:
 `AKIA` (long-term), `ASIA` (temporary STS), `ABIA` (STS service bearer token) or
@@ -676,15 +712,15 @@ accepts positive whole MiB values up to the platform's representable size. This
 application-owned setting is saved locally; repository config cannot change it.
 Existing profiles use the new default. Each scan snapshots its starting budget;
 changes apply to future scans. CLI clients also default to 256 MiB but do not read
-desktop preferences. The 8 MiB
-batch target groups smaller objects; larger individual objects are read separately
-within the separate 128 MiB per-object cap and the total budget. Increasing the
-total does not increase a single read or remove cancellation/time limits. The
-total includes unchanged staged files for a
-commit and all reachable history for a push, with duplicate objects counted once.
-Object reads use a size-derived output bound and remain buffered; this is not an
-unlimited or constant-memory scan. Content inspection checks cancellation and the
-shared deadline as it runs. A scan refusal or cancellation never starts the commit
+desktop preferences. The total includes unchanged staged files for a commit and
+all reachable history for a push, with duplicate objects counted once.
+
+Each object walk reuses one [Git cat-file process](https://git-scm.com/docs/git-cat-file/2.56.0).
+Rocket checks sizes for up to 64 objects at a time before requesting their
+contents. It buffers one object at a time, validates its identity, type, size
+and terminator and rejects truncated or unexpected output. Raising the total
+budget leaves the per-object and time limits in force. Content inspection checks
+cancellation and the shared deadline. A refusal or cancellation never starts the commit
 or push process. False positives are possible;
 no pattern scanner recognizes every secret, legacy unprefixed token or arbitrary
 encoding. Archives and external Git LFS payloads are not inspected; the scanner
