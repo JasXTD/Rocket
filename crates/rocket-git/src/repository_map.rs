@@ -425,6 +425,17 @@ impl Repository {
         options: &MapOptions,
         cancel: &CancellationToken,
     ) -> Result<RepositoryMap> {
+        self.repository_map_at(options, None, cancel)
+    }
+
+    /// A view opened from another map can pin its commit while retaining the
+    /// revision name in the scope and every subsequent page of history.
+    pub fn repository_map_at(
+        &self,
+        options: &MapOptions,
+        pinned: Option<&ObjectId>,
+        cancel: &CancellationToken,
+    ) -> Result<RepositoryMap> {
         cancel.check()?;
         if !(1..=MAP_COMMITS).contains(&options.page_size) {
             return Err(Error::InvalidInput(
@@ -453,12 +464,13 @@ impl Repository {
         } else {
             Vec::new()
         };
-        let tip = if options.revision == "HEAD" && matches!(head, Head::Unborn { .. }) {
+        let revision = pinned.map_or(options.revision.as_str(), ObjectId::as_str);
+        let tip = if revision == "HEAD" && matches!(head, Head::Unborn { .. }) {
             None
         } else {
             let bytes = self.runner.step(op, "resolve-snapshot", || {
                 self.map_read(
-                    &commit_revision_args(&options.revision)?,
+                    &commit_revision_args(revision)?,
                     Vec::new(),
                     cancel,
                 )

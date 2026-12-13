@@ -118,6 +118,8 @@ pub fn file_kind(path: &[u8]) -> FileKind {
 pub struct CodeEnd {
     pub path: Vec<u8>,
     pub folder: bool,
+    /// A Go package covers its own source files only, even in a mixed-language folder.
+    pub go_package: bool,
 }
 
 fn intern_end(ends: &mut Vec<CodeEnd>, indices: &mut HashMap<CodeEnd, usize>, end: CodeEnd, full: bool) -> Option<usize> {
@@ -162,6 +164,8 @@ pub struct CodeLinks {
     pub tip: Option<ObjectId>,
     pub ends: Vec<CodeEnd>,
     pub links: Vec<CodeLink>,
+    /// Go source files that participated in package analysis, including files without imports.
+    pub go_files: HashSet<Vec<u8>>,
     /// Lines of each code file read.
     pub lines: BTreeMap<Vec<u8>, usize>,
     /// Packages read.
@@ -214,6 +218,7 @@ impl CodeLinks {
             }
         }
         self.references.merge(other.references);
+        self.go_files.extend(other.go_files);
         self.lines.extend(other.lines);
         let completed: HashSet<_> = other.packages.iter().collect();
         self.unread.retain(|p| !completed.contains(p));
@@ -228,6 +233,8 @@ impl CodeLinks {
 #[derive(Default)]
 struct Builder {
     references: AssetReferences,
+    go: bool,
+    go_files: HashSet<Vec<u8>>,
     ends: Vec<CodeEnd>,
     at: HashMap<CodeEnd, usize>,
     links: BTreeMap<(usize, usize), BTreeSet<String>>,
@@ -239,7 +246,10 @@ impl Builder {
             return false;
         }
         let full = self.links.len() >= LINKS;
-        let mut end = |path: &[u8], folder| intern_end(&mut self.ends, &mut self.at, CodeEnd { path: path.to_vec(), folder }, full);
+        let mut end = |path: &[u8], folder| {
+            let end = CodeEnd { path: path.to_vec(), folder, go_package: self.go && folder };
+            intern_end(&mut self.ends, &mut self.at, end, full)
+        };
         let (Some(a), Some(b)) = (end(from, from_folder), end(to, to_folder)) else {
             self.limited = true;
             return false;
@@ -505,6 +515,7 @@ impl Repository {
         csharp.root_cards(&mut b.references);
         for (reference, other, files) in planned {
             cancel.check()?;
+            b.go = reference.language == ModuleLanguage::Go;
             match other {
                 None => {
                     let imports = cargo_manifests[&reference.folder].imports(&reference.folder, &cargo_manifests, |dir| {
@@ -543,6 +554,7 @@ impl Repository {
         out.limited = !out.unread.is_empty() || budget.limited || manifest_limited || out.sources_limited || out.owners_limited;
         out.limited |= b.references.limited;
         out.references = b.references;
+        out.go_files = b.go_files;
         out.ends = b.ends;
         out.links = b.links.into_iter().map(|((from, to), names)| CodeLink { from, to, names: names.into_iter().collect() }).collect();
         Ok(out)
@@ -924,6 +936,13 @@ fn code_other(
         ModuleLanguage::PowerShell | ModuleLanguage::Bash => units::scripts(f.language, &f.folder, &own, names.known, cancel)?,
         ModuleLanguage::Go | ModuleLanguage::Rust => units::go(&f.folder, names.go.name(&f.folder), &own, &f.files, names.go, cancel)?,
     };
+    if f.language == ModuleLanguage::Go {
+        // Use the same file selection and build constraints as the package graph.
+        b.go_files.extend(own.into_keys());
+        for (path, _) in &built.unlinked {
+            b.go_files.remove(path);
+        }
+    }
     b.references.merge(built.package_references);
     b.references.limited |= built.sites_limited;
     // A unit is a file, or a folder for a Go or Java package and a C# namespace. The
@@ -1402,7 +1421,7 @@ mod tests {
 
     #[test]
     fn merging_a_folder_read_reuses_ends_and_links() {
-        let end = |p: &str, folder| CodeEnd { path: p.as_bytes().to_vec(), folder };
+        let end = |p: &str, folder| CodeEnd { path: p.as_bytes().to_vec(), folder, go_package: false };
         let mut first = CodeLinks {
             ends: vec![end("a/x.rs", false), end("b", true)],
             links: vec![CodeLink { from: 0, to: 1, names: vec!["b".into()] }],
@@ -1431,12 +1450,12 @@ mod tests {
     fn folder_reads_share_the_snapshot_link_limit() {
         let mut pairs = (0..450).flat_map(|from| (0..450).filter(move |&to| to != from).map(move |to| CodeLink { from, to, names: vec![] }));
         let mut first = CodeLinks {
-            ends: (0..450).map(|i| CodeEnd { path: format!("file{i}.rs").into_bytes(), folder: false }).collect(),
+            ends: (0..450).map(|i| CodeEnd { path: format!("file{i}.rs").into_bytes(), folder: false, go_package: false }).collect(),
             links: pairs.by_ref().take(LINKS - 1).collect(),
             ..Default::default()
         };
         let mut next = CodeLinks { ends: first.ends.clone(), ..Default::default() };
-        next.ends.push(CodeEnd { path: b"extra.rs".to_vec(), folder: false });
+        next.ends.push(CodeEnd { path: b"extra.rs".to_vec(), folder: false, go_package: false });
         next.links.push(pairs.next().unwrap()); // Exactly fills the last slot.
         first.merge(next.clone());
         assert_eq!(first.links.len(), LINKS);

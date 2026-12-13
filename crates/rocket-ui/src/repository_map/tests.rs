@@ -145,7 +145,7 @@ fn stop_wins_completed_result_race_and_errors_preserve_previous_snapshot() {
     assert!(s.error.as_ref().unwrap().contains("missing objects"));
     assert!(Arc::ptr_eq(s.data.as_ref().unwrap(), &previous));
     s.error = None;
-    s.neighbor_anchor = Some(b"removed".to_vec());
+    s.neighbor_anchor = Some(NeighborAnchor::Node(b"removed".to_vec()));
     s.collapsed.insert(b"removed".to_vec());
     s.finish(Ok(data(3)));
     assert_eq!(s.data.as_ref().unwrap().nodes.len(), 3);
@@ -669,6 +669,14 @@ fn grid_frame(ctx: &Context, s: &mut MapPage, rect: Rect, events: Vec<Event>, ti
 }
 
 fn grid_frame_covered(ctx: &Context, s: &mut MapPage, rect: Rect, covered: bool, events: Vec<Event>, time: f64) -> GridFrame {
+    draw_frame(ctx, rect, events, time, |ui, controls| lists::grid(ui, s, rect, covered, controls))
+}
+
+fn code_frame(ctx: &Context, s: &mut MapPage, rect: Rect, events: Vec<Event>, time: f64) -> GridFrame {
+    draw_frame(ctx, rect, events, time, |ui, controls| code_map::canvas(ui, s, rect, false, &mut Vec::new(), controls))
+}
+
+fn draw_frame(ctx: &Context, rect: Rect, events: Vec<Event>, time: f64, mut draw: impl FnMut(&mut Ui, &mut HashMap<String, UiControl>)) -> GridFrame {
     fn texts(shape: &Shape, out: &mut Vec<String>) {
         match shape {
             Shape::Text(text) => out.push(text.galley.text().to_owned()),
@@ -678,7 +686,7 @@ fn grid_frame_covered(ctx: &Context, s: &mut MapPage, rect: Rect, covered: bool,
     }
     let mut controls = HashMap::new();
     let mut output = ctx.run_ui(RawInput { screen_rect: Some(rect), events, time: Some(time), ..Default::default() }, |ui| {
-        lists::grid(ui, s, rect, covered, &mut controls);
+        draw(ui, &mut controls);
     });
     output.textures_delta.clear();
     let mut painted = Vec::new();
@@ -1625,7 +1633,7 @@ fn code_snapshot(files: &[&str]) -> RepositoryMap {
 fn code_links(links: &[(&str, &str)]) -> CodeLinks {
     let mut out = CodeLinks::default();
     let end = |p: &str, out: &mut CodeLinks| -> usize {
-        let e = CodeEnd { path: p.trim_end_matches('/').as_bytes().to_vec(), folder: p.ends_with('/') };
+        let e = CodeEnd { path: p.trim_end_matches('/').as_bytes().to_vec(), folder: p.ends_with('/'), go_package: false };
         match out.ends.iter().position(|x| *x == e) {
             Some(i) => i,
             None => {
@@ -1659,6 +1667,12 @@ fn open(s: &mut MapPage, path: &str) {
     s.filter_key = None;
 }
 
+fn mermaid_source(page: &MapPage) -> String {
+    let data = page.data.as_ref().unwrap();
+    let cancel = CancellationToken::new();
+    page.mermaid_graph(data, &cancel).unwrap().source(data, &cancel).unwrap()
+}
+
 #[test]
 fn mermaid_includes_grouped_file_cards_and_their_dependency_in_both_directions() {
     let paths: Vec<String> = (0..10).flat_map(|i| [format!("left/file{i}.rs"), format!("right/file{i}.rs")]).collect();
@@ -1683,6 +1697,9 @@ fn mermaid_includes_grouped_file_cards_and_their_dependency_in_both_directions()
     page.rebuild();
     assert!(page.visible.is_empty() && page.has_diagram_nodes());
     assert_eq!(page.mermaid_graph(page.data.as_ref().unwrap(), &cancel).unwrap().nodes().len(), 1);
+    assert!(mermaid_source(&page).contains("partial: false"));
+    Arc::make_mut(page.code.links.as_mut().unwrap()).limited = true;
+    assert!(mermaid_source(&page).contains("partial: true"));
 }
 
 #[test]
@@ -1792,6 +1809,7 @@ fn code_map_limits_displayed_arrows_and_keeps_their_counts() {
     s.rebuild();
     assert_eq!(picture(&s).arrows.len(), 800);
     assert!(!picture(&s).cut);
+    assert!(mermaid_source(&s).contains("partial: false"));
 
     pairs.push(("folder00/other.rs", "folder01/main.rs"));
     s.code.links = Some(Arc::new(code_links(&pairs)));
@@ -1799,6 +1817,7 @@ fn code_map_limits_displayed_arrows_and_keeps_their_counts() {
     let p = picture(&s);
     assert_eq!(p.arrows.len(), 800);
     assert!(p.cut);
+    assert!(mermaid_source(&s).contains("partial: true"));
     let from = p.index(code_map::Item::Node(node(&s, "folder00"))).unwrap();
     let to = p.index(code_map::Item::Node(node(&s, "folder01"))).unwrap();
     let arrow = p.arrows.iter().find(|a| (a.from, a.to) == (from, to)).unwrap();
@@ -1817,7 +1836,7 @@ fn code_map_renders_a_partial_view_at_the_source_link_limit() {
     let paths: Vec<&str> = files.iter().map(String::as_str).collect();
     let mut s = code_page(&paths, &[]);
     let read = Arc::make_mut(s.code.links.as_mut().unwrap());
-    read.ends = paths.iter().map(|p| CodeEnd { path: p.as_bytes().to_vec(), folder: false }).collect();
+    read.ends = paths.iter().map(|p| CodeEnd { path: p.as_bytes().to_vec(), folder: false, go_package: false }).collect();
     read.links = (0..paths.len())
         .flat_map(|from| (0..paths.len()).filter(move |&to| from != to).map(move |to| CodeLink { from, to, names: vec![] }))
         .take(200_000)
@@ -2015,7 +2034,11 @@ fn code_map_colours_by_kind_activity_owner_and_changes() {
         split: None,
         splits: Vec::new(),
         commits: 1,
-        files: vec![changed("crates/core/src/store.rs", Change::Modified), changed("tools/b.js", Change::Added)],
+        files: vec![
+            changed("crates/core/src/store.rs", Change::Modified),
+            changed("crates/core/removed.rs", Change::Deleted),
+            changed("tools/b.js", Change::Added),
+        ],
         lines: [(b"crates/core/src/store.rs".to_vec(), (3, 1))].into_iter().collect(),
     }));
     s.code.colour = code_map::Colour::Changes;
@@ -2023,10 +2046,13 @@ fn code_map_colours_by_kind_activity_owner_and_changes() {
     let p = picture(&s);
     // view.rs uses store.rs; lib.rs uses the core package, which holds it.
     assert_eq!((p.legend.added, p.legend.changed, p.legend.uses), (1, 1, 2));
-    assert_eq!(p.placed[at(&s, node(&s, "crates/core"))].paint.sub, "1 changed");
+    assert_eq!(p.legend.deleted, 1);
+    assert_eq!(p.placed[at(&s, node(&s, "crates/core"))].paint.sub, "1 changed · Deleted 1");
     // Changed only: the changed files, those that use them, and the boxes on the way.
     s.code.changed_only = true;
     s.rebuild();
+    let p = picture(&s);
+    assert_eq!(p.placed[at(&s, node(&s, "crates/core"))].paint.sub, "1 changed · Deleted 1");
     let mut shown: Vec<String> = picture(&s)
         .placed
         .iter()
@@ -2121,22 +2147,32 @@ fn code_map_closes_an_open_box_from_its_header() {
     assert!(picture(&s).placed[at].open);
     assert!(zone >= picture(&s).placed.len(), "the fixture keeps the two indices apart");
     let rect = Rect::from_min_size(Pos2::ZERO, vec2(1100., 700.));
-    let mut controls = HashMap::new();
-    let mut frame = |s: &mut MapPage, events: Vec<Event>| -> Option<Pos2> {
-        controls.clear();
-        let mut output = ctx.run_ui(RawInput { screen_rect: Some(rect), events, ..Default::default() }, |ui| {
-            code_map::canvas(ui, s, rect, false, &mut Vec::new(), &mut controls);
-        });
-        output.textures_delta.clear();
-        controls.get(&format!("map-toggle-{zone}")).map(|c| c.rect.center())
-    };
     s.fit = true;
-    let chevron = frame(&mut s, vec![]).expect("the box header has its arrow");
-    frame(&mut s, vec![Event::PointerMoved(chevron), Event::PointerButton { pos: chevron, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
-    frame(&mut s, vec![Event::PointerButton { pos: chevron, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+    let chevron = code_frame(&ctx, &mut s, rect, vec![], 0.).rect(&format!("map-toggle-{zone}")).center();
+    code_frame(&ctx, &mut s, rect, vec![Event::PointerMoved(chevron), Event::PointerButton { pos: chevron, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], 0.1);
+    code_frame(&ctx, &mut s, rect, vec![Event::PointerButton { pos: chevron, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], 0.2);
     let key = s.data.as_ref().unwrap().nodes[zone].key.clone();
     assert!(s.collapsed.contains(&key), "the box closed");
     assert_eq!(s.selected, Some(zone));
+}
+
+#[test]
+fn switching_views_during_link_analysis_keeps_the_result() {
+    let ctx = Context::default();
+    let mut state = State::default();
+    let mut data = code_snapshot(&["app/main.py", "lib/util.py"]);
+    data.tip = Some(code_tip());
+    let page = state.page_mut();
+    page.finish(Ok(data));
+    let links = code_links(&[("app/main.py", "lib/util.py")]);
+    page.code.links_read_for_test(&ctx, Vec::new(), Ok(links));
+    state.switch_code(MapKind::Modules);
+    finish_code_read(&mut state.pages[index(MapKind::Code)]);
+    state.switch_code(MapKind::Code);
+    let page = state.page_mut();
+    assert!(!page.code.stopped);
+    page.rebuild();
+    assert_eq!(arrows_of(page), ["app -> lib (1)"]);
 }
 
 #[test]
@@ -2197,6 +2233,45 @@ fn code_map_reads_unread_packages_once_their_folder_is_open_and_never_again_when
 }
 
 #[test]
+fn connected_only_uses_the_clicked_files_card_until_show_folder() {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(1240., 820.));
+    for prefix in ["src/", ""] {
+        let ctx = Context::default();
+        crate::style::install(&ctx);
+        let mut files: Vec<_> = (0..12).map(|n| format!("{prefix}f{n}.rs")).collect();
+        let helper = format!("{prefix}lib/helper.rs");
+        files.extend(["alone/no.rs".into(), helper.clone()]);
+        let paths: Vec<_> = files.iter().map(String::as_str).collect();
+        let mut s = code_page(&paths, &[(paths[0], &helper)]);
+        open(&mut s, "src");
+        open(&mut s, "src/lib");
+        s.selected = Some(node(&s, "alone"));
+        s.rebuild();
+        let folder = (!prefix.is_empty()).then(|| node(&s, "src"));
+        let group = CodeItem::Files(folder);
+        assert!(picture(&s).index(group).is_some());
+        s.fit = true;
+        let id = folder.map_or_else(|| "map-files-top".to_owned(), |src| format!("map-files-{src}"));
+        let pos = code_frame(&ctx, &mut s, rect, vec![], 0.).rect(&id).center();
+        code_frame(&ctx, &mut s, rect, click_events(pos), 0.1);
+        assert_eq!(s.code.group, Some(folder));
+        assert_eq!(s.selected, None);
+        s.neighbors();
+        s.rebuild();
+        assert!(s.neighbor_anchor.is_some());
+        assert!(picture(&s).index(group).is_some());
+        assert!(!s.visible.contains(&node(&s, "alone")));
+        let p = picture(&s);
+        assert_eq!(p.arrows.len(), 1);
+        assert_eq!(p.placed[p.arrows[0].from].item, group);
+        s.open_path(b"alone");
+        s.rebuild();
+        assert!(s.code.group.is_none() && s.neighbor_anchor.is_none());
+        assert_eq!(s.selected, Some(node(&s, "alone")));
+    }
+}
+
+#[test]
 fn code_map_filters_keep_a_chosen_files_card_and_hide_deep_files_inside_open_boxes() {
     // Connected only from a card that uses a folder's "N files" card keeps that card and
     // its box.
@@ -2211,7 +2286,7 @@ fn code_map_filters_keep_a_chosen_files_card_and_hide_deep_files_inside_open_box
     assert!(picture(&s).index(group).is_some(), "twelve files share one card");
     assert_eq!(arrows_of(&s), ["app -> files (1)"]);
     s.selected = Some(app);
-    s.neighbor_anchor = Some(s.data.as_ref().unwrap().nodes[app].key.clone());
+    s.neighbor_anchor = Some(NeighborAnchor::Node(s.data.as_ref().unwrap().nodes[app].key.clone()));
     s.filter_key = None;
     s.rebuild();
     let p = picture(&s);
@@ -2244,6 +2319,9 @@ fn code_map_shades_against_cards_dashes_unowned_and_hatches_go_packages() {
     let id = |n: u8| ObjectId::parse(&format!("{n:040x}")).unwrap();
     // Go packages use each other as wholes, so their ends are folders.
     let mut s = code_page(&["pkg/a/a.go", "pkg/a/a2.go", "pkg/b/b.go", "README.md"], &[("pkg/a/", "pkg/b/")]);
+    let links = Arc::make_mut(s.code.links.as_mut().unwrap());
+    for end in &mut links.ends { end.go_package = true; }
+    links.go_files = ["pkg/a/a.go", "pkg/a/a2.go", "pkg/b/b.go"].map(|p| p.as_bytes().to_vec()).into();
     open(&mut s, "pkg");
     s.rebuild();
     assert_eq!(arrows_of(&s), ["pkg/a -> pkg/b (1)"]);
@@ -2292,6 +2370,122 @@ fn code_map_shades_against_cards_dashes_unowned_and_hatches_go_packages() {
     s.rebuild();
     assert_eq!(picture(&s).legend.uses, 2);
     assert_eq!(picture(&s).placed[at(&s)].paint.sub, "2 use a change");
+}
+
+#[test]
+fn changes_keep_deleted_files_visible_without_inventing_nodes() {
+    use crate::test_common;
+    test_common::isolated("ROCKET_CODE_MAP_UI_CASE", "repository_map::tests::changes_keep_deleted_files_visible_without_inventing_nodes", || {
+        let f = test_common::Fixture::new();
+        f.write("app/main.py", "print('ok')\n");
+        f.write("app/removed.py", "print(1)\n");
+        f.commit("base");
+        f.run(&["rm", "--cached", "--", "app/removed.py"]);
+        f.run(&["commit", "--no-verify", "-m", "only a removal"]);
+        let repo = f.repo();
+        let cancel = CancellationToken::new();
+        let data = repo.repository_map(&MapOptions::default(), &cancel).unwrap();
+        let changes = repo.code_changes("HEAD~1", data.tip.as_ref().unwrap(), &cancel).unwrap();
+        assert_eq!(changes.outcome, ChangesOutcome::Ready);
+        assert_eq!(changes.files.len(), 1);
+        assert_eq!(changes.files[0].change, Change::Deleted);
+        let mut page = MapPage::default();
+        page.finish(Ok(data));
+        page.code.colour = code_map::Colour::Changes;
+        page.code.changes = Some(Arc::new(changes));
+        for only in [false, true] {
+            page.code.changed_only = only;
+            page.rebuild();
+            let layout = picture(&page);
+            assert_eq!((layout.legend.added, layout.legend.changed, layout.legend.deleted), (0, 0, 1));
+            let folder = layout.index(CodeItem::Node(node(&page, "app"))).unwrap();
+            assert_eq!(layout.placed[folder].paint.sub, "Deleted 1");
+            assert_eq!(layout.placed.len(), 1);
+        }
+        // Even when no parent folder survives, the path is readable in Changed only.
+        let mut empty = code_page(&["README.md"], &[]);
+        empty.code.colour = code_map::Colour::Changes;
+        empty.code.changes = page.code.changes.clone();
+        empty.code.changed_only = true;
+        empty.rebuild();
+        assert!(picture(&empty).placed.is_empty());
+        let ctx = Context::default();
+        crate::style::install(&ctx);
+        for width in [820., 480.] {
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, 500.));
+            let frame = code_frame(&ctx, &mut empty, rect, vec![], 0.);
+            assert!(frame.painted("app/removed.py"), "{:?}", frame.texts);
+            assert!(frame.controls.contains_key("map-code-base"));
+            assert!(!frame.controls.contains_key("map-zoom-in"));
+        }
+    });
+}
+
+#[test]
+fn go_change_impact_follows_only_compiled_files_in_the_imported_directory() {
+    use crate::test_common;
+    test_common::isolated("ROCKET_CODE_MAP_UI_CASE", "repository_map::tests::go_change_impact_follows_only_compiled_files_in_the_imported_directory", || {
+        let f = test_common::Fixture::new();
+        f.write("go.mod", "module example.org/test\n\ngo 1.22\n");
+        f.write("api/caller.go", "package api\nimport _ \"example.org/test/model\"\n");
+        f.write("api/ignored.go", "//go:build ignore\n\npackage main\nfunc main(){}\n");
+        f.write("api/caller_test.go", "package api\n");
+        f.write("model/model.go", "package model\n");
+        f.commit("base");
+        f.write("model/sub/sub.go", "package sub\n");
+        f.write("model/model_test.go", "package model\n");
+        f.write("model/ignored.go", "//go:build ignore\n\npackage main\n");
+        f.write("model/README.md", "docs\n");
+        f.commit("only unrelated files");
+        let repo = f.repo();
+        let cancel = CancellationToken::new();
+        let check = |uses| {
+            let data = repo.repository_map(&MapOptions::default(), &cancel).unwrap();
+            let tip = data.tip.clone().unwrap();
+            let mut page = MapPage::default();
+            page.finish(Ok(data));
+            page.code.colour = code_map::Colour::Changes;
+            page.code.changed_only = true;
+            page.code.links = Some(Arc::new(repo.code_links(&tip, None, &cancel).unwrap()));
+            page.code.changes = Some(Arc::new(repo.code_changes("HEAD~1", &tip, &cancel).unwrap()));
+            assert!(page.code.ready_changes().is_some());
+            page.rebuild();
+            let layout = picture(&page);
+            assert_eq!(layout.legend.uses, uses);
+            assert_eq!(layout.index(CodeItem::Node(node(&page, "api/caller.go"))).is_some(), uses == 1);
+        };
+        check(0);
+        f.write("model/model.go", "package model\nconst New = 1\n");
+        f.commit("change the imported package");
+        check(1);
+    });
+}
+
+#[test]
+fn unavailable_comparisons_leave_cards_visible_until_a_real_result_arrives() {
+    let mut page = code_page(&["app/main.py", "util/math.py"], &[]);
+    page.code.colour = code_map::Colour::Changes;
+    let comparison = |outcome| Arc::new(CodeChanges {
+        outcome, base: "main".into(), base_id: None, split: None, splits: vec![],
+        commits: 0, files: vec![], lines: HashMap::new(),
+    });
+    for outcome in [ChangesOutcome::BaseNotFound, ChangesOutcome::NoCommonHistory, ChangesOutcome::SeveralSplits] {
+        page.code.changes = Some(comparison(outcome));
+        for enabled in [false, true] {
+            page.code.changed_only = enabled;
+            page.rebuild();
+            let layout = picture(&page);
+            assert_eq!(layout.placed.len(), 2);
+            assert!(layout.placed.iter().all(|p| p.paint.sub != tr("No changes")));
+        }
+    }
+    page.code.changes = Some(comparison(ChangesOutcome::Ready));
+    page.rebuild();
+    assert!(picture(&page).placed.is_empty());
+    page.code.changed_only = false;
+    page.rebuild();
+    assert_eq!(picture(&page).placed.len(), 2);
+    assert!(picture(&page).placed.iter().all(|p| p.paint.sub == tr("No changes")));
 }
 
 #[test]
@@ -2407,15 +2601,197 @@ fn export_is_a_worded_button_that_says_why_it_is_greyed_out() {
 #[test]
 fn a_snapshot_read_at_a_commit_names_it_once() {
     let tip = ObjectId::parse("2916eea856fcb3e69b565c0f4226bd30dbd09174").unwrap();
-    let mut page = MapPage::default();
-    page.data = Some(Arc::new(RepositoryMap { tip: Some(tip.clone()), ..data(1) }));
-    page.revision = "main".into();
-    assert_eq!(snapshot_of(&page, MapKind::Code).as_deref(), Some("Snapshot of main · 2916eea8"));
+    let snapshot = |revision: &str| {
+        let mut page = MapPage::default();
+        let mut map = data(1);
+        map.tip = Some(tip.clone());
+        map.scope.revision = revision.into();
+        page.finish(Ok(map));
+        snapshot_of(&page, MapKind::Code).unwrap()
+    };
+    assert_eq!(snapshot("main"), "Snapshot of main · 2916eea8");
     for revision in [tip.as_str(), "2916EEA856FC", "2916eea"] {
-        page.revision = revision.into();
-        assert_eq!(snapshot_of(&page, MapKind::Code).as_deref(), Some("Snapshot of 2916eea8"), "{revision}");
+        assert_eq!(snapshot(revision), "Snapshot of 2916eea8", "{revision}");
     }
     // Hex that is not this commit, such as a branch named "cafe1234", keeps both.
-    page.revision = "cafe1234".into();
-    assert_eq!(snapshot_of(&page, MapKind::Code).as_deref(), Some("Snapshot of cafe1234 · 2916eea8"));
+    assert_eq!(snapshot("cafe1234"), "Snapshot of cafe1234 · 2916eea8");
+}
+
+#[test]
+fn editing_or_failing_a_revision_keeps_the_loaded_snapshot_label() {
+    let mut page = MapPage::default();
+    let mut map = code_snapshot(&["app/main.py"]);
+    map.tip = Some(code_tip());
+    map.scope.revision = "main".into();
+    page.revision = "main".into();
+    page.finish(Ok(map));
+    let initial = snapshot_line(&page, MapKind::Code);
+    page.revision = "missing-branch".into();
+    assert_eq!(snapshot_line(&page, MapKind::Code), initial);
+    page.finish(Err(Error::InvalidInput("Unknown revision".into())));
+    assert_eq!(snapshot_line(&page, MapKind::Code), initial);
+    assert_eq!(page.revision, "missing-branch");
+    let mut history = data(1);
+    history.kind = MapKind::History;
+    history.scope.revision = "main".into();
+    page.finish(Ok(history));
+    page.all_branches = true;
+    assert!(snapshot_of(&page, MapKind::History).unwrap().contains("main"));
+}
+
+#[test]
+fn code_falls_back_to_folders_when_the_last_package_disappears() {
+    let mut page = MapPage::default();
+    page.finish(Ok(crates(1)));
+    page.rebuild();
+    assert!(page.alternate && !page.visible.is_empty());
+    page.finish(Ok(code_snapshot(&["docs/guide.md", "README.md"])));
+    page.rebuild();
+    assert!(page.folders_view());
+    assert!(page.visible.contains(&node(&page, "docs")));
+    page.finish(Ok(crates(1)));
+    assert!(page.folders_view(), "keep the current view when packages return");
+}
+
+#[test]
+fn switching_code_views_pins_the_visible_commit_and_refresh_follows_head() {
+    use crate::{batch::flow_tests::{open, wait}, test_common};
+    test_common::isolated("ROCKET_CODE_MAP_UI_CASE", "repository_map::tests::switching_code_views_pins_the_visible_commit_and_refresh_follows_head", || {
+        let f = test_common::Fixture::new();
+        f.write("lib/Cargo.toml", "[package]\nname='lib'\nversion='0.1.0'\n");
+        f.write("lib/src/lib.rs", "pub mod old;\n");
+        f.write("lib/src/old.rs", "pub struct Old;\n");
+        f.commit("first");
+        let ctx = Context::default();
+        let mut app = open(&ctx, &f);
+        let show = |app: &mut Rocket, intent| {
+            app.map_intent(intent);
+            wait(&ctx, app);
+            let page = app.tabs[0].map.page();
+            assert!(page.error.is_none(), "{:?}", page.error);
+            let data = page.data.clone().unwrap();
+            assert_eq!(data.scope.revision, "HEAD");
+            assert!(data.tip.is_some());
+            data
+        };
+        let first = show(&mut app, MapIntent::Open);
+        f.write("lib/src/lib.rs", "pub mod old;\npub mod newer;\n");
+        f.write("lib/src/newer.rs", "pub struct Newer;\n");
+        f.commit("second");
+        app.tabs[0].map.page_mut().revision = "not-yet-loaded".into();
+        let modules = show(&mut app, MapIntent::Modules(None));
+        assert_eq!(modules.tip, first.tip, "navigation must not follow a moving branch or a draft");
+        assert_eq!(show(&mut app, MapIntent::CodeView(true)).tip, first.tip);
+        let refreshed = show(&mut app, MapIntent::Load);
+        assert_ne!(refreshed.tip, first.tip);
+        // Return before Modules has finished replacing its cached snapshot.
+        app.map_intent(MapIntent::Modules(None));
+        assert!(app.tabs[0].map.page().running());
+        assert_eq!(app.tabs[0].map.page().data.as_ref().unwrap().tip, first.tip);
+        let back = show(&mut app, MapIntent::CodeView(true));
+        assert_eq!(back.tip, refreshed.tip);
+        assert!(back.nodes.iter().any(|n| n.path.as_deref() == Some(b"lib/src/newer.rs")));
+        let modules = show(&mut app, MapIntent::Modules(None));
+        assert_eq!(modules.tip, refreshed.tip);
+        assert!(modules.nodes.iter().any(|n| n.path.as_deref() == Some(b"lib/src/newer.rs")));
+        f.write("lib/src/third.rs", "pub struct Third;\n");
+        f.commit("third");
+        let latest = show(&mut app, MapIntent::Load);
+        assert_ne!(latest.tip, refreshed.tip);
+        let code = show(&mut app, MapIntent::Code(b"lib/src/third.rs".to_vec()));
+        assert_eq!(code.tip, latest.tip);
+        let page = app.tabs[0].map.page();
+        assert_eq!(page.selected, Some(node(page, "lib/src/third.rs")));
+        f.run(&["mv", "lib", "renamed"]);
+        f.commit("move the selected package");
+        let moved = show(&mut app, MapIntent::Load);
+        let views = code_views(&app.tabs[0].map);
+        assert_eq!(views.list[0].0.folder, b"renamed");
+        let modules = show(&mut app, MapIntent::Modules(None));
+        assert_eq!(modules.tip, moved.tip);
+        assert_eq!(modules.scope.package.as_ref().unwrap().folder, b"renamed");
+        // A delayed Show folder must not override a later explicit Packages choice.
+        f.write("renamed/src/fourth.rs", "pub struct Fourth;\n");
+        f.commit("another module");
+        let latest = show(&mut app, MapIntent::Load);
+        app.map_intent(MapIntent::Code(b"renamed/src/fourth.rs".to_vec()));
+        assert!(app.tabs[0].map.page().running());
+        app.map_intent(MapIntent::Modules(None));
+        let back = show(&mut app, MapIntent::CodeView(true));
+        assert_eq!(back.tip, latest.tip);
+        assert!(app.tabs[0].map.page().alternate, "the latest choice was Packages");
+    });
+}
+
+#[test]
+fn changes_and_commits_here_use_the_mapped_branch_and_commit() {
+    use crate::{batch::flow_tests::{open, wait}, test_common};
+    test_common::isolated("ROCKET_CODE_MAP_UI_CASE", "repository_map::tests::changes_and_commits_here_use_the_mapped_branch_and_commit", || {
+        let f = test_common::Fixture::new();
+        f.write("lib/Cargo.toml", "[package]\nname='lib'\nversion='0.1.0'\n");
+        f.write("lib/src/lib.rs", "pub fn a() {}\n");
+        f.commit("base");
+        f.run(&["checkout", "-b", "feature"]);
+        f.write("lib/src/lib.rs", "pub mod only_feature;\n");
+        f.write("lib/src/only_feature.rs", "pub fn new() {}\n");
+        f.commit("feature only");
+        f.run(&["checkout", "main"]);
+        let ctx = Context::default();
+        let mut app = open(&ctx, &f);
+        assert!(code_map::default_base(&app.tabs[0]).is_empty(), "no upstream exists");
+        // A local snapshot with a non-origin tracking branch. No network is needed.
+        let branches = &mut app.tabs[0].snapshot.as_mut().unwrap().branches;
+        let main = branches.iter_mut().find(|b| b.is_head).unwrap();
+        let mut upstream = main.clone();
+        upstream.reference = b"refs/remotes/team/trunk".to_vec();
+        upstream.kind = BranchKind::Remote;
+        upstream.is_head = false;
+        main.upstream = Some(upstream.reference.clone());
+        branches.push(upstream);
+        assert_eq!(code_map::default_base(&app.tabs[0]), "team/trunk");
+        app.tabs[0].map.pages[index(MapKind::Code)].revision = "feature".into();
+        app.map_intent(MapIntent::Open);
+        wait(&ctx, &mut app);
+        let data = app.tabs[0].map.page().data.clone().unwrap();
+        let path = b"lib/src/only_feature.rs";
+        assert!(data.nodes.iter().any(|n| n.path.as_deref() == Some(path)));
+        app.tabs[0].map.page_mut().revision = "main".into();
+        app.map_intent(MapIntent::ChangesBase);
+        let base = &app.tabs[0].map.page().code.base;
+        assert_eq!(base, "main");
+        let changes = f.repo().code_changes(base, data.tip.as_ref().unwrap(), &CancellationToken::new()).unwrap();
+        assert_eq!(changes.outcome, ChangesOutcome::Ready);
+        assert!(changes.files.iter().any(|c| c.path.as_bytes() == path));
+        // Advance the ref without changing the map. History must use the displayed commit.
+        f.run(&["checkout", "feature"]);
+        f.write("lib/src/only_feature.rs", "pub fn later() {}\n");
+        f.commit("after the map opened");
+        f.run(&["checkout", "main"]);
+        for kind in [MapKind::Code, MapKind::Modules] {
+            if kind == MapKind::Modules {
+                app.map_intent(MapIntent::Switch(MapKind::Code));
+                app.map_intent(MapIntent::Modules(None));
+                wait(&ctx, &mut app);
+            }
+            assert_eq!(app.tabs[0].map.kind, kind);
+            let history = &mut app.tabs[0].map.pages[index(MapKind::History)];
+            history.all_branches = true;
+            history.base = "other-base".into();
+            app.map_intent(MapIntent::Path(path.to_vec(), String::new()));
+            wait(&ctx, &mut app);
+            let page = app.tabs[0].map.page();
+            assert!(page.error.is_none(), "{:?}", page.error);
+            let history = page.data.as_ref().unwrap();
+            assert_eq!(history.tip, data.tip);
+            assert_eq!(history.scope.revision, "feature");
+            assert!(!history.scope.all_branches && history.scope.base.is_empty());
+            assert_eq!(history.scope.path.as_ref().unwrap().as_bytes(), path);
+            assert_eq!(history.scanned, 1);
+        }
+        app.map_intent(MapIntent::Load);
+        wait(&ctx, &mut app);
+        let refreshed = app.tabs[0].map.page().data.as_ref().unwrap();
+        assert_ne!(refreshed.tip, data.tip);
+        assert_eq!(refreshed.scanned, 2);
+    });
 }

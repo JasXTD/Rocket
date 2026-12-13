@@ -177,6 +177,13 @@ fn scoped_pagination_is_literal_pinned_and_cancelled_without_changing_checkout()
             f.write("unrelated", "external");
             f.commit("outside pinned snapshot");
             let head = f.run(&["rev-parse", "HEAD"]);
+            let pinned = repo.repository_map_at(&first.scope, first.tip.as_ref(), &token()).unwrap();
+            assert_eq!(pinned.tip, first.tip);
+            assert_eq!(pinned.scope.revision, "HEAD");
+            let older = repo.repository_map_more(&pinned, &token()).unwrap();
+            assert_eq!(older.tip, first.tip);
+            assert_eq!(older.scope.revision, "HEAD");
+            assert_eq!(older.nodes.len(), 4);
             f.write("dirty", "keep");
             let index = f.run(&["ls-files", "--stage", "-z"]);
             let mut next = first.clone();

@@ -325,7 +325,7 @@ impl AssetReferences {
 mod tests {
     use super::*;
 
-    fn end(path: &[u8], folder: bool) -> CodeEnd { CodeEnd { path: path.to_vec(), folder } }
+    fn end(path: &[u8], folder: bool) -> CodeEnd { CodeEnd { path: path.to_vec(), folder, go_package: false } }
 
     #[test]
     fn later_folder_reads_keep_go_package_locations_once() {

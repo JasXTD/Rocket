@@ -124,7 +124,7 @@ pub(super) fn card(
         }
         Some(Act::Package(i)) => {
             s.alternate = true;
-            s.selected = Some(i);
+            s.select_code_item(code_map::Item::Node(i));
             s.neighbor_anchor = None;
             s.filter_key = None;
             s.fit = true;
@@ -135,12 +135,13 @@ pub(super) fn card(
             s.selected = Some(i);
             s.list_jump = true;
         }
-        Some(Act::Item(code_map::Item::Node(i))) => {
-            s.code.group = None;
-            select(s, i);
-        }
-        Some(Act::Item(code_map::Item::Files(folder))) => {
-            s.code.group = Some(folder);
+        Some(Act::Item(code_map::Item::Node(i))) => select(s, i),
+        Some(Act::Item(item @ code_map::Item::Files(_))) => {
+            s.select_code_item(item);
+            if s.neighbor_anchor.is_some() {
+                s.neighbor_anchor = s.selected_anchor();
+                s.filter_key = None;
+            }
             s.focus = true;
         }
         None => {}
@@ -148,16 +149,14 @@ pub(super) fn card(
 }
 /// Select a node, bringing it into view if search or Connected only hid it.
 fn select(s: &mut MapPage, i: usize) {
-    s.selected = Some(i);
+    s.select_code_item(code_map::Item::Node(i));
     s.cell = None;
     if !s.visible.contains(&i) {
         s.query.clear();
         s.neighbor_anchor = None;
         s.filter_key = None;
-    } else if s.neighbor_anchor.is_some()
-        && let Some(n) = s.data.as_ref().and_then(|d| d.nodes.get(i))
-    {
-        s.neighbor_anchor = Some(n.key.clone());
+    } else if s.neighbor_anchor.is_some() {
+        s.neighbor_anchor = s.selected_anchor();
         s.filter_key = None;
     }
     s.focus = true;
@@ -798,7 +797,7 @@ fn line(ui: &mut Ui, s: &MapPage, data: &RepositoryMap, l: usize, out: &mut Out)
     match &topology.lines[l] {
         Line::Commit { node, merged } if !merged.is_empty() => {
             let n = &data.nodes[*node];
-            fact(ui, tr("Into"), &main_name(s, data));
+            fact(ui, tr("Into"), &main_name(data));
             let when = lists::date(data, *node);
             let by = label(&n.detail);
             fact(ui, tr("Merged"), &if when.is_empty() { trf!("by {author}", author = by) } else { trf!("{when} by {author}", when = when, author = by) });
@@ -846,15 +845,15 @@ fn commits(ui: &mut Ui, data: &RepositoryMap, list: &[usize], out: &mut Out) {
     more(ui, list.len().min(ROWS), list.len());
 }
 /// The branch the main line follows: the mapped revision when it names one.
-fn main_name(s: &MapPage, data: &RepositoryMap) -> String {
+fn main_name(data: &RepositoryMap) -> String {
     let branches: Vec<String> = data
         .tip
         .as_ref()
         .and_then(|tip| data.nodes.iter().find(|n| n.commit.as_ref() == Some(tip)))
         .map(|n| n.refs.iter().filter_map(|r| r.strip_prefix(b"refs/heads/")).map(label).collect())
         .unwrap_or_default();
-    if branches.contains(&s.revision) || branches.is_empty() {
-        s.revision.clone()
+    if branches.contains(&data.scope.revision) || branches.is_empty() {
+        data.scope.revision.clone()
     } else {
         branches[0].clone()
     }
@@ -966,7 +965,7 @@ fn code_facts(ui: &mut Ui, s: &MapPage, data: &RepositoryMap, item: code_map::It
             }
         }
         code_map::Colour::Changes => {
-            let Some(changes) = &s.code.changes else { return };
+            let Some(changes) = s.code.ready_changes() else { return };
             if file {
                 if let Some(c) = changes.files.iter().find(|c| c.path.as_bytes() == path.as_slice()) {
                     let text = match c.change {

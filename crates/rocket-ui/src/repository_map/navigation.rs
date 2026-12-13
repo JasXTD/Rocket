@@ -11,6 +11,12 @@ pub(super) fn is_group(data: &RepositoryMap, i: usize) -> bool {
 }
 
 impl MapPage {
+    pub(super) fn select_code_item(&mut self, item: CodeItem) {
+        (self.selected, self.code.group) = match item {
+            CodeItem::Node(n) => (Some(n), None),
+            CodeItem::Files(folder) => (None, Some(folder)),
+        };
+    }
     pub(super) fn toggle_group(&mut self, i: usize) {
         let Some(n) = self.data.as_ref().and_then(|d| d.nodes.get(i)) else {
             return;
@@ -26,15 +32,17 @@ impl MapPage {
         self.display_offset = 0;
     }
     pub(super) fn neighbors(&mut self) {
-        self.neighbor_anchor = if self.neighbor_anchor.is_some() {
-            None
-        } else {
-            self.selected
-                .and_then(|i| self.data.as_ref()?.nodes.get(i))
-                .map(|n| n.key.clone())
-        };
+        self.neighbor_anchor = if self.neighbor_anchor.is_some() { None } else { self.selected_anchor() };
         self.filter_key = None;
         self.display_offset = 0;
+    }
+    pub(super) fn selected_anchor(&self) -> Option<NeighborAnchor> {
+        let data = self.data.as_ref()?;
+        if self.folders_view() && let Some(folder) = self.code.group {
+            Some(NeighborAnchor::Files(CodeItem::Files(folder).path(data)?.to_vec()))
+        } else {
+            Some(NeighborAnchor::Node(data.nodes.get(self.selected?)?.key.clone()))
+        }
     }
     /// The folder tree shows folders only: a file counts towards its folder.
     pub(super) fn folders_view(&self) -> bool {
@@ -120,10 +128,14 @@ impl MapPage {
             }
             edges
         };
+        if matches!(self.neighbor_anchor, Some(NeighborAnchor::Files(_))) {
+            self.neighbor_anchor = None;
+            self.code.group = None;
+        }
         let anchor = self
             .neighbor_anchor
             .as_ref()
-            .and_then(|key| data.nodes.iter().position(|n| &n.key == key))
+            .and_then(|anchor| data.nodes.iter().position(|n| n.key == anchor.key()))
             .and_then(shown);
         let mut neighborhood = HashSet::new();
         if let Some(i) = anchor {

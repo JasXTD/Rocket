@@ -17,7 +17,8 @@ impl MapPage {
         data: &RepositoryMap,
         cancel: &CancellationToken,
     ) -> Result<MermaidGraph> {
-        if self.folders_view()
+        let folders = self.folders_view();
+        let mut graph = if folders
             && let (Some(p), Some(facts)) = (&self.code.layout, &self.code.facts)
             && p.placed
                 .iter()
@@ -42,14 +43,21 @@ impl MapPage {
                 .arrows
                 .iter()
                 .map(|a| (id(a.from), id(a.to), MapLinkKind::DependsOn, a.files));
-            return MermaidGraph::from_view(data.kind, nodes, parents.chain(arrows), cancel);
+            MermaidGraph::from_view(data.kind, nodes, parents.chain(arrows), cancel)?
+        } else {
+            let code = matches!(data.kind, MapKind::Code | MapKind::Modules);
+            let links = self
+                .projected_links
+                .iter()
+                .filter(|e| !code || self.edge_kind(e.kind));
+            MermaidGraph::from_map(data, &self.visible, links, cancel)?
+        };
+        if folders && (self.code.layout.as_ref().is_some_and(|p| p.cut)
+            || self.code.links.as_ref().map_or(data.tip.is_some(), |links| links.limited))
+        {
+            graph.mark_partial();
         }
-        let code = matches!(data.kind, MapKind::Code | MapKind::Modules);
-        let links = self
-            .projected_links
-            .iter()
-            .filter(|e| !code || self.edge_kind(e.kind));
-        MermaidGraph::from_map(data, &self.visible, links, cancel)
+        Ok(graph)
     }
 
     pub fn mermaid_counts(&self) -> Option<(usize, usize)> {

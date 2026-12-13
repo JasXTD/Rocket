@@ -142,7 +142,7 @@ struct Inputs {
     changed_only: bool,
     collapsed: usize,
     files_open: usize,
-    anchor: Option<Vec<u8>>,
+    anchor: Option<NeighborAnchor>,
     /// Cards carry translated text: a new language paints them again.
     language: crate::i18n::Language,
     /// Cards carry theme colours: a new theme paints them again.
@@ -174,6 +174,9 @@ impl CodeMap {
     }
     pub fn reading_changes(&self) -> bool {
         self.changes_task.is_some()
+    }
+    pub(super) fn ready_changes(&self) -> Option<&CodeChanges> {
+        self.changes.as_deref().filter(|c| c.outcome == ChangesOutcome::Ready)
     }
     /// The first failure of the links, history and Changes reads.
     pub fn error(&self) -> Option<&String> {
@@ -514,6 +517,7 @@ pub struct Legend {
     pub owners_limited: bool,
     pub added: usize,
     pub changed: usize,
+    pub deleted: usize,
     pub uses: usize,
 }
 #[derive(Clone, Debug)]
@@ -639,15 +643,17 @@ pub(super) fn rebuild(s: &mut MapPage) {
     }
     let f = s.code.facts.clone().expect("facts");
     // Changes: worked out once for both Changed only and the colours.
-    let marks = match (&s.code.changes, s.code.colour) {
-        (Some(c), Colour::Changes) => change_marks(s, &data, &f, c),
-        _ => HashMap::new(),
-    };
-    let changed_only = key.changed_only.then_some(&marks);
+    let comparison = s.code.ready_changes().filter(|_| s.code.colour == Colour::Changes);
+    let marks = comparison.map(|c| change_marks(s, &data, &f, c)).unwrap_or_default();
+    let changed_only = (key.changed_only && comparison.is_some()).then_some(&marks);
     let mut layout = place_items(s, &data, &f, changed_only, None);
-    let anchor_node = anchor.as_ref().and_then(|key| data.nodes.iter().position(|n| &n.key == key));
+    let anchor_item = anchor.as_ref().and_then(|anchor| match anchor {
+        NeighborAnchor::Node(key) => data.nodes.iter().position(|n| &n.key == key).map(Item::Node),
+        NeighborAnchor::Files(path) if path.is_empty() => Some(Item::Files(None)),
+        NeighborAnchor::Files(path) => f.by_path.get(path).map(|&n| Item::Files(Some(n))),
+    });
     // Connected only: the selection, what it connects to, and the boxes around them.
-    if let Some(sel) = anchor_node.and_then(|n| layout.index(Item::Node(n))) {
+    if let Some(sel) = anchor_item.and_then(|item| layout.index(item)) {
         let mut keep = HashSet::from([layout.placed[sel].item]);
         if let Some(links) = &s.code.links {
             visit_links(links, &data, &f, &layout, |a, b, _, _| {
@@ -659,9 +665,12 @@ pub(super) fn rebuild(s: &mut MapPage) {
         let partial = layout.cut;
         layout = place_items(s, &data, &f, changed_only, Some(&keep));
         layout.cut |= partial;
+    } else if matches!(anchor, Some(NeighborAnchor::Files(_))) {
+        // Opening a group or collapsing its parent removes the group card.
+        s.neighbor_anchor = None;
     }
     if let Some(links) = &s.code.links {
-        let focus = anchor_node.and_then(|n| layout.index(Item::Node(n)));
+        let focus = anchor_item.and_then(|item| layout.index(item));
         arrows(links, &data, &f, &mut layout, focus);
     }
     arrange(&mut layout, &data);
@@ -696,11 +705,13 @@ pub(super) fn rebuild(s: &mut MapPage) {
     s.display_offset = 0;
     // A selection without a card of its own (a file inside a closed folder, chosen in
     // Details) goes to the card that shows it.
+    if let Some(g) = s.code.group && layout.index(Item::Files(g)).is_none() {
+        s.code.group = None;
+    }
     if s.code.group.is_none() && !s.selected.is_some_and(|i| s.visible.contains(&i)) {
         let shown = s.selected.and_then(|i| represent(&layout, &f, &data, i, is_folder(&data.nodes[i])));
         match shown.map(|at| layout.placed[at].item) {
-            Some(Item::Node(n)) => s.selected = Some(n),
-            Some(Item::Files(c)) => s.code.group = Some(c),
+            Some(item) => s.select_code_item(item),
             None => s.selected = s.visible.first().copied(),
         }
     }
@@ -717,19 +728,8 @@ pub(super) fn rebuild(s: &mut MapPage) {
                 .filter(|(_, n)| (is_file(n) || is_folder(n)) && hit(n))
                 .find_map(|(i, n)| represent(&layout, &f, &data, i, is_folder(n)))
         {
-            match layout.placed[at].item {
-                Item::Node(n) => {
-                    s.selected = Some(n);
-                    s.code.group = None;
-                }
-                Item::Files(c) => s.code.group = Some(c),
-            }
+            s.select_code_item(layout.placed[at].item);
         }
-    }
-    if let Some(g) = s.code.group
-        && layout.index(Item::Files(g)).is_none()
-    {
-        s.code.group = None;
     }
     // A new snapshot is fitted to the window; a Refresh of the same one keeps the view.
     if s.code.fitted != data.tip {
@@ -749,7 +749,7 @@ struct Build<'a> {
     collapsed: &'a HashSet<Vec<u8>>,
     files_open: &'a HashSet<Vec<u8>>,
     /// Changed only: the files kept and the folders on the way to them.
-    keep_files: Option<HashSet<usize>>,
+    keep_files: Option<&'a HashMap<usize, char>>,
     keep_folders: HashSet<usize>,
     /// Connected only: the items kept.
     keep_items: Option<&'a HashSet<Item>>,
@@ -757,8 +757,10 @@ struct Build<'a> {
 }
 impl Build<'_> {
     fn open(&self, n: usize) -> bool {
-        if self.keep_files.is_some() {
-            return self.keep_folders.contains(&n);
+        if let Some(files) = &self.keep_files {
+            // A folder whose only changes are deletions has no live child to draw.
+            return self.f.files[n].iter().any(|i| files.contains_key(i))
+                || self.f.folders[n].iter().any(|i| self.keep_folders.contains(i));
         }
         !self.collapsed.contains(&self.data.nodes[n].key)
     }
@@ -767,7 +769,7 @@ impl Build<'_> {
     }
     fn shown_file(&self, n: usize) -> bool {
         if let Some(keep) = &self.keep_files {
-            return keep.contains(&n);
+            return keep.contains_key(&n);
         }
         self.keep_items.is_none_or(|keep| keep.contains(&Item::Node(n)))
     }
@@ -799,7 +801,10 @@ impl Build<'_> {
                 let mut inner = folder;
                 loop {
                     let subs: Vec<usize> = self.f.folders[inner].iter().copied().filter(|k| self.shown_folder(*k)).collect();
-                    let own = self.f.files[inner].iter().any(|k| self.shown_file(*k));
+                    // A grouped card also needs its own box when its only neighbor
+                    // is in the single open subfolder.
+                    let own = self.keep_items.is_some_and(|keep| keep.contains(&Item::Files(Some(inner))))
+                        || self.f.files[inner].iter().any(|k| self.shown_file(*k));
                     if !own && subs.len() == 1 && self.open(subs[0]) {
                         chain.push(inner);
                         inner = subs[0];
@@ -836,7 +841,7 @@ impl Build<'_> {
 }
 
 /// `changed_only`: the Changes marks, to keep only the files they mark.
-fn place_items(s: &MapPage, data: &RepositoryMap, f: &Facts, changed_only: Option<&HashMap<usize, char>>, keep_items: Option<&HashSet<Item>>) -> Picture {
+fn place_items(s: &MapPage, data: &RepositoryMap, f: &Facts, changed_only: Option<&ChangeMarks>, keep_items: Option<&HashSet<Item>>) -> Picture {
     let mut b = Build {
         data,
         f,
@@ -853,9 +858,10 @@ fn place_items(s: &MapPage, data: &RepositoryMap, f: &Facts, changed_only: Optio
             up = f.parent[p];
         }
     };
-    if let Some(marks) = changed_only.filter(|_| s.code.changes.is_some()) {
-        for &file in marks.keys() { keep_branch(f.parent[file]); }
-        b.keep_files = Some(marks.keys().copied().collect());
+    if let Some(marks) = changed_only {
+        for &file in marks.files.keys() { keep_branch(f.parent[file]); }
+        b.keep_folders.extend(marks.deleted_under.keys().copied());
+        b.keep_files = Some(&marks.files);
     } else if let Some(keep) = keep_items {
         for &item in keep {
             if let Item::Node(i) | Item::Files(Some(i)) = item {
@@ -1138,19 +1144,43 @@ fn arrange(layout: &mut Picture, data: &RepositoryMap) {
     }
 }
 
-/// Changes: A, M, R and so on by file node, and `u` for a file that uses a changed one.
-pub fn change_marks(s: &MapPage, data: &RepositoryMap, f: &Facts, changes: &CodeChanges) -> HashMap<usize, char> {
-    let mut marks: HashMap<usize, char> = HashMap::new();
+#[derive(Default)]
+struct ChangeMarks {
+    /// A, M, R and so on by file node, and `u` for a file that uses a changed one.
+    files: HashMap<usize, char>,
+    deleted: usize,
+    deleted_under: HashMap<usize, usize>,
+    deleted_here: HashMap<Option<usize>, usize>,
+}
+
+fn change_marks(s: &MapPage, data: &RepositoryMap, f: &Facts, changes: &CodeChanges) -> ChangeMarks {
+    let mut marks = ChangeMarks::default();
     for c in &changes.files {
         let letter = match c.change {
             Change::Added => 'A',
             Change::Renamed => 'R',
             Change::Copied => 'C',
-            Change::Deleted => continue,
+            Change::Deleted => {
+                // A deleted path has no node at the tip. Count it once for each
+                // surviving ancestor, and only in its own directory's file group.
+                marks.deleted += 1;
+                let path = c.path.as_bytes();
+                let mut parent = path;
+                while let Some(slash) = parent.iter().rposition(|b| *b == b'/') {
+                    let direct = parent.len() == path.len();
+                    parent = &parent[..slash];
+                    if let Some(&i) = f.by_path.get(parent) && is_folder(&data.nodes[i]) {
+                        *marks.deleted_under.entry(i).or_default() += 1;
+                        if direct { *marks.deleted_here.entry(Some(i)).or_default() += 1; }
+                    }
+                }
+                if parent.len() == path.len() { *marks.deleted_here.entry(None).or_default() += 1; }
+                continue;
+            }
             _ => 'M',
         };
         if let Some(&n) = f.by_path.get(c.path.as_bytes()) {
-            marks.insert(n, letter);
+            marks.files.insert(n, letter);
         }
     }
     // One step: a file that uses a changed file, or a package holding one.
@@ -1158,8 +1188,15 @@ pub fn change_marks(s: &MapPage, data: &RepositoryMap, f: &Facts, changes: &Code
         let changed: HashSet<&[u8]> = changes.files.iter().filter(|c| c.change != Change::Deleted).map(|c| c.path.as_bytes()).collect();
         // Every folder holding a changed file, worked out once for the package ends.
         let mut holding: HashSet<&[u8]> = HashSet::new();
+        let mut go_packages = HashSet::new();
         for path in &changed {
             let mut at: &[u8] = path;
+            // A subdirectory is a separate Go package, even within the same module.
+            if links.go_files.contains(at)
+                && let Some(cut) = at.iter().rposition(|b| *b == b'/')
+            {
+                go_packages.insert(&at[..cut]);
+            }
             while let Some(cut) = at.iter().rposition(|b| *b == b'/') {
                 at = &at[..cut];
                 if !holding.insert(at) {
@@ -1167,7 +1204,10 @@ pub fn change_marks(s: &MapPage, data: &RepositoryMap, f: &Facts, changes: &Code
                 }
             }
         }
-        let hit: Vec<_> = links.ends.iter().map(|end| if end.folder { holding.contains(end.path.as_slice()) } else { changed.contains(end.path.as_slice()) }).collect();
+        let hit: Vec<_> = links.ends.iter().map(|end| {
+            let paths = if end.go_package { &go_packages } else if end.folder { &holding } else { &changed };
+            paths.contains(end.path.as_slice())
+        }).collect();
         let mut uses_change = vec![false; links.ends.len()];
         for l in &links.links {
             uses_change[l.from] |= hit[l.to];
@@ -1181,22 +1221,27 @@ pub fn change_marks(s: &MapPage, data: &RepositoryMap, f: &Facts, changes: &Code
                 // files in the folder uses the change.
                 if let Some(&n) = f.by_path.get(&from.path) {
                     for &k in &f.files[n] {
-                        let whole = |p: &[u8]| [b".go".as_slice(), b".java", b".kt", b".cs"].iter().any(|e| p.ends_with(e)) && !p.ends_with(b"_test.go");
-                        if data.nodes[k].path.as_deref().is_some_and(|p| whole(p) && !changed.contains(p)) {
-                            marks.entry(k).or_insert('u');
+                        let Some(p) = data.nodes[k].path.as_deref() else { continue };
+                        let member = if from.go_package {
+                            links.go_files.contains(p)
+                        } else {
+                            [b".java".as_slice(), b".kt", b".cs"].iter().any(|e| p.ends_with(e))
+                        };
+                        if member && !changed.contains(p) {
+                            marks.files.entry(k).or_insert('u');
                         }
                     }
                 }
             } else if !changed.contains(from.path.as_slice())
                 && let Some(&n) = f.by_path.get(&from.path)
             {
-                marks.entry(n).or_insert('u');
+                marks.files.entry(n).or_insert('u');
             }
         }
     }
     marks
 }
-fn paint(s: &MapPage, data: &RepositoryMap, f: &Facts, layout: &mut Picture, marks: &HashMap<usize, char>) {
+fn paint(s: &MapPage, data: &RepositoryMap, f: &Facts, layout: &mut Picture, marks: &ChangeMarks) {
     let mut legend = Legend::default();
     match s.code.colour {
         Colour::Kind => {
@@ -1255,13 +1300,19 @@ fn paint(s: &MapPage, data: &RepositoryMap, f: &Facts, layout: &mut Picture, mar
         }
         Colour::Owner => owners(s, data, f, layout, &mut legend),
         Colour::Changes => {
+            let comparison = s.code.ready_changes();
+            legend.deleted = marks.deleted;
             for p in &mut layout.placed {
+                let Some(comparison) = comparison else {
+                    p.paint.sub = sub_line(s, data, f, p.item);
+                    continue;
+                };
                 let mut list = Vec::new();
                 under(f, data, p.item, &mut list);
-                let changed = list.iter().filter(|k| marks.get(k).is_some_and(|m| *m != 'u')).count();
-                let uses = list.iter().filter(|k| marks.get(k) == Some(&'u')).count();
+                let changed = list.iter().filter(|k| marks.files.get(k).is_some_and(|m| *m != 'u')).count();
+                let uses = list.iter().filter(|k| marks.files.get(k) == Some(&'u')).count();
                 match p.item {
-                    Item::Node(i) if is_file(&data.nodes[i]) => match marks.get(&i) {
+                    Item::Node(i) if is_file(&data.nodes[i]) => match marks.files.get(&i) {
                         Some('u') => {
                             p.paint.hatched = true;
                             p.paint.sub = tr("Uses a change").into();
@@ -1271,7 +1322,7 @@ fn paint(s: &MapPage, data: &RepositoryMap, f: &Facts, layout: &mut Picture, mar
                             p.paint.badge = Some(letter);
                             p.paint.fill = Some(tint(colour, 0.12));
                             p.paint.band = vec![(colour, 1.)];
-                            let lines = s.code.changes.as_ref().and_then(|c| c.lines.get(&item_path(data, p.item))).copied();
+                            let lines = comparison.lines.get(&item_path(data, p.item)).copied();
                             p.paint.sub = match (letter, lines) {
                                 ('A', Some((a, _))) => trf!("+{added} · new file", added = pages::number_text(a)),
                                 ('A', None) => tr("New file").into(),
@@ -1282,21 +1333,30 @@ fn paint(s: &MapPage, data: &RepositoryMap, f: &Facts, layout: &mut Picture, mar
                         None => p.paint.sub = sub_line(s, data, f, p.item),
                     },
                     _ => {
-                        if changed > 0 {
+                        let deleted = match p.item {
+                            // A compressed box also represents the outer folders.
+                            Item::Node(i) => marks.deleted_under.get(p.chain.first().unwrap_or(&i)),
+                            Item::Files(folder) => marks.deleted_here.get(&folder),
+                        }.copied().unwrap_or_default();
+                        if changed > 0 || deleted > 0 {
                             p.paint.fill = Some(tint(AMBER(), 0.12));
                             p.paint.band = vec![(AMBER(), 1.)];
                         }
                         p.paint.sub = match (changed, uses) {
-                            (0, 0) if s.code.changes.is_some() => tr("No changes").into(),
-                            (0, 0) => sub_line(s, data, f, p.item),
+                            (0, 0) if deleted > 0 => String::new(),
+                            (0, 0) => tr("No changes").into(),
                             (c, 0) => trn!(c, "{n} changed", "{n} changed"),
                             (0, u) => trn!(u, "{n} uses a change", "{n} use a change"),
                             (c, u) => format!("{} · {}", trn!(c, "{n} changed", "{n} changed"), trn!(u, "{n} uses a change", "{n} use a change")),
                         };
+                        if deleted > 0 {
+                            if !p.paint.sub.is_empty() { p.paint.sub.push_str(" · "); }
+                            p.paint.sub.push_str(&format!("{} {}", tr("Deleted"), pages::number_text(deleted)));
+                        }
                     }
                 }
             }
-            for m in marks.values() {
+            for m in marks.files.values() {
                 match m {
                     'A' => legend.added += 1,
                     'u' => legend.uses += 1,
@@ -1439,17 +1499,25 @@ pub(super) fn changed_only_chip(s: &MapPage) -> bool {
     s.data.as_ref().is_some_and(|d| d.kind == MapKind::Code) && !s.alternate && s.code.colour == Colour::Changes
 }
 
-/// The default base when Changes is first chosen: the main branch, or its upstream when
-/// the snapshot is the main branch.
+/// Prefer the local main branch for other revisions. When mapping main itself,
+/// only offer a tracking branch that actually exists in the repository.
 pub(super) fn default_base(tab: &Tab) -> String {
-    let branches: Vec<String> = revision_choices(tab).into_iter().map(|(name, _)| name).collect();
-    let main = ["main", "master", "trunk", "develop"].into_iter().find(|m| branches.iter().any(|b| b == m)).map(str::to_owned);
-    let current = crate::style::head_name(tab.snapshot.as_ref().and_then(|s| s.head.as_ref()));
-    match main {
-        Some(m) if m != current => m,
-        Some(m) => format!("origin/{m}"),
-        None => String::new(),
-    }
+    let Some(snapshot) = &tab.snapshot else { return String::new() };
+    let branch = |name: &[u8]| snapshot.branches.iter().find(|b| b.symbolic_target.is_none() && b.reference == name);
+    let Some(main) = ["main", "master", "trunk", "develop"].into_iter()
+        .find_map(|name| branch(format!("refs/heads/{name}").as_bytes())) else { return String::new() };
+    let name = short_ref(&main.reference);
+    let mapped = tab.map.pages[index(MapKind::Code)].data.as_ref();
+    let revision = mapped.map_or("HEAD", |d| d.scope.revision.as_str());
+    let on_main = if revision == "HEAD" {
+        main.is_head && mapped.and_then(|d| d.tip.as_ref()).is_none_or(|tip| *tip == main.target)
+    } else {
+        revision == name || revision.as_bytes() == main.reference
+    };
+    if !on_main { return name; }
+    main.upstream.as_deref().and_then(branch)
+        .or_else(|| branch(format!("refs/remotes/origin/{name}").as_bytes()))
+        .map(|b| short_ref(&b.reference)).unwrap_or_default()
 }
 
 fn band_shape(painter: &Painter, rect: Rect, band: &[(Color32, f32)], height: f32, radius: f32) {
@@ -1587,6 +1655,28 @@ pub(super) fn canvas(ui: &mut Ui, s: &mut MapPage, rect: Rect, covered: bool, in
         return;
     };
     let (Some(layout), Some(facts)) = (s.code.layout.clone(), s.code.facts.clone()) else { return };
+    if layout.placed.is_empty() && layout.legend.deleted > 0
+        && let Some(changes) = s.code.ready_changes()
+    {
+        // Even the containing folder can be gone. Show the actual removed paths
+        // without inventing file nodes or dependencies in the current snapshot.
+        let area = rect.shrink2(vec2(20., 54.));
+        if !covered && area.height() > 48. {
+            let mut list = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min)));
+            list.strong(format!("{} {}", tr("Deleted"), pages::number_text(layout.legend.deleted)));
+            let height = list.text_style_height(&TextStyle::Monospace);
+            ScrollArea::vertical().id_salt("map-deletions").show_rows(&mut list, height, layout.legend.deleted, |ui, rows| {
+                for file in changes.files.iter().filter(|c| c.change == Change::Deleted).skip(rows.start).take(rows.len()) {
+                    let path = label(file.path.as_bytes());
+                    ui.add(Label::new(RichText::new(&path).monospace()).truncate()).on_hover_text(path);
+                }
+            });
+        }
+        // Leave the wheel to the list. There are no cards to pan or zoom.
+        strips(ui, s, &data, rect, intents, widgets);
+        if !covered { legend(ui, s, &layout, rect, widgets); }
+        return;
+    }
     let size = rect.size();
     if s.fit || s.last_canvas != size {
         fit(s, &layout, rect);
@@ -1845,8 +1935,7 @@ pub(super) fn canvas(ui: &mut Ui, s: &mut MapPage, rect: Rect, covered: bool, in
         match p.item {
             Item::Node(n) => {
                 s.toggle_group(n);
-                s.selected = Some(n);
-                s.code.group = None;
+                s.select_code_item(Item::Node(n));
             }
             Item::Files(c) => {
                 let path = item_path(&data, Item::Files(c));
@@ -1857,13 +1946,7 @@ pub(super) fn canvas(ui: &mut Ui, s: &mut MapPage, rect: Rect, covered: bool, in
             }
         }
     } else if let Some(i) = picked {
-        match layout.placed[i].item {
-            Item::Node(n) => {
-                s.selected = Some(n);
-                s.code.group = None;
-            }
-            Item::Files(c) => s.code.group = Some(c),
-        }
+        s.select_code_item(layout.placed[i].item);
         s.cell = None;
         s.show_details = true;
     }
@@ -1926,7 +2009,8 @@ fn strips(ui: &mut Ui, s: &mut MapPage, data: &RepositoryMap, rect: Rect, intent
 
 /// The key at the bottom left: what the colour means, with the period or the base.
 fn legend(ui: &mut Ui, s: &mut MapPage, layout: &Picture, rect: Rect, widgets: &mut HashMap<String, UiControl>) {
-    let area = Rect::from_min_max(pos2(rect.left() + 10., rect.bottom() - 42.), pos2(rect.right() - 330., rect.bottom() - 8.));
+    let reserve = if layout.placed.is_empty() && layout.legend.deleted > 0 { 10. } else { 330. };
+    let area = Rect::from_min_max(pos2(rect.left() + 10., rect.bottom() - 42.), pos2(rect.right() - reserve, rect.bottom() - 8.));
     if area.width() < 160. {
         return;
     }
@@ -2022,15 +2106,23 @@ fn legend(ui: &mut Ui, s: &mut MapPage, layout: &Picture, rect: Rect, widgets: &
                             ui.label(RichText::new(trf!("Nothing changed since {base}", base = base)).size(12.).color(MUTED()));
                         }
                         Some((ChangesOutcome::Ready, false, _)) => {
-                            for (letter, count, text) in [('A', legend.added, tr("Added")), ('M', legend.changed, tr("Changed"))] {
+                            let compact = ui.available_width() < 410.;
+                            for (letter, count, text) in [
+                                ('A', legend.added, tr("Added")), ('M', legend.changed, tr("Changed")),
+                                ('D', legend.deleted, tr("Deleted")), ('u', legend.uses, tr("Uses a change")),
+                            ] {
+                                if count == 0 { continue; }
                                 let (r, _) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
-                                status_badge(ui.painter(), r.center(), letter);
-                                ui.label(RichText::new(format!("{text} {}", pages::number_text(count))).size(12.).color(MUTED()));
+                                if letter == 'u' {
+                                    hatch(ui.painter(), r, AMBER().gamma_multiply(0.5), 0.5);
+                                    dashed_rect(ui.painter(), r, Stroke::new(1., AMBER()));
+                                } else {
+                                    status_badge(ui.painter(), r.center(), letter);
+                                }
+                                let number = pages::number_text(count);
+                                let caption = if compact { number } else { format!("{text} {number}") };
+                                ui.label(RichText::new(caption).size(12.).color(MUTED())).on_hover_text(text);
                             }
-                            let (r, _) = ui.allocate_exact_size(vec2(14., 14.), Sense::hover());
-                            hatch(ui.painter(), r, AMBER().gamma_multiply(0.5), 0.5);
-                            dashed_rect(ui.painter(), r, Stroke::new(1., AMBER()));
-                            ui.label(RichText::new(format!("{} {}", tr("Uses a change"), pages::number_text(legend.uses))).size(12.).color(MUTED()));
                         }
                         // Reading, or about to: a read that ended without a result says why above the map.
                         None if s.code.reading_changes() || !s.code.base.trim().is_empty() && !s.code.failed[2] => {

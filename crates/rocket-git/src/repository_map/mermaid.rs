@@ -5,6 +5,7 @@ use std::fmt::Write;
 pub struct MermaidGraph {
     nodes: Vec<(usize, String)>,
     edges: Vec<MermaidEdge>,
+    partial_view: bool,
 }
 
 pub struct MermaidEdge {
@@ -20,6 +21,11 @@ impl MermaidGraph {
     }
     pub fn edges(&self) -> &[MermaidEdge] {
         &self.edges
+    }
+
+    /// The view can hit its own display or source limits even when the tree is complete.
+    pub fn mark_partial(&mut self) {
+        self.partial_view = true;
     }
 
     pub fn from_map<'a>(
@@ -71,6 +77,7 @@ impl MermaidGraph {
         let mut graph = Self {
             nodes: Vec::with_capacity(nodes.len()),
             edges: Vec::new(),
+            partial_view: false,
         };
         for node in nodes {
             cancel.check()?;
@@ -136,7 +143,7 @@ impl MermaidGraph {
         writeln!(
             out,
             "%% Loaded commits/records: {} | partial: {} | parents outside view: {}",
-            map.scanned, map.limited, map.boundary_parents
+            map.scanned, map.limited || self.partial_view, map.boundary_parents
         )
         .unwrap();
         out.push_str("flowchart LR\n");

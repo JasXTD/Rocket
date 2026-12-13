@@ -4119,7 +4119,7 @@ fn repository_map_state(state:&rocket_ui::repository_map::State)->Value {
         "package":p.package.as_ref().map(|v|rocket_ui::tree::path_label(&v.folder)),"package_language":p.package.as_ref().map(|v|format!("{:?}",v.language)),"whole":p.whole,"by_name":p.by_name,"expanded":p.expanded.iter().map(|v|rocket_ui::tree::path_label(v)).collect::<Vec<_>>(),
         "captions":p.captions.iter().map(|c|json!({"what":format!("{:?}",c.what),"count":c.count})).collect::<Vec<_>>(),
         "revision":p.revision,"query":p.query,"all_branches":p.all_branches,"period":p.period.key(),"alternate":p.alternate,"condensed":p.condensed,"cell":p.cell,"line":p.line,
-        "base":p.base,"path_scope":p.path_scope,"can_more":p.can_more(),"collapsed":p.collapsed.iter().map(|v|rocket_ui::tree::path_label(v)).collect::<Vec<_>>(),"neighbor_anchor":p.neighbor_anchor.as_ref().map(|v|rocket_ui::tree::path_label(v)),
+        "base":p.base,"path_scope":p.path_scope,"can_more":p.can_more(),"collapsed":p.collapsed.iter().map(|v|rocket_ui::tree::path_label(v)).collect::<Vec<_>>(),"neighbor_anchor":p.neighbor_anchor.as_ref().map(|v|rocket_ui::tree::path_label(v.key())),
         "projected_links":p.projected_links.iter().take(12000).map(|e|json!({"from":e.from,"to":e.to,"kind":format!("{:?}",e.kind),"weight":e.weight})).collect::<Vec<_>>(),
         "export":p.export.as_ref().map(|e|json!({"dir":e.dir,"name":e.name,"nodes":e.nodes,"links":e.links,"bytes":e.text.len(),"running":e.running(),"stopping":e.stopping,"error":e.error,"notice":e.notice})),
         "error":p.error,"notice":p.notice,"stale":p.stale,"selected":p.selected,"show_details":p.show_details,"zoom":p.zoom,
@@ -4146,7 +4146,7 @@ fn code_map_state(p:&rocket_ui::repository_map::MapPage)->Value {
             "names":a.names.iter().take(8).map(|n|n.chars().take(128).collect::<String>()).collect::<Vec<_>>()})).collect::<Vec<_>>(),
         "count_labels":c.link_count_rects.iter().map(|r|[r.left(),r.top(),r.right(),r.bottom()]).collect::<Vec<_>>(),
         "captions":l.captions.len(),"cut":l.cut,
-        "legend":json!({"kinds":l.legend.kinds.iter().map(|k|format!("{k:?}")).collect::<Vec<_>>(),"most":l.legend.most,"owners":l.legend.owners.iter().map(|(_,n)|n.clone()).collect::<Vec<_>>(),"owners_from":l.legend.owners_from,"added":l.legend.added,"changed":l.legend.changed,"uses":l.legend.uses})}));
+        "legend":json!({"kinds":l.legend.kinds.iter().map(|k|format!("{k:?}")).collect::<Vec<_>>(),"most":l.legend.most,"owners":l.legend.owners.iter().map(|(_,n)|n.clone()).collect::<Vec<_>>(),"owners_from":l.legend.owners_from,"added":l.legend.added,"changed":l.legend.changed,"deleted":l.legend.deleted,"uses":l.legend.uses})}));
     json!({"colour":format!("{:?}",c.colour),"period":c.period.key(),"base":c.base,"changed_only":c.changed_only,
         "group":c.group.map(|g|g.map_or(json!("top"),|f|json!(f))),"running":c.running(),"reading_links":c.reading_links(),"error":c.error(),"stopped":c.stopped,"too_large":c.too_large.len(),
         "links":c.links.as_ref().map(|l|json!({"ends":l.ends.len(),"links":l.links.len(),"files":l.files,"packages":l.packages.len(),"unread":l.unread.len(),"limited":l.limited,"sources_limited":l.sources_limited,"owners_limited":l.owners_limited,

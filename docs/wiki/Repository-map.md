@@ -187,8 +187,8 @@ up to 512 packages, 10,000 code files and 64 MiB. Empty packages count
 toward the package limit. A deferred package is read once its folder is open,
 by its arrow, **Expand all** or **Show folder**, and a package with more code than one
 read takes has no arrows. Go packages are read whole: an arrow from one counts packages,
-and a package that uses a change has all its Go files hatched. **Stop** ends the code
-reads too; **Refresh** starts them again.
+and a package that uses a change has all its Go files hatched. Switching views lets
+code analysis finish in the background. **Stop** cancels it and **Refresh** starts it again.
 
 **Colour** on the toolbar colours the cards; the key at the bottom left says what the
 colours mean:
@@ -203,10 +203,19 @@ colours mean:
   commits to each file, as the snapshot's `.mailmap` names them. Three owners get
   colours, the most files first; the rest are Others, and files no rule covers belong to
   Nobody. Most commits says who changed the files, not who answers for them.
-- **Changes**: what the snapshot changes since it split from the branch, tag or commit
-  typed in the key, as a pull request compares them. A, M and R are as in the Changes
-  list; a hatched card uses a changed file, or a package that holds one. **Changed only**
-  keeps those files and the folders on the way.
+- **Changes** compares the displayed snapshot with the point where it split from the
+  branch, tag or commit in the key. For a feature branch, Rocket suggests the first
+  available local branch named `main`, `master`, `trunk` or `develop`. When that branch
+  itself is mapped, Rocket suggests its upstream or its counterpart on `origin` if
+  available locally. Otherwise, enter a base and choose **Compare**.
+  A, M and R match the Changes list. D counts deleted paths. Surviving folders
+  include deletions in their totals. A hatched card uses a changed file or a
+  package that holds one. **Changed only** keeps those files and the folders on
+  the way. When no card remains, it lists the deleted paths.
+  A Go import counts changes to the package's own source files.
+  Subpackages, tests and files excluded by
+  `//go:build ignore` do not count. If the comparison is unavailable,
+  the map keeps the cards visible and shows why the comparison failed.
 
 Details lists what the selection uses and what uses it, with the files on the using side,
 and facts that follow the colour: kinds, commits and the most changed files, the owner,
@@ -445,15 +454,21 @@ Cancellation interrupts matching and follow-up reads.
 - In Packages, Folders, Modules and Shared files, drag to pan, scroll or use **+ / −** to
   zoom, **Focus** to centre the selection and **Fit** to see everything. With the
   map focused, arrow keys pan and **F** fits.
-- **Connected only** keeps the selection and what it directly connects to.
+- **Connected only** keeps the selected card and what it directly connects to.
+  A grouped files card uses its own connections. **Show folder** selects the
+  requested folder and clears the previous connection filter.
   Choosing a connection in Details follows it. Filtering keeps cards in place, except
   in Folders, which lays the kept cards out again. When Folders reaches its arrow
   limit, this filter gives the selected card’s own connections priority.
 - **Stop** cancels the current read. Previously completed results remain visible.
   A failed refresh also keeps the last result and shows the error with **Retry**.
-- Results are pinned to Git object IDs. When the repository changes, the map says
-  so; choose **Refresh** to read the new snapshot. Editing the revision field alone
-  does not replace the snapshot on screen.
+- Packages, Folders and Modules follow the same pinned commit when you switch views.
+  **Commits here** opens History at that commit for the selected path, clearing
+  the previous History base and **All branches** setting.
+  The snapshot label stays with the loaded commit while you edit the revision or
+  if a read fails. When Rocket reports that the repository has changed, choose
+  **Refresh** to follow a branch to its latest commit.
+  If the new snapshot has no Cargo packages, Packages switches to Folders.
 - Reads are bounded: 500 commits at a time up to 2,000, 4,096 file/folder/people
   nodes, 100,000 changed paths, 64 Cargo manifests (128 KiB each, 4 MiB total), and
   shared-file connections for up to 128 authors. History snapshots allow at most
@@ -486,8 +501,10 @@ replaced. While saving, **Stop** cancels before publication; if publication has
 already completed, Rocket reports the saved file instead of claiming cancellation.
 
 Exports include pinned commit IDs, scope, partial-data notices and the connections
-in view. They hold names and paths only, never file contents, but they can contain
-repository names, paths, subjects and contributor names: review before sharing.
+in view. Folders also marks an export as partial when the source read is incomplete
+or the map omits cards or arrows to stay within its display limits. Exports omit
+file contents. Review repository names, paths, subjects and contributor names
+before sharing.
 Labels are escaped, with no active links, callbacks or embedded configuration.
 Rocket draws its generated Mermaid flowchart locally in the native app.
 

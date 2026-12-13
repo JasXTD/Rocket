@@ -61,6 +61,26 @@ pub enum MapIntent {
     /// Code → Folders: Changes was chosen without a base; start from the main branch.
     ChangesBase,
 }
+
+enum MapRead {
+    Refresh,
+    More,
+    /// Changing Code views follows the visible commit even if the branch has moved.
+    Pinned { source: Arc<RepositoryMap>, refresh: u64 },
+}
+
+/// A folder and its grouped files are distinct cards, even at the same path.
+#[derive(Clone, PartialEq)]
+pub enum NeighborAnchor {
+    Node(Vec<u8>),
+    Files(Vec<u8>),
+}
+impl NeighborAnchor {
+    pub fn key(&self) -> &[u8] {
+        match self { Self::Node(key) | Self::Files(key) => key }
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     pub kind: MapKind,
@@ -81,7 +101,7 @@ pub struct MapPage {
     pub path_scope: String,
     pub show_scope: bool,
     pub collapsed: HashSet<Vec<u8>>,
-    pub neighbor_anchor: Option<Vec<u8>>,
+    pub neighbor_anchor: Option<NeighborAnchor>,
     pub projected_links: Vec<MapLink>,
     pub export: Option<export::Export>,
     diagram: Option<std::result::Result<mermaid::Diagram, String>>,
@@ -127,6 +147,8 @@ pub struct MapPage {
     /// Modules: scroll the list to the chosen module on its next frame.
     list_jump: bool,
     task: Option<ReadTask<RepositoryMap>>,
+    /// Until a view switch completes, its cached result may still be an older commit.
+    pending_source: Option<Arc<RepositoryMap>>,
     load_refresh: u64,
     /// What the visible cards were last worked out for: search, the alternate view,
     /// and for Modules the chosen module and Whole package.
@@ -186,6 +208,7 @@ impl Default for MapPage {
             units: None,
             list_jump: false,
             task: None,
+            pending_source: None,
             load_refresh: 0,
             filter_key: None,
             last_canvas: Vec2::ZERO,
@@ -225,6 +248,36 @@ impl State {
     fn page_mut(&mut self) -> &mut MapPage {
         &mut self.pages[index(self.kind)]
     }
+    /// Return whether the destination needs loading and which snapshot to use if it does.
+    fn switch_code(&mut self, kind: MapKind) -> (bool, MapRead) {
+        let origin = self.page();
+        let (source, refresh) = match &origin.pending_source {
+            Some(source) if matches!(self.kind, MapKind::Code | MapKind::Modules) => (Some(source.clone()), origin.load_refresh),
+            _ => (origin.data.clone(), origin.loaded_refresh),
+        };
+        self.page_mut().leave_view();
+        self.kind = kind;
+        self.modules = kind == MapKind::Modules;
+        let page = self.page_mut();
+        let Some(source) = source.filter(|d| matches!(d.kind, MapKind::Code | MapKind::Modules)) else {
+            return (page.data.is_none() && !page.running(), MapRead::Refresh);
+        };
+        // Reuse a transfer to this commit. Supersede a different one even if
+        // the cached page already matches.
+        let target = page.pending_source.as_ref().or(page.data.as_ref());
+        let moved = target.is_none_or(|d| d.tip != source.tip || d.scope.revision != source.scope.revision);
+        page.revision.clone_from(&source.scope.revision);
+        if moved && kind == MapKind::Modules && let Some(package) = &page.package {
+            // A package selected on another commit may no longer exist.
+            let present = if package.language == ModuleLanguage::Rust {
+                source.nodes.iter().any(|n| n.kind == MapNodeKind::Crate && modules::package_folder(n) == package.folder)
+            } else {
+                source.module_packages.iter().any(|p| p.language == package.language && p.folder == package.folder)
+            };
+            if !present { page.package = None; }
+        }
+        (moved, MapRead::Pinned { source, refresh })
+    }
     pub fn running(&self) -> bool {
         self.pages
             .iter()
@@ -239,6 +292,9 @@ impl State {
 impl MapPage {
     fn finish(&mut self, result: Result<RepositoryMap>) {
         self.task = None;
+        self.pending_source = None;
+        let pending_path = self.pending_path.take();
+        let pending_inputs = self.pending_inputs.take();
         if self.cancelling || matches!(result, Err(Error::Cancelled)) {
             self.notice = Some(tr("Map read stopped. Previous results retained.").into());
         } else {
@@ -263,20 +319,23 @@ impl MapPage {
                     if self
                         .neighbor_anchor
                         .as_ref()
-                        .is_some_and(|key| !data.nodes.iter().any(|n| &n.key == key))
+                        .is_some_and(|anchor| match anchor {
+                            NeighborAnchor::Node(key) => !data.nodes.iter().any(|n| &n.key == key),
+                            NeighborAnchor::Files(_) => true,
+                        })
                     {
                         self.neighbor_anchor = None;
                     }
                     if data.kind == MapKind::Code {
                         self.code.renew(data.tip.as_ref());
-                    }
-                    if first && data.kind == MapKind::Code {
-                        self.alternate = data.nodes.iter().any(|n| n.kind == MapNodeKind::Crate);
-                        // Folders open one at a time: start with every folder closed.
-                        self.collapsed = (0..data.nodes.len())
-                            .filter(|&i| navigation::is_group(&data, i))
-                            .map(|i| data.nodes[i].key.clone())
-                            .collect();
+                        self.alternate = (first || self.alternate) && data.nodes.iter().any(|n| n.kind == MapNodeKind::Crate);
+                        if first {
+                            // Folders open one at a time: start with every folder closed.
+                            self.collapsed = (0..data.nodes.len())
+                                .filter(|&i| navigation::is_group(&data, i))
+                                .map(|i| data.nodes[i].key.clone())
+                                .collect();
+                        }
                     }
                     self.data = Some(Arc::new(data));
                     // The next visible frame rebuilds these caches. MCP must not
@@ -292,14 +351,14 @@ impl MapPage {
                     self.topology = None;
                     self.cell = None;
                     self.line = None;
-                    self.loaded_inputs = self.pending_inputs.take();
+                    self.loaded_inputs = pending_inputs;
                     self.loaded_refresh = self.load_refresh;
                     self.filter_key = None;
                     self.notice = None;
                     if !self.loading_more {
                         self.stale = false;
                     }
-                    if let Some(path) = self.pending_path.take() {
+                    if let Some(path) = pending_path {
                         self.open_path(&path);
                     }
                     if modules {
@@ -317,12 +376,18 @@ impl MapPage {
         self.task.is_some() || self.code.running() || self.reference.as_ref().is_some_and(ReferenceView::loading)
     }
     fn stop(&mut self) {
+        self.code.stop();
+        self.pending_source = None;
+        self.leave_view();
+    }
+    fn leave_view(&mut self) {
         self.reference = None;
         if let Some(e) = &mut self.export {
             e.stop();
         }
-        self.code.stop();
-        if let Some(t) = &self.task {
+        // Pinned transfers and code analysis can finish on their own page.
+        // Only an explicit Stop should suppress a later background read.
+        if self.pending_source.is_none() && let Some(t) = &self.task {
             t.cancel();
             self.cancelling = true;
             self.notice = Some(tr("Stopping map read…").into());
@@ -335,18 +400,29 @@ impl MapPage {
         backend: Backend,
         repo: Repository,
         refresh: u64,
-        more: bool,
+        read: MapRead,
     ) {
+        let more = matches!(read, MapRead::More);
         if more && !self.can_more() {
             return;
         }
-        self.task = None;
+        if let Some(task) = self.task.take() {
+            task.cancel();
+        }
         self.reference = None;
         self.error = None;
         self.notice = None;
         self.cancelling = false;
         self.loading_more = more;
-        self.load_refresh = if more { self.loaded_refresh } else { refresh };
+        self.pending_source = None;
+        self.load_refresh = match read {
+            MapRead::More => self.loaded_refresh,
+            MapRead::Pinned { source, refresh } => {
+                self.pending_source = Some(source);
+                refresh
+            }
+            MapRead::Refresh => refresh,
+        };
         self.pending_inputs = Some(self.inputs());
         let path = if self.path_scope.is_empty() {
             None
@@ -355,6 +431,7 @@ impl MapPage {
                 Ok(p) => Some(p),
                 Err(e) => {
                     self.error = Some(map_error(&e));
+                    self.pending_source = None;
                     return;
                 }
             }
@@ -374,17 +451,21 @@ impl MapPage {
             package: if kind == MapKind::Modules { self.package.clone() } else { None },
         };
         let previous = more.then(|| self.data.clone().unwrap());
+        let pin = self.pending_source.as_ref().and_then(|source| source.tip.clone());
         match crate::read_task::spawn(ctx, move |cancel| {
             backend.log.request(kind.operation(), |log| {
                 let repo = repo.with_log(log.clone());
-                match previous {
-                    Some(previous) => repo.repository_map_more(&previous, &cancel),
-                    None => repo.repository_map(&options, &cancel),
+                if let Some(previous) = previous {
+                    return repo.repository_map_more(&previous, &cancel);
                 }
+                repo.repository_map_at(&options, pin.as_ref(), &cancel)
             })
         }) {
             Ok(task) => self.task = Some(task),
-            Err(e) => self.error = Some(map_error(&e)),
+            Err(e) => {
+                self.pending_source = None;
+                self.error = Some(map_error(&e));
+            }
         }
     }
     fn inputs(&self) -> (String, String, String, bool, Period) {
@@ -429,6 +510,9 @@ impl MapPage {
         };
         self.alternate = false;
         self.query.clear();
+        self.neighbor_anchor = None;
+        self.code.group = None;
+        self.filter_key = None;
         let found = data.nodes.iter().position(|n| n.path.as_deref() == Some(path));
         let Some(found) = found else { return };
         // Open every folder on the way, and the folder itself.
@@ -443,7 +527,6 @@ impl MapPage {
             }
         }
         self.selected = Some(found);
-        self.filter_key = None;
         self.focus = true;
     }
 }
@@ -493,7 +576,7 @@ impl Rocket {
         };
         tab.view = View::Map;
         let mut load = false;
-        let mut more = false;
+        let mut read = MapRead::Refresh;
         match intent {
             MapIntent::References { commit, item } => {
                 let kind = tab.map.kind;
@@ -512,10 +595,13 @@ impl Rocket {
                 }
             }
             MapIntent::Open => load = tab.map.page().data.is_none() && !tab.map.page().running(),
-            MapIntent::Load => load = true,
+            MapIntent::Load => {
+                tab.map.page_mut().pending_path = None;
+                load = true;
+            }
             MapIntent::More => {
                 load = true;
-                more = true;
+                read = MapRead::More;
             }
             MapIntent::Export => {
                 let kind = tab.map.kind;
@@ -559,44 +645,35 @@ impl Rocket {
             }
             MapIntent::Cancel => tab.map.page_mut().stop(),
             MapIntent::Switch(kind) => {
-                tab.map.page_mut().stop();
+                tab.map.page_mut().leave_view();
                 // Code returns to Modules when that is where it was left.
                 tab.map.kind = if kind == MapKind::Code && tab.map.modules { MapKind::Modules } else { kind };
                 load = tab.map.page().data.is_none() && !tab.map.page().running();
             }
             MapIntent::Modules(package) => {
-                let from_code = tab.map.kind == MapKind::Code;
-                tab.map.page_mut().stop();
-                let revision = tab.map.pages[index(MapKind::Code)].revision.clone();
-                tab.map.kind = MapKind::Modules;
-                tab.map.modules = true;
+                (load, read) = tab.map.switch_code(MapKind::Modules);
                 let p = tab.map.page_mut();
-                // Coming from Code, Modules maps the revision Code shows.
-                let moved = from_code && p.data.as_ref().is_some_and(|d| d.scope.revision != revision);
-                if from_code || p.data.is_none() && !p.running() {
-                    p.revision = revision;
-                }
-                // Another package than the one shown, or any package after a failed read.
-                let changed = package
-                    .as_ref()
-                    .is_some_and(|f| p.error.is_some() || p.data.as_ref().is_none_or(|d| d.scope.package.as_ref() != Some(f)));
                 if let Some(folder) = package {
+                    let requested = if p.pending_source.is_some() {
+                        p.package.as_ref()
+                    } else {
+                        p.data.as_ref().and_then(|d| d.scope.package.as_ref())
+                    };
+                    load |= p.error.is_some() || requested != Some(&folder);
                     p.package = Some(folder);
                 }
-                load = changed || moved || p.data.is_none() && !p.running();
             }
             MapIntent::CodeView(packages) => {
-                tab.map.page_mut().stop();
-                tab.map.kind = MapKind::Code;
-                tab.map.modules = false;
+                (load, read) = tab.map.switch_code(MapKind::Code);
                 let p = tab.map.page_mut();
+                // A view choice replaces any earlier Show folder request.
+                p.pending_path = None;
                 p.alternate = packages;
                 p.filter_key = None;
                 p.fit = true;
-                load = p.data.is_none() && !p.running();
             }
             MapIntent::History(query) => {
-                tab.map.page_mut().stop();
+                tab.map.page_mut().leave_view();
                 tab.map.kind = MapKind::History;
                 let p = tab.map.page_mut();
                 p.query = query;
@@ -604,7 +681,7 @@ impl Rocket {
                 load = p.data.is_none();
             }
             MapIntent::People(query) => {
-                tab.map.page_mut().stop();
+                tab.map.page_mut().leave_view();
                 tab.map.kind = MapKind::People;
                 let p = tab.map.page_mut();
                 p.query = query;
@@ -613,17 +690,29 @@ impl Rocket {
                 load = p.data.is_none();
             }
             MapIntent::Code(path) => {
-                tab.map.page_mut().stop();
-                tab.map.kind = MapKind::Code;
-                tab.map.modules = false;
+                (load, read) = tab.map.switch_code(MapKind::Code);
                 let p = tab.map.page_mut();
-                p.open_path(&path);
-                load = p.data.is_none() && !p.running();
+                if load || p.pending_source.is_some() {
+                    p.pending_path = Some(path);
+                } else {
+                    p.open_path(&path);
+                }
             }
             MapIntent::Path(path, query) => {
-                tab.map.page_mut().stop();
+                // The action belongs to the file or folder on screen, even if HEAD
+                // has moved or the History page was last scoped to another branch.
+                let origin = tab.map.page();
+                let source = origin.data.clone().filter(|d| matches!(d.kind, MapKind::Code | MapKind::Modules));
+                let refresh = origin.loaded_refresh;
+                tab.map.page_mut().leave_view();
                 tab.map.kind = MapKind::History;
                 let p = tab.map.page_mut();
+                if let Some(source) = source {
+                    p.revision.clone_from(&source.scope.revision);
+                    p.all_branches = false;
+                    p.base.clear();
+                    read = MapRead::Pinned { source, refresh };
+                }
                 p.path_scope = label(&path);
                 p.show_scope = true;
                 p.query = query;
@@ -635,7 +724,7 @@ impl Rocket {
             let kind = tab.map.kind;
             tab.map
                 .page_mut()
-                .load(&self.context, kind, backend, repo, tab.refresh_count, more);
+                .load(&self.context, kind, backend, repo, tab.refresh_count, read);
         }
     }
     /// The map's Export dialog is open over the active repository.
@@ -767,20 +856,20 @@ fn short(id: &ObjectId) -> &str {
     &id.as_str()[..8]
 }
 /// What the map was read from: the revision, or all branches.
-fn snapshot_what(s: &MapPage, kind: MapKind) -> String {
-    if s.all_branches && kind.reads_commits() {
-        crate::i18n::tr("all branches").to_owned()
+fn snapshot_what(revision: &str, all_branches: bool, kind: MapKind) -> &str {
+    if all_branches && kind.reads_commits() {
+        tr("all branches")
     } else {
-        s.revision.clone()
+        revision
     }
 }
 /// What the header says about the snapshot on screen.
 fn snapshot_line(s: &MapPage, kind: MapKind) -> String {
-    if s.running() {
+    if s.task.is_some() && let Some((revision, _, _, all_branches, _)) = &s.pending_inputs {
         return if s.cancelling {
             crate::i18n::tr("Stopping").into()
         } else {
-            trf!("Reading {what}", what = snapshot_what(s, kind))
+            trf!("Reading {what}", what = snapshot_what(revision, *all_branches, kind))
         };
     }
     snapshot_of(s, kind).unwrap_or_else(|| tr("How the code, history and people in this repository connect").into())
@@ -789,7 +878,7 @@ fn snapshot_line(s: &MapPage, kind: MapKind) -> String {
 /// a snapshot is loaded. The reference view keeps these words while its file loads.
 fn snapshot_of(s: &MapPage, kind: MapKind) -> Option<String> {
     let d = s.data.as_ref()?;
-    let what = snapshot_what(s, kind);
+    let what = snapshot_what(&d.scope.revision, d.scope.all_branches, kind);
     // Read at a commit id: name that commit once, short, not the whole id and its start again.
     let id = |tip: &&ObjectId| {
         what.len() >= 7 && what.bytes().all(|b| b.is_ascii_hexdigit()) && tip.as_str().starts_with(&what.to_ascii_lowercase())
@@ -816,17 +905,18 @@ fn snapshot_of(s: &MapPage, kind: MapKind) -> Option<String> {
 struct CodeViews {
     /// Cargo packages: the Packages view.
     packages: usize,
-    folders: usize,
+    folders: Option<usize>,
     /// Packages of the other languages Modules reads.
     others: usize,
     list: Vec<(ModulePackage, bool)>,
 }
 fn code_views(state: &State) -> CodeViews {
-    let code = state.pages[index(MapKind::Code)].data.as_ref();
-    let count = |kind: &[MapNodeKind]| code.map_or(0, |d| d.nodes.iter().filter(|n| kind.contains(&n.kind)).count());
+    let current = |d: &&Arc<RepositoryMap>| state.page().data.as_ref().is_none_or(|visible| visible.tip == d.tip);
+    let code = state.pages[index(MapKind::Code)].data.as_ref().filter(current);
     let mut list: Vec<(ModulePackage, bool)> = state.pages[index(MapKind::Modules)]
         .data
         .as_ref()
+        .filter(current)
         .map(|d| d.module_packages.iter().map(|p| (p.clone(), true)).collect())
         .unwrap_or_default();
     if list.is_empty() {
@@ -852,12 +942,11 @@ fn code_views(state: &State) -> CodeViews {
                 .collect()
         });
     }
-    CodeViews {
-        packages: count(&[MapNodeKind::Crate]),
-        folders: count(&[MapNodeKind::Directory, MapNodeKind::Crate]),
-        others: code.map_or(0, |d| d.module_packages.len()),
-        list,
-    }
+    // Modules can be refreshed independently. Until Code catches up only the
+    // package counts are known for this commit.
+    let packages = list.iter().filter(|(p, _)| p.language == ModuleLanguage::Rust).count();
+    let folders = code.map(|d| d.nodes.iter().filter(|n| matches!(n.kind, MapNodeKind::Directory | MapNodeKind::Crate)).count());
+    CodeViews { packages, folders, others: list.len() - packages, list }
 }
 
 pub(crate) fn view(
@@ -1176,7 +1265,7 @@ fn controls(
             let modules = kind == MapKind::Modules;
             if views.packages > 0 || views.others > 0 || modules {
                 let a = trf!("Packages {count}", count = views.packages);
-                let b = trf!("Folders {count}", count = views.folders);
+                let b = views.folders.map_or_else(|| tr("Folders").to_owned(), |count| trf!("Folders {count}", count = count));
                 // Without a Cargo package there is no Packages view: Folders and Modules.
                 let cargo = views.packages > 0;
                 let mut items = Vec::new();
@@ -1272,7 +1361,7 @@ fn controls(
     } else if graph {
         room(ui, text_width(ui, tr("Connected only")) + 22.);
         let on = s.neighbor_anchor.is_some();
-        let enabled = s.selected.is_some();
+        let enabled = s.selected.is_some() || s.folders_view() && s.code.group.is_some();
         let r = ui
             .add_enabled_ui(enabled || on, |ui| {
                 crate::activity_history::chip(ui, tr("Connected only"), None, on, CONTROL)

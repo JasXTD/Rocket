@@ -478,6 +478,14 @@ fn go_import_references_keep_the_file_and_written_path_in_both_maps() {
         for (tip, source, shift) in [(old, old_text.as_str(), 0), (new, new_text.as_str(), 2)] {
             let mut folders = repo.code_links(&tip, None, &token()).unwrap();
             folders.merge(repo.code_links(&tip, Some(&[b"app".to_vec()]), &token()).unwrap());
+            assert!(folders.go_files.contains(caller.as_bytes()));
+            assert!(folders.go_files.contains(b"app/lib/lib.go".as_slice()));
+            assert!(!folders.go_files.contains(b"app/cmd/ignored.go".as_slice()));
+            assert!(!folders.go_files.contains(b"app/cmd/main_test.go".as_slice()));
+            assert!(folders.links.iter().any(|link| {
+                let (from, to) = (&folders.ends[link.from], &folders.ends[link.to]);
+                from.go_package && to.go_package && from.path == b"app/cmd" && to.path == b"shared/codec"
+            }));
             let modules = repo.repository_map(&MapOptions { revision: tip.to_string(), kind: MapKind::Modules,
                 package: Some(PackageRef { folder: b"app".to_vec(), language: ModuleLanguage::Go }), ..Default::default()
             }, &token()).unwrap().modules.unwrap();
