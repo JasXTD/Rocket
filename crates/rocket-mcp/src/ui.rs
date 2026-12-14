@@ -1332,7 +1332,7 @@ impl Ui {
             return Ok(());
         }
         // CI marks, their popover, the re-run review and Actions: only on the marked loopback API.
-        if target.starts_with("ci-") || target.starts_with("actions-") {
+        if target.starts_with("ci-") || target.starts_with("actions-") || target.starts_with("delivery-") {
             let s = &self.app.forge;
             if !s.enabled || s.fixture.is_none() || s.fixture != self.policy.hosting_fixture() || s.account_check_only || s.publish_check.is_some() {
                 return Err("CI controls require the marked loopback hosting fixture".into());
@@ -2250,7 +2250,7 @@ impl Ui {
                         | "map-canvas" | "map-details-scroll" | "map-export-scroll" | "map-modules-list"
                         | "compare-files-scroll"
                         | "review-files-scroll" | "review-diff-scroll" | "review-findings-scroll" | "review-exact-scroll"
-                        | "review-page-scroll"
+                        | "review-page-scroll" | "delivery-scroll" | "delivery-list-scroll"
                         | "conflict-ours-scroll"
                         | "conflict-theirs-scroll"
                         | "tree-source-scroll"
@@ -2406,6 +2406,7 @@ impl Ui {
                             | "github-filter"
                             | "explore-query"
                             | "ssh-alias" | "ssh-host" | "ssh-user" | "ssh-port" | "ssh-existing" | "ssh-passphrase"
+                            | "delivery-ref" | "delivery-inputs" | "delivery-tag" | "delivery-target" | "delivery-title" | "delivery-notes"
                             | "hosting-label" | "hosting-server" | "hosting-username" | "hosting-token"
                             | "hosting-repository" | "hosting-source" | "hosting-target" | "hosting-title"
                             | "hosting-body" | "hosting-filter" | "hosting-work-state" | "hosting-review-body"

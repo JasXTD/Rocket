@@ -756,21 +756,16 @@ pub(crate) fn field(ui: &mut Ui, label: &str, value: &str, mono: bool) {
         .x;
     let text = RichText::new(value).size(12.5);
     let value = Label::new(if mono { text.monospace() } else { text }).wrap();
-    // Long IDs and paths get their own line instead of wrapping beside the label.
-    if width > ui.available_width() - 112.0 {
+    // Stack long values and translated labels that exceed the fixed column.
+    let caption = ui.painter().layout_no_wrap(label.into(), FontId::proportional(12.5), FAINT());
+    if width > ui.available_width() - 112.0 || caption.size().x > 104.0 {
         ui.label(RichText::new(label).size(12.0).color(FAINT()));
         ui.add(value);
         return;
     }
     ui.horizontal_top(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(104.0, 18.0), Sense::hover());
-        ui.painter().text(
-            rect.left_center(),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(12.5),
-            FAINT(),
-        );
+        ui.painter().galley(rect.left_center() - vec2(0.0, caption.size().y / 2.0), caption, FAINT());
         ui.add(value);
     });
 }
@@ -2223,6 +2218,24 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn long_field_labels_do_not_overlap_reviewed_values() {
+        let ctx = Context::default();
+        crate::style::install(&ctx);
+        let label = "Branch or commit SHA";
+        let value = "rocket-ui-test/main";
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(650.0);
+            super::field(ui, label, value, true);
+        });
+        output.textures_delta.clear();
+        let bounds = |word: &str| output.shapes.iter().find_map(|s| match &s.shape {
+            eframe::egui::Shape::Text(t) if t.galley.text() == word => Some(t.visual_bounding_rect()),
+            _ => None,
+        }).expect("the review shows both fields");
+        assert!(!bounds(label).intersects(bounds(value)));
+    }
 
     #[test]
     fn browsing_pages_leave_input_free_and_reviews_keep_it() {

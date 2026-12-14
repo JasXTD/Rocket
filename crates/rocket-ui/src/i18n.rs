@@ -357,7 +357,7 @@ const FILES: &[(Language, &str, &str)] = files![
     "batch-extra", "recovery-extra", "commit-actions-extra", "hosting-extra", "agents",
     "history-index", "insights", "guided", "navigation", "shortcuts", "progress", "window",
     "repository-ui", "git-dialogs", "review-ui", "activity-ui", "workflow-results",
-    "submodule-updates", "outcomes", "feedback", "dependency-feedback",
+    "submodule-updates", "outcomes", "feedback", "dependency-feedback", "github-releases",
 ];
 
 /// One catalog entry: a text, or a counted phrase's forms by CLDR category.

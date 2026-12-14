@@ -63,6 +63,7 @@ pub enum CloneProgress {
 
 #[derive(Clone, Copy)]
 pub(crate) enum ProgressSink<'a> {
+    GitHubUpload(&'a SyncSender<crate::GitHubUploadProgress>),
     Fetch(&'a SyncSender<FetchProgress>),
     Clone(&'a SyncSender<CloneProgress>),
     Lfs(&'a SyncSender<FetchProgress>),
@@ -92,6 +93,11 @@ impl<'a> ProgressParser<'a> {
                 self.finish();
             } else if self.line.len() < 4096 {
                 self.line.push(byte);
+                // curl prefixes an update with CR. Its percent sign, not
+                // the next update, completes this transfer record.
+                if byte == b'%' && matches!(self.sink, ProgressSink::GitHubUpload(_)) {
+                    self.finish();
+                }
             } else {
                 self.oversized = true;
             }
@@ -100,6 +106,19 @@ impl<'a> ProgressParser<'a> {
 
     pub(crate) fn finish(&mut self) {
         if !self.oversized {
+            if let ProgressSink::GitHubUpload(sender) = self.sink {
+                // curl --progress-bar ends each update in a percentage. Never
+                // forward stderr text or infer success from reaching 100%.
+                if let Ok(bar) = std::str::from_utf8(&self.line)
+                    && let Some(percent) = bar.trim().strip_suffix('%')
+                    && let Ok(n) = percent.trim_start_matches(['#', ' ']).parse::<f32>()
+                    && (0.0..=100.0).contains(&n)
+                {
+                    let _ = sender.try_send(crate::GitHubUploadProgress::Transferring(n as u8));
+                }
+                self.line.clear();
+                return;
+            }
             if let ProgressSink::Lfs(sender) = self.sink
                 && let Some((current, total)) = std::str::from_utf8(&self.line)
                     .ok()
@@ -203,6 +222,20 @@ fn number(value: &str) -> Option<u64> {
 mod tests {
     use super::*;
     use std::sync::mpsc::sync_channel;
+
+    #[test]
+    fn github_upload_forwards_only_bounded_curl_percentages() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(3);
+        let mut parser = ProgressParser::new(ProgressSink::GitHubUpload(&tx));
+        parser.feed(b"\r###    23.");
+        use crate::GitHubUploadProgress::Transferring;
+        parser.feed(b"9%");
+        // curl sends the carriage return only when the next update arrives,
+        // sometimes after a long wait for GitHub's reply.
+        assert_eq!(rx.try_recv(), Ok(Transferring(23)));
+        parser.feed(b"\rprivate 40%\r### 101.0%\n######## 100.0%\n");
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Transferring(100)]);
+    }
 
     #[test]
     fn lfs_progress_is_bounded_numeric_and_does_not_accept_git_or_private_output() {

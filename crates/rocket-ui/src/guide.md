@@ -721,6 +721,9 @@ the result. An error saving recovery data blocks sending the request.
 
 ## CI checks
 
+- On GitHub.com, connect your account in Preferences → Accounts. In Actions, choose Run workflow, select a workflow with workflow_dispatch and enter a branch or tag. Enter optional inputs as one NAME=value per line. Review the resolved commit and inputs before starting the run.
+- In Releases, choose New draft to prepare a release on GitHub. Select a draft and use Upload asset for each file. Check the name, size and SHA-256. Review and publish shows the notes, commit and asset hashes. Choose Publish release to make the draft visible to repository readers.
+
 - When a repository's remote is on GitHub, GitHub Enterprise Server, GitLab, Gitea, Forgejo, Bitbucket Cloud or Azure DevOps, and a hosting account for that server is connected or remembered, Commits shows a mark at the end of each pushed commit's message and the sidebar shows one beside each branch: a check for passed, a cross for failed, a dot for running or queued, and a ring when the commit is on the host but no check ran. While no loaded commit has a check, no rings show. Unpushed commits have no mark. A local branch's mark is for its upstream's last pushed commit.
 - A remembered account signs in by itself when its repository opens, for reads only. Rocket asks about the remote's branch tips and the newest 50 pushed commits when the repository opens, after a fetch, pull or push, every 30 seconds while a check runs and Rocket is in front, and every 5 minutes otherwise. GitHub and GitLab answer in one request and Azure DevOps in two; Gitea, Forgejo and Bitbucket answer up to 20 commits, one request each. History never waits for these reads.
 - Click a mark, or Show checks in the commit details, for that commit's checks with failures first. Open goes to a failed job on the host. A status that links to another site shows that site's name first. Open in browser opens the failed run, or the commit's page.

@@ -428,6 +428,22 @@ impl Runner {
         )
     }
 
+    pub(crate) fn github_upload(
+        &self,
+        executable: &Path,
+        cwd: &Path,
+        arguments: &[OsString],
+        input: Vec<u8>,
+        cancel: &CancellationToken,
+        progress: Option<&mpsc::SyncSender<crate::GitHubUploadProgress>>,
+    ) -> Result<Output> {
+        self.execute(
+            cwd, arguments, input, cancel,
+            ExecutionKind::Tool { executable, label: "curl" },
+            progress.map(ProgressSink::GitHubUpload),
+        )
+    }
+
     pub(crate) fn browser_credential(&self, cwd: &Path, provider: crate::ForgeProvider, cancel: &CancellationToken) -> Result<Output> {
         let (mode, input) = match provider {
             crate::ForgeProvider::GitHub => ("credential.gitHubAuthModes=browser", b"protocol=https\nhost=github.com\n\n".as_slice()),

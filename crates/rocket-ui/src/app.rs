@@ -31,6 +31,7 @@ pub enum View {
     BranchReview,
     /// The repository's CI runs from its host.
     Actions,
+    Releases,
     Agents,
     FileHistory,
     Tree,
@@ -133,6 +134,7 @@ pub struct Tab {
     pub preview: Option<Box<crate::preview_tab::Preview>>,
     /// The Actions page: the repository's runs from its host.
     pub actions: crate::actions::State,
+    pub(crate) delivery: crate::delivery::State,
 }
 
 impl Tab {
@@ -206,6 +208,7 @@ impl Tab {
             ci: Default::default(),
             preview: None,
             actions: Default::default(),
+            delivery: Default::default(),
         }
     }
     /// A read-only preview tab: no writes, terminal, tools or extensions.
@@ -1144,6 +1147,7 @@ impl Rocket {
     pub(crate) fn working(&self) -> bool {
         if self.quitting && !self.desktop_tasks.is_empty() { return true; }
         self.git_settings.running()
+            || self.tabs.iter().any(|t| t.delivery.sending())
             || self.benchmark.running()
             || self.setup.running()
             || self.mcp.busy()
@@ -1408,7 +1412,7 @@ impl Rocket {
         tab.diff_tools.cancel();
         tab.patch = None;
         tab.patch_error = None;
-        if matches!(tab.view, View::Summary | View::FileHistory | View::Conflict | View::Tree | View::Map | View::Actions | View::Agents) {
+        if matches!(tab.view, View::Summary | View::FileHistory | View::Conflict | View::Tree | View::Map | View::Actions | View::Releases | View::Agents) {
             return;
         }
         if tab.view == View::Changes {
@@ -2149,7 +2153,7 @@ impl Rocket {
                 }
             }
             Intent::CloseTab(id) => {
-                if self.write.as_ref().is_some_and(|w| w.owner == Some(id)) {
+                if self.write.as_ref().is_some_and(|w| w.owner == Some(id)) || self.tabs.iter().any(|t| t.id == id && t.delivery.sending()) {
                     self.notice = Some(
                         tr("Wait for this repository's operation to finish before closing it.").into(),
                     );
@@ -2158,7 +2162,7 @@ impl Rocket {
                 if self
                     .tabs
                     .iter()
-                    .any(|t| t.id == id && (!t.draft.trim().is_empty() || t.conflict.dirty))
+                    .any(|t| t.id == id && (!t.draft.trim().is_empty() || t.conflict.dirty || t.delivery.has_draft()))
                 {
                     self.show_dialog(DialogKind::CloseTab(id));
                 } else {
@@ -2369,6 +2373,7 @@ impl Rocket {
             || self.integrations.exit_pending()
             || self.forge.running()
             || self.ci.rerun.as_ref().is_some_and(|r| r.sending())
+            || self.tabs.iter().any(|t| t.delivery.sending() || t.delivery.has_draft())
             || self.forge.pull.has_draft()
             || self.ssh.running()
             || self.write.is_some()
@@ -2502,6 +2507,7 @@ impl Rocket {
         self.poll_forge();
         self.poll_ci(ctx);
         self.poll_actions(ctx);
+        self.poll_delivery(ctx);
         self.poll_hosting_drafts();
         self.poll_ssh();
         self.poll_composer();

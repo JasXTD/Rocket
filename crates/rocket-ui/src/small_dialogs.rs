@@ -1483,6 +1483,9 @@ pub(crate) fn close_body(ui: &mut Ui, tab: Option<&Tab>) {
     if tab.conflict.dirty {
         pages::callout(ui, AMBER(), crate::i18n::tr("Unsaved conflict-editor text will be discarded."));
     }
+    if tab.delivery.has_draft() {
+        pages::callout(ui, AMBER(), crate::i18n::tr("Unsubmitted release notes and draft details will be discarded."));
+    }
     pages::callout(ui, BLUE(), crate::i18n::tr("Reopen it from File › Open recent."));
 }
 
@@ -1509,6 +1512,12 @@ impl Rocket {
     /// Exit: what is running or unsaved, then what is kept, one row each.
     pub(crate) fn quit_rows(&self) -> Vec<(Color32, Icon, String)> {
         let mut rows = Vec::new();
+        if self.tabs.iter().any(|t| t.delivery.has_draft()) {
+            rows.push((AMBER(), Icon::Warning, crate::i18n::tr("Unsubmitted release notes and draft details will be discarded.").into()));
+        }
+        if self.tabs.iter().any(|t| t.delivery.sending()) {
+            rows.push((AMBER(), Icon::Actions, crate::i18n::tr("Rocket will wait for GitHub before exiting.").into()));
+        }
         if let Some(write) = &self.write {
             rows.push((AMBER(), Icon::Stop, trf!("{operation} is still running. Exiting stops it first.", operation = write.title)));
         }
@@ -1627,6 +1636,7 @@ pub(crate) fn status(dialog: &Dialog, tab: Option<&Tab>) -> String {
         DialogKind::Confirm(Action::DropStash(_), _) => crate::i18n::tr("Can't be undone from Stashes").into(),
         DialogKind::Confirm(Action::DeleteBranch(_), _) => crate::i18n::tr("Deletes 1 local branch").into(),
         DialogKind::Confirm(Action::RemoveRemote(remote), _) => trf!("Removes {remote}", remote = display(&remote.name)),
+        DialogKind::CloseTab(_) if tab.is_some_and(|t| t.delivery.has_draft() || t.conflict.dirty) => crate::i18n::tr("Close repository").into(),
         DialogKind::CloseTab(_) => crate::i18n::tr("Nothing is lost").into(),
         _ => String::new(),
     }

@@ -1034,6 +1034,7 @@ impl Rocket {
                 | PickTarget::AgentProgram
                 | PickTarget::DependencyScanner
                 | PickTarget::ExtensionFile
+                | PickTarget::ReleaseAsset(_)
                 | PickTarget::LibraryRepository
                 | PickTarget::LibraryScanFolder
                 | PickTarget::CrashReportFolder

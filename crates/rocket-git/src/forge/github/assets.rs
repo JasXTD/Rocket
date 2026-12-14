@@ -204,7 +204,13 @@ impl GitHub<'_> {
         snapshot: &Snapshot,
     ) -> Result<GitHubResult> {
         let suffix = format!("/releases/{}/assets?name={}", draft.id, encode(&file.name));
+        if let Some(tx) = self.progress {
+            let _ = tx.try_send(GitHubUploadProgress::Transferring(0));
+        }
         let reply = self.write("release-upload", &suffix, None, Some(snapshot))?;
+        if let Some(tx) = self.progress {
+            let _ = tx.try_send(GitHubUploadProgress::Verifying);
+        }
         let asset = GitHubAsset::parse(&reply).map_err(|_| unknown())?;
         // A draft might have been published by another client during a long transfer.
         if asset.file != *file

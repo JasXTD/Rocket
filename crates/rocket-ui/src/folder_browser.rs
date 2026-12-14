@@ -1224,6 +1224,8 @@ pub enum PickTarget {
     ThemePicture,
     /// Preferences → Extensions: the integration.json of a package to install or update.
     ExtensionFile,
+    /// A release upload is always bound to the tab that opened the picker.
+    ReleaseAsset(u64),
 }
 
 pub struct Picker {
@@ -1325,7 +1327,7 @@ impl Rocket {
     /// Start a Browse picker for a Preferences or dialog field.
     pub(crate) fn browse(&mut self, target: PickTarget, current: &str) {
         let mode = match target {
-            PickTarget::CommandInput(_) | PickTarget::CommandImport | PickTarget::ThemePicture | PickTarget::ExtensionFile => Mode::File,
+            PickTarget::CommandInput(_) | PickTarget::CommandImport | PickTarget::ThemePicture | PickTarget::ExtensionFile | PickTarget::ReleaseAsset(_) => Mode::File,
             PickTarget::McpRoot
             | PickTarget::LibraryScanFolder
             | PickTarget::CrashReportFolder
@@ -1370,6 +1372,7 @@ impl Rocket {
                 | PickTarget::WorktreeFolder
                 | PickTarget::SeriesFolder
                 | PickTarget::ThemePicture
+                | PickTarget::ReleaseAsset(_)
                 | PickTarget::ExtensionFile => (
                     current.parent().map_or_else(|| current.to_path_buf(), Path::to_path_buf),
                     current.file_name().map(|n| n.to_string_lossy().into_owned()),
@@ -1418,6 +1421,8 @@ impl Rocket {
         let picture = picker.target == PickTarget::ThemePicture;
         let (image, title, subtitle) = if picture {
             (Icon::Image, tr("Choose a picture"), tr("A PNG, JPG or WebP picture for the Custom theme."))
+        } else if matches!(picker.target, PickTarget::ReleaseAsset(_)) {
+            (Icon::File, tr("Upload asset"), tr("Choose a file"))
         } else if picker.target == PickTarget::ExtensionFile {
             (Icon::Puzzle, tr("Choose a package"), tr("Pick its integration.json. main.lua must be in the same folder."))
         } else {
@@ -1535,6 +1540,11 @@ impl Rocket {
             PickTarget::GitProgram => self.git_settings.picked(text),
             PickTarget::DependencyScanner => self.choose_dependency_scanner(path.to_path_buf()),
             PickTarget::ThemePicture => self.import_theme_picture(path),
+            PickTarget::ReleaseAsset(id) => {
+                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+                    tab.delivery.pick_asset(path);
+                }
+            }
             PickTarget::ExtensionFile => {
                 if let Some(backend) = self.backend.clone() {
                     self.integrations.pick_file(backend, path.to_path_buf());

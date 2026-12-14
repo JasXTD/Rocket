@@ -2,11 +2,14 @@
 //! Each confirmation consumes one session-bound preview and sends at most one write.
 use super::*;
 use std::collections::BTreeMap;
+use std::sync::mpsc::SyncSender;
 
 mod assets;
+mod listings;
 mod releases;
 use assets::Snapshot;
 pub use assets::{GitHubAsset, GitHubFile};
+pub use listings::{GitHubRelease, GitHubWorkflow};
 pub use releases::GitHubDraft;
 
 #[derive(Clone, Debug)]
@@ -67,12 +70,21 @@ pub struct GitHubPreview {
     created: Instant,
 }
 impl GitHubPreview {
+    pub fn request(&self) -> &GitHubRequest {
+        &self.request
+    }
     pub fn plan(&self) -> &GitHubPlan {
         &self.plan
     }
     pub fn review_digest(&self) -> &str {
         &self.digest
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitHubUploadProgress {
+    Transferring(u8),
+    Verifying,
 }
 
 pub enum GitHubResult {
@@ -102,21 +114,27 @@ struct GitHub<'a> {
     session: &'a ForgeSession,
     base: String,
     cancel: &'a CancellationToken,
+    progress: Option<&'a SyncSender<GitHubUploadProgress>>,
 }
 
 impl ForgeSession {
-    pub fn preview_github(
-        &self,
-        repo: &ForgeRepository,
-        request: &GitHubRequest,
-        c: &CancellationToken,
-    ) -> Result<GitHubPreview> {
+    fn github<'a>(&'a self, repo: &ForgeRepository, c: &'a CancellationToken) -> Result<GitHub<'a>> {
         self.check_repository(repo)?;
         if self.config.provider() != ForgeProvider::GitHub || self.authorization.is_empty() {
             return fail(ForgeFailure::Unsupported);
         }
         let api = GitHub::new(self, repo, c);
         api.safe_text(repo.path())?;
+        Ok(api)
+    }
+
+    pub fn preview_github(
+        &self,
+        repo: &ForgeRepository,
+        request: &GitHubRequest,
+        c: &CancellationToken,
+    ) -> Result<GitHubPreview> {
+        let api = self.github(repo, c)?;
         let plan = api.plan(repo, request, None)?;
         let digest = self.review_digest(
             "github-v1",
@@ -133,12 +151,22 @@ impl ForgeSession {
     }
 
     pub fn submit_github(&self, p: GitHubPreview, c: &CancellationToken) -> Result<GitHubResult> {
+        self.submit_github_with_progress(p, c, None)
+    }
+
+    pub fn submit_github_with_progress(
+        &self,
+        p: GitHubPreview,
+        c: &CancellationToken,
+        progress: Option<&SyncSender<GitHubUploadProgress>>,
+    ) -> Result<GitHubResult> {
         if p.session != self.id || p.created.elapsed() > Duration::from_secs(120) {
             return Err(invalid(
                 "workflow_review_stale: This GitHub preview expired or belongs to a different session. Preview again.",
             ));
         }
-        let api = GitHub::new(self, &p.repository, c);
+        let mut api = GitHub::new(self, &p.repository, c);
+        api.progress = progress;
         // Freeze the bytes before the final remote checks, never reopen the input for curl.
         let snapshot = match &p.request {
             GitHubRequest::Upload { file, .. } => Some(Snapshot::new(file, c)?),
@@ -188,6 +216,7 @@ impl<'a> GitHub<'a> {
             session,
             base: session.prefix(repo),
             cancel,
+            progress: None,
         }
     }
     fn get(&self, suffix: &str) -> Result<Json> {
@@ -204,6 +233,7 @@ impl<'a> GitHub<'a> {
             transport::Content::GitHub {
                 status: 200,
                 upload: None,
+                progress: None,
             },
             self.cancel,
         )
@@ -233,6 +263,7 @@ impl<'a> GitHub<'a> {
                 transport::Content::GitHub {
                     status,
                     upload: upload.map(|s| &s.directory),
+                    progress: self.progress,
                 },
                 self.cancel,
             )?

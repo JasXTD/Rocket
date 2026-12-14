@@ -1108,7 +1108,7 @@ pub(crate) fn refused(intent: &Intent) -> bool {
         | Intent::GuidedSetup => true,
         Intent::View(view) => matches!(
             view,
-            View::Changes | View::Stashes | View::Conflict | View::BranchReview | View::Summary | View::Actions
+            View::Changes | View::Stashes | View::Conflict | View::BranchReview | View::Summary | View::Actions | View::Releases
         ),
         Intent::Dialog(kind) => !matches!(
             kind,
@@ -1146,6 +1146,7 @@ mod refusal_tests {
             Intent::Dialog(DialogKind::Integrations),
             Intent::View(View::Changes),
             Intent::View(View::Actions),
+            Intent::View(View::Releases),
             Intent::MergeBranch("main".into()),
             Intent::CommitPush,
             Intent::OpenReview(crate::reviews::Request { commit: ObjectId::parse(&"1".repeat(40)).unwrap(), path: None, blame: false }),

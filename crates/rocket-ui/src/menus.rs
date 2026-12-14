@@ -532,9 +532,9 @@ impl Rocket {
             // These discard unsaved conflict-editor text or, for Exit, unsaved drafts.
             DialogKind::ConflictReload(_)
             | DialogKind::Confirm(Action::KeepConflictSide { .. }, _) => unsaved(dialog.owner),
-            DialogKind::CloseTab(id) => unsaved(Some(*id)),
+            DialogKind::CloseTab(id) => unsaved(Some(*id)) || self.tabs.iter().any(|t| t.id == *id && t.delivery.has_draft()),
             DialogKind::Quit => {
-                self.tabs.iter().any(|t| t.conflict.dirty) || self.state_error.is_some()
+                self.tabs.iter().any(|t| t.conflict.dirty || t.delivery.has_draft()) || self.state_error.is_some()
             }
             _ => false,
         }
@@ -929,6 +929,7 @@ impl Rocket {
                 (To::View(View::Map), tr("Repository map"), "goto-map"),
                 (To::View(View::BranchReview), tr("AI review"), "goto-review"),
                 (To::View(View::Actions), tr("Actions"), "goto-actions"),
+                (To::View(View::Releases), tr("Releases"), "goto-releases"),
                 (To::View(View::Agents), tr("Agents"), "goto-agents"),
                 (To::View(View::Tree), tr("Files"), "goto-files"),
                 (To::Line, "", ""),

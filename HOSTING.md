@@ -630,6 +630,36 @@ Unconfirmed from the providers' documentation: whether GitHub fine-grained token
 read check runs, which Gitea version first offers the Actions re-run API, and the
 Bitbucket Data Center build-status API, which is not used.
 
+## Run workflows and manage releases on GitHub.com
+
+In the next desktop release, connect the GitHub.com account you want to use
+in **Preferences → Accounts**. Open a repository with a matching remote.
+A remembered sign-in can read lists. Writes require an explicit connection.
+
+- In **Actions → Run workflow**, choose an active workflow that declares
+  `workflow_dispatch`. Enter a branch or tag and any inputs, one `NAME=value`
+  per line. For example, enter `architecture=arm64`. Keep secrets out of inputs.
+  Review the workflow path, resolved commit and values before choosing **Run workflow**.
+- In **Releases → New draft**, enter the tag, target branch or full commit SHA,
+  title and notes. You can mark a pre-release. **Create draft** saves it on GitHub.
+  Rocket never moves an existing tag.
+- Select a draft and choose **Upload asset**. Browse to one file, review the
+  filename, size and SHA-256, then confirm. Repeat for additional files.
+  Rocket refuses duplicate names and checks GitHub's returned digest after transfer.
+- Choose **Mark as latest** if needed, then **Review and publish**. Check the
+  repository, visibility, commit, release notes and asset hashes. Only **Publish
+  release** makes the draft available to readers of the repository.
+
+Each confirmation consumes one review. If two minutes pass, or the reviewed
+file or remote state changes, review again. If Rocket cannot verify a write,
+check GitHub before trying again. Rocket does not retry writes automatically.
+See [permissions, limits and CLI examples](CLI.md#github-actions-and-releases-unreleased).
+
+The desktop uses GitHub’s [workflow list](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#list-repository-workflows)
+and [release list](https://docs.github.com/en/rest/releases/releases?apiVersion=2026-03-10#list-releases).
+GitHub includes drafts only for users with push access. The native test runs
+against a local fixture with `node tools/tests/test-mcp-actions.cjs --delivery`.
+
 ## Publish a local repository to GitHub
 
 With a local repository open, connect a GitHub account in **Preferences → Accounts**,

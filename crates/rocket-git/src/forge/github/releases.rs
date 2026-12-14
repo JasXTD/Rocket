@@ -12,7 +12,7 @@ pub struct GitHubDraft {
     pub assets: Vec<GitHubAsset>,
 }
 
-fn optional_text<'a>(j: &'a Json, key: &str) -> Result<&'a str> {
+pub(super) fn optional_text<'a>(j: &'a Json, key: &str) -> Result<&'a str> {
     match j.get(key) {
         Some(Json::Null) => Ok(""),
         Some(Json::String(s)) => Ok(s),

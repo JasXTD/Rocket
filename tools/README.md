@@ -46,6 +46,11 @@ It checks review pins, changed files, digests, redaction and uncertain responses
 Both CLI runners use `target/release/rocket-cli.exe` by default. Set
 `ROCKET_CLI_EXE` to test another build with a supported Git on PATH.
 
+`node tools/tests/test-mcp-actions.cjs --delivery` drives the desktop workflow
+and release reviews on loopback. It checks branch, file and draft changes,
+the file picker, upload verification, overwrite refusal and diagnostics.
+Set `ROCKET_ACTIONS_EXE` to test another build of `rocket-mcp.exe`.
+
 ## Apple Silicon macOS preparation
 
 The `agent-security` check option runs only reviewed-executable Agents regressions,

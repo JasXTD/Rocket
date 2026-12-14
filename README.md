@@ -132,6 +132,8 @@ overwriting a local file that blocks a folder they need to create.
   replies and resolution; GitLab server-side search for merge requests and issues.
   Non-GitHub adapters are tested with mock APIs.
 - CI marks on commits and branches, an **Actions** page and **Re-run failed jobs**.
+- Coming in the next release, [GitHub workflow dispatch and releases](HOSTING.md#run-workflows-and-manage-releases-on-githubcom)
+  let you run a workflow, create a draft, upload assets and review a release before publishing.
 - **SSH keys**: find, create, unlock and assign per repository, plus Direct key mode without
   ssh-agent.
 
@@ -247,8 +249,8 @@ hosting PRs and reviews, and selected recovery workflows. The CLI covers a subse
 the desktop; see the [command reference and examples](CLI.md) for supported operations,
 preview requirements, exit codes and cancellation.
 
-The next CLI release adds [GitHub Actions and release commands](CLI.md#github-actions-and-releases-unreleased).
-Preview a workflow run, create a draft, upload a file or publish the reviewed draft.
+The next CLI release adds the same [GitHub Actions and release operations](CLI.md#github-actions-and-releases-unreleased)
+with a separate preview and confirmation for each change.
 
 ## Build and run
 

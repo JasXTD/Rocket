@@ -55,6 +55,7 @@ function repo(name, remote = true) {
 }
 const sample = repo('sample'), denied = repo('denied'), limited = repo('limited'), empty = repo('empty'), local = repo('local', false);
 const S = sample.ids;
+const delivery = process.argv.includes('--delivery') && require('./fixtures/github-delivery.cjs')(root, BRANCH, S.d);
 const before = sample.git(['rev-parse', 'HEAD']);
 
 // Synthetic GitHub API.
@@ -90,13 +91,15 @@ function allRuns() {
 }
 const server = http.createServer(async (req, res) => {
   try {
-    let data = ''; for await (const chunk of req) data += chunk;
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    const raw = Buffer.concat(chunks), data = raw.toString();
     const url = new URL(req.url, 'http://127.0.0.1');
     assert(url.pathname.startsWith('/github/'), 'unexpected API base ' + url.pathname);
     const route = url.pathname.slice('/github'.length);
     requests.push({ method: req.method, route, query: url.search, body: data });
     const send = (code, body, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...headers }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (req.headers.authorization !== 'Bearer ' + token) return send(401, { message: 'bad token' });
+    if (delivery && delivery.serve(req, url, raw, send)) return;
     if (route === '/user') return send(200, { login: 'mchen' });
     if (route === '/graphql') {
       const { variables } = JSON.parse(data);
@@ -165,6 +168,9 @@ async function reveal(id) {
   await stable();
   const visible = () => control(id) && control(id).rect[3] - control(id).rect[1] > 12;
   if (visible()) return;
+  if (control('delivery-scroll') && id.startsWith('delivery-')) {
+    for (let i = 0; i < 5 && !visible(); i++) await scroll('delivery-scroll', 'down', 215);
+  }
   if (control('hosting-scroll')) { for (let i = 0; i < 6 && !visible(); i++) await scroll('hosting-scroll', 'up', 2000); for (let i = 0; i < 32 && !visible(); i++) await scroll('hosting-scroll', 'down', 240); }
   assert(visible(), 'unreachable ' + id);
 }
@@ -198,6 +204,25 @@ const listed = (reads, label) => until(s => s.actions.reads > reads && !s.action
 const shown = (label, ms) => until(s => s.actions?.shown && !s.dialog, label, ms);
 
 async function run() {
+  async function checkResults() {
+    assert.equal(sample.git(['rev-parse', 'HEAD']), before, 'local repository unchanged');
+    assert(!report.server_error, report.server_error);
+    const writes = requests.filter(r => r.method !== 'GET' && r.route !== '/graphql');
+    if (delivery) assert.equal(writes.length, 4, 'only the four reviewed writes');
+    else assert(writes.every(r => r.route.endsWith('/rerun-failed-jobs')), 'no other writes');
+    await closeWindow();
+    await client.raw('POST', '/shutdown');
+    for (let i = 0; i < 150 && service.exitCode === null; i++) await delay(100);
+    const logs = [];
+    (function walk(p) { for (const f of fs.readdirSync(p, { withFileTypes: true })) { const n = path.join(p, f.name); if (f.isDirectory()) walk(n); else if (f.name.endsWith('.jsonl')) logs.push(n); } })(root);
+    const text = logs.map(p => fs.readFileSync(p, 'utf8')).join('\n');
+    for (const secret of [token, 'team/sample', 'Authorization', 'feature/sign-in', 'Rocket-arm64.zip', 'followups', 'Workflow dispatch and draft publishing']) assert(!text.includes(secret), 'private log payload ' + secret);
+    for (const name of ['hosting-ci-runs', 'hosting-ci-run']) assert(text.includes(`"operation":"${name}"`), 'diagnostics name ' + name);
+    pass('Diagnostics name the reads and hold no token, repository path or branch');
+    report.requests = requests.length; report.rerun_posts = rerunPosts; report.list_reads = lists().length;
+    report.passed = true;
+  }
+
   try {
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     fs.writeFileSync(path.join(root, 'rocket-hosting-api'), 'http://127.0.0.1:' + server.address().port);
@@ -221,6 +246,14 @@ async function run() {
     assert(control('actions-connect') && control('actions-guide'));
     assert.equal(requests.length, 0, 'nothing is read without an account');
     await capture('no-account');
+    if (delivery) {
+      await click('view-releases');
+      await until(() => control('delivery-connect'), 'releases without a connection');
+      assert(!control('delivery-new') && !control('delivery-confirm'));
+      assert.equal(requests.length, 0);
+      await click('view-actions');
+      await shown('back from releases');
+    }
     await click('actions-connect');
     await until(s => s.preferences.page === 'accounts', 'accounts');
     assert.equal(state.hosting.provider, 'github');
@@ -238,6 +271,23 @@ async function run() {
     assert(lists()[0].query.includes('page=1') && !lists()[0].query.includes('branch='));
     // The newest failed run is selected and its jobs read.
     await until(s => s.actions.details?.run === 812 && !s.actions.reading_details, 'details 812');
+    if (delivery) {
+      const submitUpload = () => client.tool('rocket_click', { target: 'delivery-confirm', expected_tab: state.active_tab });
+      await delivery.exercise({ click, type, until, capture, control, resize, pass, scroll, submitUpload });
+      await closeWindow();
+      await client.tool('rocket_open', { path: sample.dir }); await settle(); await resize(1260, 660);
+      await click('view-releases');
+      await until(() => control('delivery-release-42'), 'remembered account can read releases');
+      assert(!state.hosting.connected && control('delivery-connect') && !control('delivery-new'));
+      await click('view-actions');
+      await until(() => control('actions-run-workflow'), 'workflow shortcut shown');
+      await click('actions-run-workflow');
+      assert(control('delivery-connect') && !control('delivery-preview'));
+      pass('Remembered account can read releases but cannot dispatch, create or publish');
+      await checkResults();
+      return;
+    }
+
     assert.equal(state.actions.selected, 812);
     assert.deepEqual(state.actions.details.failed, ['build (windows-latest)']);
     const r812 = runOf(812);
@@ -414,20 +464,7 @@ async function run() {
     await capture('remembered');
     pass('A fresh tab keeps the popover link\'s run; a remembered account reads Actions and Re-run waits for Hosting');
 
-    assert.equal(sample.git(['rev-parse', 'HEAD']), before, 'local repository unchanged');
-    assert(!report.server_error, report.server_error);
-    assert(requests.every(r => r.method === 'GET' || r.route === '/graphql' || r.route.endsWith('/rerun-failed-jobs')), 'no other writes');
-    await closeWindow();
-    await client.raw('POST', '/shutdown');
-    for (let i = 0; i < 150 && service.exitCode === null; i++) await delay(100);
-    const logs = [];
-    (function walk(p) { for (const f of fs.readdirSync(p, { withFileTypes: true })) { const n = path.join(p, f.name); if (f.isDirectory()) walk(n); else if (f.name.endsWith('.jsonl')) logs.push(n); } })(root);
-    const text = logs.map(p => fs.readFileSync(p, 'utf8')).join('\n');
-    for (const secret of [token, 'team/sample', 'Authorization', 'feature/sign-in']) assert(!text.includes(secret), 'private log payload ' + secret);
-    for (const name of ['hosting-ci-runs', 'hosting-ci-run']) assert(text.includes(`"operation":"${name}"`), 'diagnostics name ' + name);
-    pass('Diagnostics name the reads and hold no token, repository path or branch');
-    report.requests = requests.length; report.rerun_posts = rerunPosts; report.list_reads = lists().length;
-    report.passed = true;
+    await checkResults();
   } catch (e) {
     report.error = String(e.stack || e); process.exitCode = 1;
     try { if (client) await capture('failure'); } catch {}

@@ -248,6 +248,8 @@ impl State {
 /// What the page asks of the app.
 #[derive(Clone, Debug)]
 pub enum ActionsIntent {
+    /// Pick a local asset for the draft in this tab.
+    PickAsset,
     /// Review re-running the selected run's failed jobs.
     Rerun,
     /// Open a run, a job or the host's runs page in the browser.
@@ -270,7 +272,7 @@ fn clock(seconds: u64) -> String {
 fn now_seconds() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
-fn failure_text(e: &rocket_git::Error) -> String {
+pub(crate) fn failure_text(e: &rocket_git::Error) -> String {
     match e {
         rocket_git::Error::Forge(f) => format!("{} ({})", f.guidance(), f.code()),
         other => crate::backend::user_error(other),
@@ -289,7 +291,7 @@ pub(crate) fn ci_name(host: ForgeProvider) -> &'static str {
     }
 }
 /// The current branch's short name, when HEAD is on one.
-fn current_branch(tab: &Tab) -> Option<String> {
+pub(crate) fn current_branch(tab: &Tab) -> Option<String> {
     let snapshot = tab.snapshot.as_ref()?;
     snapshot.branches.iter().find(|b| b.is_head && b.kind == BranchKind::Local).map(|b| short_ref(&b.reference))
 }
@@ -322,6 +324,13 @@ impl Rocket {
     }
     pub(crate) fn actions_intent(&mut self, intent: ActionsIntent) {
         match intent {
+            ActionsIntent::PickAsset => {
+                if let Some(tab) = self.tab() && let Some(path) = tab.delivery.asset_path() {
+                    let target = crate::folder_browser::PickTarget::ReleaseAsset(tab.id);
+                    let current = path.display().to_string();
+                    self.browse(target, &current);
+                }
+            }
             ActionsIntent::Rerun => {
                 let Some(tab) = self.tab() else { return };
                 let (Some(details), Some(session)) = (tab.actions.details.clone(), tab.ci.session().cloned()) else { return };
@@ -526,6 +535,7 @@ pub(crate) fn view(ui: &mut Ui, tab: &mut Tab, intents: &mut Vec<Intent>, widget
     };
     let reading = tab.actions.reading();
     let mut refresh = false;
+    let mut run = false;
     pages::header_with(
         ui,
         |painter, tile| icon(painter, tile.shrink(10.0), Icon::Actions, BLUE()),
@@ -545,6 +555,11 @@ pub(crate) fn view(ui: &mut Ui, tab: &mut Tab, intents: &mut Vec<Intent>, widget
             let r = crate::chrome::icon_button(ui, Icon::Refresh, !reading, false, 28.0).on_hover_text(crate::i18n::tr("Refresh runs"));
             control(widgets, "actions-refresh", &r, ui.clip_rect());
             refresh = r.clicked();
+            if host == ForgeProvider::GitHub && !tab.delivery.running_workflow() {
+                let r = pages::primary(ui, true, crate::i18n::tr("Run workflow"));
+                control(widgets, "actions-run-workflow", &r, ui.clip_rect());
+                run = r.clicked();
+            }
         },
     );
     if refresh {
@@ -555,6 +570,9 @@ pub(crate) fn view(ui: &mut Ui, tab: &mut Tab, intents: &mut Vec<Intent>, widget
         return;
     }
     let (Some(repository), Some(session)) = (repository, session) else { return };
+    if crate::delivery::workflow(ui, tab, run, intents, widgets) {
+        return;
+    }
     if let Some(missing) = tab.actions.hidden.clone() {
         let (what, give) = permission(host, missing.as_deref());
         empty_state(

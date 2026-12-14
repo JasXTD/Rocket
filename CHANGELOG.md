@@ -12,6 +12,10 @@ keep detailed test evidence in `VALIDATION.md`.
 
 ## Unreleased
 
+- On GitHub.com, **Actions → Run workflow** lets you choose a branch or tag and
+  supply workflow inputs. The new **Releases** page lets you create drafts,
+  upload files with SHA-256 verification and review the tag, commit, notes and
+  assets before publishing. The same four operations are available in `rocket-cli`.
 - All eleven interface languages are now supported. Translations now cover the
   Setup Guide, repository management, Git dialogs and results, command palette,
   shortcuts and settings. Language names in Preferences no longer carry a

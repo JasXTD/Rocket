@@ -7,7 +7,11 @@ use std::ffi::OsString;
 pub(super) enum Content<'a> {
     Json,
     Diff,
-    GitHub { status: u16, upload: Option<&'a crate::hosting::NeutralDirectory> },
+    GitHub {
+        status: u16,
+        upload: Option<&'a crate::hosting::NeutralDirectory>,
+        progress: Option<&'a std::sync::mpsc::SyncSender<GitHubUploadProgress>>,
+    },
 }
 static SESSION: AtomicU64 = AtomicU64::new(1);
 thread_local! {
@@ -272,14 +276,14 @@ impl ForgeSession {
                 return Err(invalid("hosting_public_session: a session without an account can only read."));
             }
             if !path.starts_with('/')||!path.is_ascii()||path.bytes().any(|b|b<=32||matches!(b,b'"'|b'\\'|b'#')){return Err(invalid("Invalid hosting request path."));}
-            let (version, expected, upload) = match content {
-                Content::GitHub { status, upload } => {
+            let (version, expected, upload, progress) = match content {
+                Content::GitHub { status, upload, progress } => {
                     if self.config.provider() != ForgeProvider::GitHub || (upload.is_some() && (method != "POST" || !mutation || body.is_some())) {
                         return fail(ForgeFailure::Unsupported);
                     }
-                    ("2026-03-10", Some(status), upload)
+                    ("2026-03-10", Some(status), upload, progress)
                 }
-                _ => ("2022-11-28", None, None),
+                _ => ("2022-11-28", None, None, None),
             };
             let text = matches!(content, Content::Diff);
             let url = if upload.is_some() && self.config.fixture_port().is_none() {
@@ -305,13 +309,14 @@ impl ForgeSession {
             if let Some(body)=body{config.push_str(&format!("data-binary = {}\n",quote(body)));}
             let protocol=if self.config.fixture_port().is_some(){"=http"}else{"=https"};
             let timeout = if upload.is_some() { "900" } else { "50" };
-            let args:Vec<OsString>=["-q","--silent","--show-error","--include","--suppress-connect-headers","--globoff","--proto",protocol,"--max-redirs","0","--connect-timeout","15","--max-time",timeout,"--config","-"].into_iter().map(Into::into).collect();
+            let meter = if upload.is_some() && progress.is_some() { "--progress-bar" } else { "--silent" };
+            let args:Vec<OsString>=["-q",meter,"--show-error","--include","--suppress-connect-headers","--globoff","--proto",protocol,"--max-redirs","0","--connect-timeout","15","--max-time",timeout,"--config","-"].into_iter().map(Into::into).collect();
             let output = if let Some(directory) = upload {
                 // Stream the reviewed snapshot. No user-supplied path enters curl's config.
                 config.push_str("upload-file = \"asset\"\nheader = \"Expect:\"\n");
                 let mut runner = self.runner.clone();
                 runner.limits.timeout = Duration::from_secs(910);
-                runner.tool(&self.curl,"curl",directory,&args,config.into_bytes(),cancel)
+                runner.github_upload(&self.curl,directory,&args,config.into_bytes(),cancel,progress)
             } else {
                 self.runner.tool(&self.curl,"curl",&self.cwd,&args,config.into_bytes(),cancel)
             };

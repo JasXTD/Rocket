@@ -562,6 +562,7 @@ impl Rocket {
             (mark("AI review"), View::BranchReview, Icon::Sparkle),
             // Found by the host's words too: CI, runs, pipelines.
             (mark("Actions: CI runs and pipelines"), View::Actions, Icon::Actions),
+            (mark("Releases"), View::Releases, Icon::Tag),
         ] {
             list.push(entry("Go to", image, label, "", "", go(Intent::View(view))).key(format!("view:{label}")));
         }
