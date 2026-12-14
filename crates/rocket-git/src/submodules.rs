@@ -17,8 +17,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const LIMIT: usize = 128;
-const DEPTH: usize = 16;
+pub(crate) const LIMIT: usize = 128;
+pub(crate) const DEPTH: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubmoduleFailure {

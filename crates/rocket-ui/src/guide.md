@@ -120,7 +120,7 @@ Every operation that writes follows the same rules, so dialogs do not repeat the
 
 ### Open, create and clone
 
-- A copied Git folder can define programs that run during a status check. Rocket disables local file filters on reads and blocks writes that might need them. Changes can look different when a filter is off. Scan folder skips Git directories disguised as ordinary folders inside another checkout.
+- A copied Git folder can define programs that run during a status check. Rocket disables local file filters on reads and blocks writes that might need them. Changes can look different when a filter is off. Review and trust each submodule separately. Trusting the parent does not enable a submodule's filters. Scan folder skips Git directories disguised as ordinary folders inside another checkout.
 - Only after reviewing the repository and its included settings, run git rev-parse --absolute-git-dir in the working tree. To allow its filters, run git config --global --add rocket.trustedFilterDirectory "PATH" with that exact output in place of PATH. Remove trust before replacing the folder with git config --global --fixed-value --unset-all rocket.trustedFilterDirectory "PATH".
 
 - Open lists folders with Git repositories marked by their current branch. Double-click a repository to open it, or a folder to look inside; the arrow at the end of a row goes into any folder. Ctrl+L, or the pencil, takes a typed or pasted path. Hidden and system folders are not listed, as in File Explorer.

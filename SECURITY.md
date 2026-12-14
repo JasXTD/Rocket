@@ -40,7 +40,11 @@ release; their former development-status labels did not reflect publication.
 Before invoking Git for worktree conversion Rocket reads scoped configuration
 including includes and worktree settings. It overrides local clean, smudge and
 process drivers for reads and refuses affected writes to avoid saving the wrong
-bytes. System and user filters without a local command remain available.
+bytes. Before operations that can visit submodules, Rocket checks the gitlinks
+in each index, including nested checkouts without a `.gitmodules` entry.
+Trust applies separately to each Git directory. Git passes the same overrides
+to its child processes, so an untrusted driver name is disabled throughout
+that operation. Other system and user filters remain available.
 Only global or system `rocket.trustedFilterDirectory` entries can opt in, using
 the exact output of `git rev-parse --absolute-git-dir`. MCP ignores that opt-in.
 The setting trusts a path, including future changes at that path. Remove it

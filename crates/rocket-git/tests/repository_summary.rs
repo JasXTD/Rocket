@@ -102,6 +102,80 @@ fn local_filters_cannot_run_during_status_or_summary() {
 }
 
 #[test]
+fn parent_status_checks_filter_trust_per_submodule() {
+    isolated(CASE, "parent_status_checks_filter_trust_per_submodule", || {
+        let f = Fixture::new();
+        let source = Fixture::new();
+        source.write(".gitattributes", "a.txt filter=fold\n");
+        source.write("a.txt", "ORIGINAL\n");
+        source.commit("base");
+        f.run(&["submodule", "add", "--quiet", "--", source.repository.to_str().unwrap(), "component"]);
+        f.commit("parent");
+        let child = f.repository.join("component");
+        let repo = f.repo();
+        let reads = SummaryReads { status: true, last_commit: false };
+        let changes = || repo.summary(reads, &token()).unwrap().changes.unwrap().tracked;
+        assert_eq!(changes(), 0);
+
+        // Converting this same-sized edit to uppercase would hide it from the parent.
+        f.write("component/a.txt", "original\n");
+        fs::File::options().write(true).open(child.join("a.txt")).unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000)).unwrap();
+        assert_eq!(changes(), 1);
+        f.run_at(&child, &["config", "filter.fold.clean", "tr a-z A-Z"]);
+        assert!(f.run(&["--no-optional-locks", "status", "--porcelain", "--ignore-submodules=none"]).is_empty());
+
+        let config = std::env::var_os("GIT_CONFIG_GLOBAL").unwrap();
+        let trust = |path: &Path| {
+            let dir = text(f.run_at(path, &["rev-parse", "--absolute-git-dir"]));
+            fs::write(&config, format!("[rocket]\n trustedFilterDirectory = {dir}\n")).unwrap();
+        };
+        trust(&f.repository);
+        assert_eq!(repo.status(&token()).unwrap().entries.len(), 1);
+        assert_eq!(changes(), 1);
+        let trees = repo.worktrees(&token()).unwrap();
+        assert_eq!(repo.worktree_statuses(&trees, &token()).unwrap()[0].changes, 1);
+        let index = f.run(&["ls-files", "--stage"]);
+        assert!(matches!(repo.stage_all(&token()).unwrap().result, Err(Error::InvalidInput(_))));
+        assert_eq!(f.run(&["ls-files", "--stage"]), index);
+        trust(&child);
+        assert_eq!(changes(), 0);
+        fs::write(config, "").unwrap();
+        assert_eq!(changes(), 1);
+    });
+}
+
+#[test]
+fn status_protects_nested_gitlinks_without_gitmodules() {
+    isolated(CASE, "status_protects_nested_gitlinks_without_gitmodules", || {
+        let f = Fixture::new();
+        let source = Fixture::new();
+        source.write(".gitattributes", "a.txt filter=local\n");
+        source.write("a.txt", "original\n");
+        source.commit("base");
+        let url = source.repository.to_str().unwrap();
+        f.run(&["clone", "--quiet", "--", url, "outer"]);
+        let outer = f.repository.join("outer");
+        f.run_at(&outer, &["clone", "--quiet", "--", url, "deps/文 inner"]);
+        f.run_at(&outer, &["add", "--", "deps/文 inner"]);
+        f.run_at(&outer, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--quiet", "-m", "embedded repository"]);
+        f.commit("outer gitlink");
+        let inner = outer.join("deps/文 inner");
+        f.run_at(&inner, &["config", "filter.local.clean", "echo invoked >filter-ran && cat"]);
+        f.write("outer/deps/文 inner/a.txt", "modified\n");
+        fs::File::options().write(true).open(inner.join("a.txt")).unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000)).unwrap();
+        let marker = inner.join("filter-ran");
+        f.run(&["--no-optional-locks", "status", "--porcelain", "--ignore-submodules=none"]);
+        assert!(marker.exists(), "Git must visit the nested working tree in the control");
+        fs::remove_file(&marker).unwrap();
+        assert_eq!(f.repo().status(&token()).unwrap().entries.len(), 1);
+        assert!(!marker.exists());
+    });
+}
+
+#[test]
 fn summary_reads_the_branch_upstream_changes_and_times() {
     isolated(CASE, "summary_reads_the_branch_upstream_changes_and_times", || {
         let f = Fixture::new();
