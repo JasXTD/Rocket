@@ -14,31 +14,136 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+mod form;
+mod notes;
+mod review;
 mod view;
-pub(crate) use view::{releases, workflow};
+pub(crate) use view::{releases, workflow, workflow_review};
+
+/// How long a finished upload's row keeps its check mark.
+const UPLOADED_FOR: Duration = Duration::from_secs(4);
 
 #[derive(Default)]
 pub(crate) struct State {
     scope: Option<(ForgeRepository, Arc<ForgeSession>)>,
     live: bool,
+    /// What stands between the page and the releases, as Actions reads it.
+    reach: Option<actions::Reach>,
     workflow: Panel,
     workflows: Vec<GitHubWorkflow>,
     inputs: String,
+    /// The review or write of a release: a new draft, a file or publishing.
     release: Panel,
+    /// The New draft form. It stays while other releases are looked at, until Cancel
+    /// or Create draft.
+    draft: Option<Draft>,
+    /// The details pane shows the New draft form.
+    drafting: bool,
+    /// Generate from changes was clicked; the read starts with the next poll.
+    generate_want: bool,
+    /// The notes being generated, for this tag and target.
+    generate: Option<(String, String, ReadTask<GitHubGeneratedNotes>)>,
+    generate_error: Option<String>,
+    /// The notes GitHub wrote last, while the form still holds them unchanged.
+    generated: Option<String>,
+    /// The notes show formatted instead of as typed.
+    notes_preview: bool,
     releases: Vec<GitHubRelease>,
-    page: usize,
+    list: Option<(usize, ReadTask<Listing>)>,
+    /// The page of releases to read next: 1 reads the newest again.
+    want: Option<usize>,
+    pages: usize,
     more: bool,
+    /// GitHub's latest release.
+    latest: Option<u64>,
+    /// Finished list reads, for the first read's placeholder rows.
+    reads: u64,
+    list_error: Option<String>,
+    show: Show,
     selected: Option<u64>,
+    /// Narrow window: the selected release shows instead of the list.
     focused: bool,
+    /// "Make it the latest release" for the selected draft.
+    make_latest: bool,
+    /// The draft a file is being chosen for.
+    upload_for: Option<u64>,
+    /// The last file chosen: the next choice starts in its folder.
+    last_asset: Option<PathBuf>,
+    /// The upload running in its file row: draft, file name and size.
+    uploading: Option<(u64, String, u64)>,
+    /// A finished upload's row, marked for a while: its draft and the file GitHub checked.
+    uploaded: Option<(u64, GitHubFile, Instant)>,
+    /// What publishing did, in its release's card until closed.
+    published: Option<Published>,
+    /// When a link was copied, so Copy link says it did.
+    copied: Option<Instant>,
+}
+
+/// The New draft form.
+#[derive(Clone, Debug, Default)]
+struct Draft {
+    tag: String,
+    target: String,
+    title: String,
+    notes: String,
+    prerelease: bool,
+}
+
+impl Draft {
+    fn has_text(&self) -> bool {
+        !self.tag.is_empty() || !self.title.is_empty() || !self.notes.is_empty()
+    }
+    fn request(&self) -> GitHubRequest {
+        GitHubRequest::Create {
+            tag: self.tag.trim().to_owned(),
+            target: self.target.clone(),
+            title: self.title.trim().to_owned(),
+            notes: self.notes.clone(),
+            prerelease: self.prerelease,
+        }
+    }
+}
+
+struct Published {
+    release: u64,
+    tag: String,
     latest: bool,
+}
+
+/// Which loaded releases the list shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Show {
+    #[default]
+    All,
+    Drafts,
+    Prereleases,
+}
+impl Show {
+    fn includes(self, r: &GitHubRelease) -> bool {
+        match self {
+            Self::All => true,
+            Self::Drafts => r.draft,
+            Self::Prereleases => r.prerelease,
+        }
+    }
+}
+
+struct Listing {
+    releases: Vec<GitHubRelease>,
+    more: bool,
+    /// Read with the newest page only.
+    latest: Option<Option<u64>>,
 }
 
 #[derive(Default)]
 struct Panel {
+    /// The request reviewed and sent. For a workflow it is also the form being edited.
     form: Option<GitHubRequest>,
+    /// The review dialog shows: checking, the preview, its expiry or what went wrong.
+    reviewing: bool,
     preview: Option<Box<GitHubPreview>>,
     next: Option<Command>,
     read: Option<ReadTask<Reply>>,
@@ -52,20 +157,17 @@ struct Panel {
 
 enum Command {
     Workflows,
-    Releases(usize),
     Preview,
     Confirm,
 }
 
 enum Fetch {
     Workflows,
-    Releases(usize),
     Preview(GitHubRequest),
 }
 
 enum Reply {
     Workflows(Vec<GitHubWorkflow>),
-    Releases(usize, Vec<GitHubRelease>, bool),
     Preview(Box<GitHubPreview>),
 }
 
@@ -74,12 +176,16 @@ impl Panel {
         self.read.is_some() || self.write.is_some() || self.next.is_some()
     }
 
-    fn ask(&mut self, ui: &Ui, command: Command) {
+    fn ask(&mut self, ctx: &Context, command: Command) {
         if !self.busy() {
+            if matches!(command, Command::Preview) {
+                self.reviewing = true;
+                self.preview = None;
+            }
             self.next = Some(command);
             self.error = None;
             self.success = None;
-            ui.ctx().request_repaint();
+            ctx.request_repaint();
         }
     }
 
@@ -88,6 +194,29 @@ impl Panel {
             form: Some(request),
             ..Default::default()
         };
+    }
+
+    /// Whether the request being sent is a file, which shows in its row, not the dialog.
+    fn uploading(&self) -> bool {
+        self.write.is_some() && matches!(self.form, Some(GitHubRequest::Upload { .. }))
+    }
+
+    /// The review dialog shows.
+    fn dialog(&self) -> bool {
+        self.reviewing && self.form.is_some() && !self.uploading()
+    }
+
+    /// Close the review: what was read for it is dropped, the form stays.
+    fn close_review(&mut self) {
+        if self.write.is_none() {
+            if let Some(task) = self.read.take() {
+                task.cancel();
+            }
+            self.next = None;
+            self.reviewing = false;
+            self.preview = None;
+            self.error = None;
+        }
     }
 
     fn start(
@@ -108,7 +237,8 @@ impl Panel {
                 let Some(preview) = self.preview.take() else {
                     return Ok(());
                 };
-                let progress = matches!(preview.request(), GitHubRequest::Upload { .. }).then(|| {
+                let upload = matches!(preview.request(), GitHubRequest::Upload { .. });
+                let progress = upload.then(|| {
                     let (tx, rx) = mpsc::sync_channel(32);
                     self.progress = Some(rx);
                     tx
@@ -119,6 +249,11 @@ impl Panel {
                         s.submit_github_with_progress(*preview, &cancel, progress.as_ref())
                     })
                 })?);
+                // A file uploads in its row; the dialog closes once that runs, and shows
+                // why if it could not start.
+                if upload {
+                    self.reviewing = false;
+                }
                 return Ok(());
             }
             Command::Preview if live => {
@@ -137,16 +272,11 @@ impl Panel {
                 Fetch::Preview(request)
             }
             Command::Confirm | Command::Preview => return Ok(()),
-            Command::Releases(page) => Fetch::Releases(page),
             Command::Workflows => Fetch::Workflows,
         };
         self.read = Some(crate::read_task::spawn(ctx, move |cancel| {
             backend.forge_request("github-review", &session, |s| match task {
                 Fetch::Workflows => s.github_workflows(&repo, &cancel).map(Reply::Workflows),
-                Fetch::Releases(page) => {
-                    let (rows, more) = s.github_releases(&repo, page, &cancel)?;
-                    Ok(Reply::Releases(page, rows, more))
-                }
                 Fetch::Preview(request) => s
                     .preview_github(&repo, &request, &cancel)
                     .map(Box::new)
@@ -160,7 +290,9 @@ impl Panel {
         let result = self.read.as_mut()?.try_finish()?;
         self.read = None;
         match result {
-            Ok(Reply::Preview(preview)) => self.preview = Some(preview),
+            // A review closed meanwhile keeps nothing it read.
+            Ok(Reply::Preview(preview)) if self.reviewing => self.preview = Some(preview),
+            Ok(Reply::Preview(_)) => {}
             Ok(reply) => return Some(reply),
             Err(error) => self.error = Some(actions::failure_text(&error)),
         }
@@ -179,15 +311,25 @@ impl Panel {
         self.write = None;
         self.progress = None;
         self.stage = None;
-        self.stopping = false;
+        let stopped = std::mem::take(&mut self.stopping);
         match result {
             Ok(result) => {
+                self.reviewing = false;
+                // A workflow's form closes once it ran; a release's request is done.
                 self.form = None;
                 Some(result)
             }
+            // Stopped before anything was sent: nothing to report. A request already
+            // under way that stops ends in an unknown outcome, reported below.
+            Err(Error::Cancelled) if stopped => {
+                self.reviewing = false;
+                None
+            }
             Err(error) => {
                 // A failed submit always consumes the preview. In particular an
-                // unknown outcome must never trigger a retry.
+                // unknown outcome must never trigger a retry. The dialog says what
+                // happened, also for a file whose row showed its upload.
+                self.reviewing = true;
                 self.error = Some(actions::failure_text(&error));
                 None
             }
@@ -214,82 +356,225 @@ impl State {
         self.release.write.is_some() || self.workflow.write.is_some()
     }
     pub(crate) fn has_draft(&self) -> bool {
-        self.release.write.is_none()
-            && matches!(&self.release.form, Some(GitHubRequest::Create { tag, title, notes, .. }) if !tag.is_empty() || !title.is_empty() || !notes.is_empty())
+        self.release.write.is_none() && self.draft.as_ref().is_some_and(Draft::has_text)
     }
     pub(crate) fn running_workflow(&self) -> bool {
         self.workflow.form.is_some()
     }
-    pub(crate) fn asset_path(&self) -> Option<&Path> {
-        match &self.release.form {
-            Some(GitHubRequest::Upload { file, .. }) if !self.release.busy() && self.release.preview.is_none() => {
-                Some(file)
-            }
-            _ => None,
+    /// Whether this view's review dialog shows, which keeps menus and shortcuts away.
+    pub(crate) fn reviewing(&self, view: View) -> bool {
+        match view {
+            View::Releases => self.release.dialog(),
+            View::Actions => self.workflow.dialog(),
+            _ => false,
         }
     }
+    /// Where the file picker starts while Add file waits for a file.
+    pub(crate) fn asset_path(&self) -> Option<&Path> {
+        let idle = !self.release.busy() && !self.release.reviewing;
+        (self.upload_for.is_some() && idle).then(|| self.last_asset.as_deref().unwrap_or(Path::new("")))
+    }
+    /// The file chosen for Add file: its review starts. Ignored once another review
+    /// or write began, so a late choice never replaces a file under review, and after
+    /// the connection that could upload it is gone.
     pub(crate) fn pick_asset(&mut self, path: &Path) {
-        if self.asset_path().is_some()
-            && let Some(GitHubRequest::Upload { file, .. }) = &mut self.release.form
-        {
-            *file = path.to_owned();
-            self.release.error = None;
+        if self.asset_path().is_none() || !self.live {
+            self.upload_for = None;
+            return;
+        }
+        let Some(release_id) = self.upload_for.take() else { return };
+        self.last_asset = Some(path.to_owned());
+        self.release.edit(GitHubRequest::Upload {
+            release_id,
+            file: path.to_owned(),
+        });
+        self.release.reviewing = true;
+        self.release.next = Some(Command::Preview);
+    }
+
+    /// Start or continue the New draft form.
+    fn new_draft(&mut self, target: Option<String>) {
+        if self.draft.is_none() {
+            self.draft = Some(Draft {
+                target: target.unwrap_or_default(),
+                ..Default::default()
+            });
+            self.generate = None;
+            self.generate_error = None;
+            self.generated = None;
+            self.notes_preview = false;
+        }
+        self.drafting = true;
+        self.focused = true;
+    }
+
+    fn select(&mut self, id: u64) {
+        if self.selected != Some(id) {
+            self.selected = Some(id);
+            self.make_latest = true;
+        }
+        self.drafting = false;
+        self.focused = true;
+    }
+
+    fn selected_release(&self) -> Option<&GitHubRelease> {
+        self.releases.iter().find(|r| Some(r.id) == self.selected)
+    }
+
+    /// The latest release's tag, when the list has it.
+    fn latest_tag(&self) -> Option<&str> {
+        let id = self.latest?;
+        self.releases.iter().find(|r| r.id == id).map(|r| r.tag.as_str())
+    }
+
+    fn take_list(&mut self, page: usize, listing: Listing) {
+        self.list_error = None;
+        self.reads += 1;
+        self.more = listing.more;
+        self.pages = page;
+        if let Some(latest) = listing.latest {
+            self.latest = latest;
+        }
+        if page == 1 {
+            self.releases = listing.releases;
+        } else {
+            for release in listing.releases {
+                match self.releases.iter_mut().find(|r| r.id == release.id) {
+                    Some(r) => *r = release,
+                    None => self.releases.push(release),
+                }
+            }
+        }
+        if self.selected_release().is_none() {
+            self.selected = self.releases.first().map(|r| r.id);
+            self.make_latest = true;
+            self.focused = self.focused && self.drafting;
+        }
+        if self.published.as_ref().is_some_and(|p| !self.releases.iter().any(|r| r.id == p.release)) {
+            self.published = None;
         }
     }
 
     fn finish(&mut self, ctx: &Context, actions: &mut actions::State) {
+        if let Some((page, task)) = &mut self.list
+            && let Some(result) = task.try_finish()
+        {
+            let page = *page;
+            self.list = None;
+            match result {
+                Ok(listing) => self.take_list(page, listing),
+                Err(Error::Cancelled) => {}
+                Err(error) => self.list_error = Some(actions::failure_text(&error)),
+            }
+        }
+        let generated = match &mut self.generate {
+            Some((_, _, task)) => task.try_finish(),
+            None => None,
+        };
+        if let Some(result) = generated
+            && let Some((tag, target, _)) = self.generate.take()
+        {
+            match result {
+                // Notes for another tag or branch than the form shows now are dropped.
+                Ok(generated) => {
+                    if let Some(draft) = self.draft.as_mut().filter(|d| d.tag.trim() == tag && d.target == target) {
+                        if draft.title.trim().is_empty() {
+                            draft.title = generated.title;
+                        }
+                        // Notes written by hand stay, GitHub's follow them; notes GitHub
+                        // wrote before and nobody changed are replaced.
+                        let untouched = draft.notes.trim().is_empty() || self.generated.as_deref() == Some(draft.notes.as_str());
+                        if untouched {
+                            draft.notes = generated.notes.clone();
+                        } else {
+                            draft.notes = format!("{}\n\n{}", draft.notes.trim_end(), generated.notes);
+                        }
+                        self.generated = untouched.then_some(generated.notes);
+                    }
+                }
+                Err(Error::Cancelled) => {}
+                Err(error) => self.generate_error = Some(actions::failure_text(&error)),
+            }
+        }
         if let Some(Reply::Workflows(rows)) = self.workflow.poll_read() {
             self.workflows = rows;
         }
-        if let Some(Reply::Releases(page, rows, more)) = self.release.poll_read() {
-            self.page = page;
-            self.more = more;
-            self.releases = rows;
-            if !self.releases.iter().any(|r| Some(r.id) == self.selected) {
-                self.selected = self.releases.first().map(|r| r.id);
-                self.latest = false;
-                self.focused = false;
-            }
-        }
+        // A release review reads only its preview, which stays on the panel.
+        let _ = self.release.poll_read();
         if let Some(GitHubResult::Run { run_id }) = self.workflow.poll_write(ctx) {
             self.workflow.success = Some(format!("{} #{run_id}", tr("Workflow started")));
             self.inputs.clear();
             actions.refresh();
             actions.rerun_started();
         }
+        let request = self.release.form.clone();
         if let Some(result) = self.release.poll_write(ctx) {
-            let mut page = self.page.max(1);
-            let message = match result {
-                GitHubResult::Created { release_id } => {
-                    self.selected = Some(release_id);
+            // The page shows each result in place. `success` keeps a line for the notice
+            // the app gives when the account or remote changed while this was sent.
+            let tag_of = |id: u64| self.releases.iter().find(|r| r.id == id).map(|r| r.tag.clone());
+            match (result, request) {
+                (GitHubResult::Created { release_id }, request) => {
+                    if let Some(GitHubRequest::Create { tag, .. }) = request {
+                        self.release.success = Some(format!("{} · {tag}", tr("Draft created")));
+                    }
+                    self.draft = None;
+                    self.generated = None;
+                    self.select(release_id);
                     self.focused = true;
-                    page = 1;
-                    format!("{} #{release_id}", tr("Draft created"))
                 }
-                GitHubResult::Uploaded { asset } => format!(
-                    "{} · {} · SHA-256 {}",
-                    tr("Verified"),
-                    asset.file.name,
-                    asset.file.sha256
-                ),
-                GitHubResult::Published { release_id } => format!("{} #{release_id}", tr("Release published")),
-                GitHubResult::Run { .. } => unreachable!(),
-            };
-            self.release.success = Some(message);
-            self.latest = false;
-            self.releases.clear();
-            self.release.next = Some(Command::Releases(page));
+                (GitHubResult::Uploaded { asset }, Some(GitHubRequest::Upload { release_id, .. })) => {
+                    self.release.success = Some(format!("{} · {}", tr("Verified"), asset.file.name));
+                    self.uploaded = Some((release_id, asset.file, Instant::now()));
+                }
+                (GitHubResult::Published { release_id }, Some(GitHubRequest::Publish { latest, .. })) => {
+                    let tag = tag_of(release_id);
+                    if let Some(tag) = &tag {
+                        self.release.success = Some(format!("{} · {tag}", tr("Release published")));
+                    }
+                    self.published = tag.map(|tag| Published { release: release_id, tag, latest });
+                }
+                _ => {}
+            }
+            // A read begun before this write can't hold its result, and would move the
+            // selection off a new draft: read again from the newest.
+            if let Some((_, task)) = self.list.take() {
+                task.cancel();
+            }
+            self.want = Some(1);
+        }
+        // Confirm asks first and the write starts with the next poll: keep the row till then.
+        if !self.release.busy() {
+            self.uploading = None;
+        }
+        if self.uploaded.as_ref().is_some_and(|(_, _, at)| at.elapsed() >= UPLOADED_FOR) {
+            self.uploaded = None;
         }
     }
 }
 
 impl Rocket {
+    /// Whether the active tab's review dialog for a release or a workflow shows.
+    pub(crate) fn delivery_review_open(&self) -> bool {
+        self.tab().is_some_and(|t| t.delivery.reviewing(t.view))
+    }
+
     pub(crate) fn poll_delivery(&mut self, ctx: &Context) {
         let enabled = self.forge.enabled && !self.forge.account_check_only && self.forge.publish_check.is_none();
         let visible = self.page().is_none() && !self.quitting;
+        // Releases says why it can't list, as Actions does; read only for the page showing.
+        let reach = self
+            .tabs
+            .get(self.active)
+            .filter(|t| t.view == View::Releases)
+            .map(|t| self.actions_reach(t));
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let preview = tab.is_preview();
             let state = &mut tab.delivery;
+            if i == self.active
+                && let Some(reach) = &reach
+            {
+                state.reach = Some(reach.clone());
+            }
             let was_sending = state.sending();
             state.finish(ctx, &mut tab.actions);
             let scope = tab.ci.repository.as_ref().zip(tab.ci.session()).filter(|(r, _)| {
@@ -314,15 +599,27 @@ impl Rocket {
                         }
                     }
                 }
-                *state = State::default();
+                let reach = state.reach.take();
+                *state = State {
+                    reach,
+                    ..State::default()
+                };
             }
             let Some((repo, session)) = scope else { continue };
             let live = self.forge.session.as_ref().is_some_and(|s| Arc::ptr_eq(s, session));
             if state.live && !live {
+                // Reviews belong to the connection that made them; a write running goes on.
+                state.workflow.close_review();
+                if state.release.write.is_none() {
+                    state.release.close_review();
+                    state.release.form = None;
+                }
                 state.workflow.preview = None;
                 state.release.preview = None;
                 state.workflow.read = None;
                 state.release.read = None;
+                state.generate = None;
+                state.upload_for = None;
             }
             state.live = live;
             if !visible || i != self.active || !matches!(tab.view, View::Actions | View::Releases) || preview {
@@ -330,16 +627,45 @@ impl Rocket {
             }
             let Some(backend) = self.backend.clone() else { continue };
             state.scope.get_or_insert_with(|| (repo.clone(), session.clone()));
+            if tab.view == View::Releases {
+                // The first time the page shows, it reads the newest releases.
+                if state.reads == 0 && state.list.is_none() && state.list_error.is_none() && state.want.is_none() {
+                    state.want = Some(1);
+                }
+                if std::mem::take(&mut state.generate_want)
+                    && live
+                    && state.generate.is_none()
+                    && let Some(draft) = &state.draft
+                {
+                    let (r, s, b) = (repo.clone(), session.clone(), backend.clone());
+                    let (tag, target) = (draft.tag.trim().to_owned(), draft.target.clone());
+                    let asked = (tag.clone(), target.clone());
+                    match crate::read_task::spawn(ctx, move |cancel| {
+                        b.forge_request("github-review", &s, |s| s.github_release_notes(&r, &tag, &target, &cancel))
+                    }) {
+                        Ok(task) => state.generate = Some((asked.0, asked.1, task)),
+                        Err(error) => state.generate_error = Some(actions::failure_text(&error)),
+                    }
+                }
+                if state.list.is_none()
+                    && let Some(page) = state.want.take()
+                {
+                    let (r, s, b) = (repo.clone(), session.clone(), backend.clone());
+                    match crate::read_task::spawn(ctx, move |cancel| {
+                        b.forge_request("github-review", &s, |s| {
+                            let (releases, more) = s.github_releases(&r, page, &cancel)?;
+                            let latest = if page == 1 { Some(s.github_latest_release(&r, &cancel)?) } else { None };
+                            Ok(Listing { releases, more, latest })
+                        })
+                    }) {
+                        Ok(task) => state.list = Some((page, task)),
+                        Err(error) => state.list_error = Some(actions::failure_text(&error)),
+                    }
+                }
+            }
             let panel = if tab.view == View::Actions {
                 &mut state.workflow
             } else {
-                if state.page == 0
-                    && !state.release.busy()
-                    && state.release.error.is_none()
-                    && state.release.form.is_none()
-                {
-                    state.release.next = Some(Command::Releases(1));
-                }
                 &mut state.release
             };
             if panel.next.is_some()
@@ -365,19 +691,192 @@ mod tests {
         }
     }
 
+    fn listed(id: u64, draft: bool) -> GitHubRelease {
+        GitHubRelease {
+            id,
+            tag: format!("v{id}"),
+            target: String::new(),
+            title: String::new(),
+            notes: String::new(),
+            draft,
+            prerelease: false,
+            created: None,
+            published: None,
+            author: None,
+            link: None,
+            assets: Vec::new(),
+        }
+    }
+
+    fn ids(state: &State) -> Vec<u64> {
+        state.releases.iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn load_more_adds_a_page_and_a_refresh_starts_the_list_again() {
+        let mut s = State::default();
+        s.take_list(1, Listing { releases: vec![listed(3, true), listed(2, false)], more: true, latest: Some(Some(2)) });
+        // The newest is chosen, ticked to become the latest release.
+        assert_eq!((s.selected, s.make_latest, s.latest_tag()), (Some(3), true, Some("v2")));
+        s.make_latest = false;
+        s.take_list(2, Listing { releases: vec![listed(1, false), listed(2, false)], more: false, latest: None });
+        assert_eq!(ids(&s), [3, 2, 1]);
+        assert_eq!((s.pages, s.more, s.latest), (2, false, Some(2)), "a later page keeps the latest release");
+        assert_eq!((s.selected, s.make_latest), (Some(3), false), "the choice stays with its draft");
+        // Page 1 again replaces the list; a release that is gone moves the selection.
+        s.take_list(1, Listing { releases: vec![listed(2, false)], more: false, latest: Some(None) });
+        assert_eq!(ids(&s), [2]);
+        assert_eq!((s.selected, s.latest, s.make_latest), (Some(2), None, true));
+        assert_eq!(s.reads, 3);
+    }
+
+    #[test]
+    fn the_filters_show_drafts_and_pre_releases() {
+        let mut pre = listed(5, false);
+        pre.prerelease = true;
+        let all = [listed(6, true), pre, listed(4, false)];
+        let shown = |show: Show| all.iter().filter(|r| show.includes(r)).map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!((shown(Show::All), shown(Show::Drafts), shown(Show::Prereleases)), (vec![6, 5, 4], vec![6], vec![5]));
+    }
+
+    #[test]
+    fn closing_a_review_keeps_the_new_draft_and_drops_what_was_read() {
+        let mut s = State::default();
+        s.new_draft(Some("main".into()));
+        assert_eq!(s.draft.as_ref().map(|d| d.target.as_str()), Some("main"));
+        s.draft.as_mut().unwrap().tag = " v1.4.0 ".into();
+        s.release.edit(s.draft.as_ref().unwrap().request());
+        s.release.ask(&Context::default(), Command::Preview);
+        assert!(matches!(&s.release.form, Some(GitHubRequest::Create { tag, .. }) if tag == "v1.4.0"));
+        assert!(s.reviewing(View::Releases) && !s.reviewing(View::Actions));
+        // A second New draft keeps what was typed.
+        s.new_draft(Some("other".into()));
+        assert_eq!(s.draft.as_ref().map(|d| d.target.as_str()), Some("main"));
+        s.release.close_review();
+        assert!(!s.reviewing(View::Releases));
+        assert!(s.release.next.is_none() && s.release.preview.is_none());
+        assert!(s.drafting && s.has_draft());
+    }
+
+    #[test]
+    fn an_upload_runs_in_its_row_and_a_stop_before_sending_closes_quietly() {
+        let ctx = Context::default();
+        let mut actions = actions::State::default();
+        let mut s = State::default();
+        s.release.edit(GitHubRequest::Upload { release_id: 3, file: "a.zip".into() });
+        s.release.reviewing = true;
+        assert!(s.release.dialog());
+        // Confirm asks; the write starts with the next poll. The row's file stays meanwhile.
+        s.uploading = Some((3, "a.zip".into(), 6));
+        s.release.next = Some(Command::Confirm);
+        s.finish(&ctx, &mut actions);
+        assert!(s.uploading.is_some());
+        s.release.next = None;
+        s.release.reviewing = false;
+        s.release.write = Some(
+            WriteTask::spawn(|cancel| loop {
+                cancel.check()?;
+                std::thread::sleep(Duration::from_millis(5));
+            })
+            .unwrap(),
+        );
+        s.finish(&ctx, &mut actions);
+        assert!(s.uploading.is_some() && !s.release.dialog(), "the row shows it, not the dialog");
+        s.release.write.as_ref().unwrap().cancel();
+        s.release.stopping = true;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while s.release.write.is_some() {
+            assert!(Instant::now() < deadline);
+            s.finish(&ctx, &mut actions);
+        }
+        assert!(s.uploading.is_none() && !s.release.dialog() && s.release.error.is_none());
+    }
+
     #[test]
     fn file_choice_cannot_replace_a_file_under_review() {
-        let mut state = State::default();
-        state.release.edit(GitHubRequest::Upload {
-            release_id: 3,
-            file: "one.zip".into(),
-        });
-        state.release.next = Some(Command::Preview);
-        state.pick_asset(Path::new("two.zip"));
+        let mut state = State { live: true, ..State::default() };
+        // Nothing waits for a file: a choice is ignored.
+        state.pick_asset(Path::new("zero.zip"));
+        assert!(state.release.form.is_none());
+        // Add file on draft 3: the choice starts its review.
+        state.upload_for = Some(3);
+        assert_eq!(state.asset_path(), Some(Path::new("")));
+        state.pick_asset(Path::new("dir/one.zip"));
+        assert!(matches!(&state.release.form, Some(GitHubRequest::Upload { release_id: 3, file }) if file == Path::new("dir/one.zip")));
+        assert!(state.release.reviewing);
+        // A second choice while that review runs cannot replace the file; it is dropped.
+        state.upload_for = Some(3);
         assert_eq!(state.asset_path(), None);
-        state.release.next = None;
-        assert_eq!(state.asset_path(), Some(Path::new("one.zip")));
-        state.pick_asset(Path::new("three.zip"));
-        assert_eq!(state.asset_path(), Some(Path::new("three.zip")));
+        state.pick_asset(Path::new("dir/two.zip"));
+        assert!(matches!(&state.release.form, Some(GitHubRequest::Upload { file, .. }) if file == Path::new("dir/one.zip")));
+        assert_eq!(state.upload_for, None);
+        // Once the review closed, Add file again starts at the last file.
+        state.release.close_review();
+        state.upload_for = Some(3);
+        assert_eq!(state.asset_path(), Some(Path::new("dir/one.zip")));
+        state.pick_asset(Path::new("dir/three.zip"));
+        assert!(matches!(&state.release.form, Some(GitHubRequest::Upload { file, .. }) if file == Path::new("dir/three.zip")));
+        // A choice made after the connection is gone starts nothing.
+        state.release = Panel::default();
+        state.upload_for = Some(3);
+        state.live = false;
+        state.pick_asset(Path::new("dir/four.zip"));
+        assert!(state.release.form.is_none() && !state.release.reviewing && state.upload_for.is_none());
+    }
+
+    #[test]
+    fn a_new_draft_stays_selected_when_an_older_list_read_was_running() {
+        let ctx = Context::default();
+        let mut actions = actions::State::default();
+        let mut s = State { live: true, ..State::default() };
+        s.take_list(1, Listing { releases: vec![listed(2, false)], more: true, latest: Some(None) });
+        // Load more is reading page 2 when Create draft finishes.
+        s.list = Some((2, ReadTask::spawn(|cancel| loop {
+            cancel.check()?;
+            std::thread::sleep(Duration::from_millis(5));
+        }).unwrap()));
+        s.release.edit(GitHubRequest::Create { tag: "v9".into(), target: "main".into(), title: "Nine".into(), notes: String::new(), prerelease: false });
+        s.release.write = Some(WriteTask::spawn(|_| Ok(GitHubResult::Created { release_id: 9 })).unwrap());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while s.release.write.is_some() {
+            assert!(Instant::now() < deadline);
+            s.finish(&ctx, &mut actions);
+        }
+        // The older read can't land and move the selection; the newest page is read again.
+        assert!(s.list.is_none());
+        assert_eq!((s.selected, s.want), (Some(9), Some(1)));
+        // The line the app shows if the account changed while this was sent.
+        assert!(s.release.success.as_deref().is_some_and(|line| line.ends_with("v9")), "{:?}", s.release.success);
+    }
+
+    #[test]
+    fn generated_notes_apply_to_what_was_asked_and_replace_their_own_earlier_text() {
+        let mut s = State::default();
+        s.new_draft(Some("main".into()));
+        let draft = s.draft.as_mut().unwrap();
+        draft.tag = "v2".into();
+        draft.notes = "Mine.".into();
+        let ctx = Context::default();
+        let mut actions = actions::State::default();
+        let mut finish = |s: &mut State, tag: &str, notes: &str| {
+            let generated = GitHubGeneratedNotes { title: "Two".into(), notes: notes.into() };
+            s.generate = Some((tag.into(), "main".into(), ReadTask::spawn(move |_| Ok(generated)).unwrap()));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while s.generate.is_some() {
+                assert!(Instant::now() < deadline);
+                s.finish(&ctx, &mut actions);
+            }
+        };
+        finish(&mut s, "v2", "GitHub one.");
+        let draft = s.draft.as_ref().unwrap();
+        assert_eq!((draft.title.as_str(), draft.notes.as_str()), ("Two", "Mine.\n\nGitHub one."), "hand-written notes stay first");
+        // From empty notes, a second generate replaces the first, untouched, text.
+        s.draft.as_mut().unwrap().notes.clear();
+        finish(&mut s, "v2", "GitHub one.");
+        finish(&mut s, "v2", "GitHub two.");
+        assert_eq!(s.draft.as_ref().unwrap().notes, "GitHub two.");
+        // Notes asked for another tag are dropped.
+        finish(&mut s, "v1", "Old tag.");
+        assert_eq!(s.draft.as_ref().unwrap().notes, "GitHub two.");
     }
 }

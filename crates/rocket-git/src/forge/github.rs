@@ -9,8 +9,11 @@ mod listings;
 mod releases;
 use assets::Snapshot;
 pub use assets::{GitHubAsset, GitHubFile};
-pub use listings::{GitHubRelease, GitHubWorkflow};
+pub use listings::{GitHubGeneratedNotes, GitHubListedAsset, GitHubRelease, GitHubWorkflow};
 pub use releases::GitHubDraft;
+
+/// How long a preview may be confirmed.
+const REVIEW_FOR: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug)]
 pub enum GitHubRequest {
@@ -78,6 +81,10 @@ impl GitHubPreview {
     }
     pub fn review_digest(&self) -> &str {
         &self.digest
+    }
+    /// How much longer it may be confirmed; zero once it expired.
+    pub fn remaining(&self) -> Duration {
+        REVIEW_FOR.saturating_sub(self.created.elapsed())
     }
 }
 
@@ -160,7 +167,7 @@ impl ForgeSession {
         c: &CancellationToken,
         progress: Option<&SyncSender<GitHubUploadProgress>>,
     ) -> Result<GitHubResult> {
-        if p.session != self.id || p.created.elapsed() > Duration::from_secs(120) {
+        if p.session != self.id || p.created.elapsed() > REVIEW_FOR {
             return Err(invalid(
                 "workflow_review_stale: This GitHub preview expired or belongs to a different session. Preview again.",
             ));

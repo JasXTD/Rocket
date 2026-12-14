@@ -640,23 +640,29 @@ A remembered sign-in can read lists. Writes require an explicit connection.
   `workflow_dispatch`. Enter a branch or tag and any inputs, one `NAME=value`
   per line. For example, enter `architecture=arm64`. Keep secrets out of inputs.
   Review the workflow path, resolved commit and values before choosing **Run workflow**.
-- In **Releases → New draft**, enter the tag, target branch or full commit SHA,
-  title and notes. You can mark a pre-release. **Create draft** saves it on GitHub.
-  Rocket never moves an existing tag.
-- Select a draft and choose **Upload asset**. Browse to one file, review the
-  filename, size and SHA-256, then confirm. Repeat for additional files.
-  Rocket refuses duplicate names and checks GitHub's returned digest after transfer.
-- Choose **Mark as latest** if needed, then **Review and publish**. Check the
-  repository, visibility, commit, release notes and asset hashes. Only **Publish
-  release** makes the draft available to readers of the repository.
+- In **Releases → New draft**, enter the tag, choose the target branch and add a
+  title and notes. **Generate from changes** asks GitHub to write notes from the
+  pull requests merged since the last release; GitHub saves nothing. You can mark
+  a pre-release. **Review** checks the tag and commit, and **Create draft** saves
+  it on GitHub. Rocket never moves an existing tag.
+- On a draft, choose **Add file** and pick one file. The review shows its name,
+  size and SHA-256; **Upload** sends it, and its row shows the transfer. Repeat
+  for additional files. Rocket refuses duplicate names and checks GitHub's
+  returned digest after transfer.
+- Choose **Review and publish**. **Make it the latest release** is ticked for a
+  full release, as on GitHub; untick it to keep the current latest release. Check
+  the repository, visibility, commit, release notes and every file's SHA-256.
+  Only **Publish release** makes the draft available to readers of the repository.
 
 Each confirmation consumes one review. If two minutes pass, or the reviewed
 file or remote state changes, review again. If Rocket cannot verify a write,
 check GitHub before trying again. Rocket does not retry writes automatically.
 See [permissions, limits and CLI examples](CLI.md#github-actions-and-releases-unreleased).
 
-The desktop uses GitHub’s [workflow list](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#list-repository-workflows)
-and [release list](https://docs.github.com/en/rest/releases/releases?apiVersion=2026-03-10#list-releases).
+The desktop uses GitHub’s [workflow list](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#list-repository-workflows),
+[release list](https://docs.github.com/en/rest/releases/releases?apiVersion=2026-03-10#list-releases),
+[latest release](https://docs.github.com/en/rest/releases/releases?apiVersion=2026-03-10#get-the-latest-release)
+and [generated release notes](https://docs.github.com/en/rest/releases/releases?apiVersion=2026-03-10#generate-release-notes-content-for-a-release).
 GitHub includes drafts only for users with push access. The native test runs
 against a local fixture with `node tools/tests/test-mcp-actions.cjs --delivery`.
 

@@ -115,7 +115,7 @@ impl Rocket {
 
     /// The Agents modal may use its own controls, never those behind another modal.
     pub fn blocking_dialog_except_agents(&self) -> bool {
-        self.crash_reports.open || self.dependency_push_review_open() || self.updates.open || self.commit_link.is_some() || self.ci.rerun.is_some() || self.dialog.as_ref().is_some_and(|d| !browsing(d))
+        self.crash_reports.open || self.dependency_push_review_open() || self.updates.open || self.commit_link.is_some() || self.ci.rerun.is_some() || self.delivery_review_open() || self.dialog.as_ref().is_some_and(|d| !browsing(d))
             || self.picker.is_some()
             || self.integrations.prompt_open()
             || self.external.open
@@ -1927,10 +1927,28 @@ pub(crate) fn done_strip(
     widgets: &mut HashMap<String, UiControl>,
     id: &str,
 ) -> bool {
+    done_strip_with(ui, color, text, None, widgets, id).1
+}
+
+/// [`done_strip`] with one quiet action before its ×, named `{id}-action`. Returns
+/// whether the action was clicked and whether the strip was closed.
+pub(crate) fn done_strip_with(
+    ui: &mut Ui,
+    color: Color32,
+    text: &str,
+    action: Option<&str>,
+    widgets: &mut HashMap<String, UiControl>,
+    id: &str,
+) -> (bool, bool) {
     strip_frame(ui, color, Some(Icon::Check), text, |ui| {
         let r = crate::chrome::icon_button(ui, Icon::Close, true, false, 24.0).on_hover_text(crate::i18n::tr("Dismiss"));
         control(widgets, id, &r, ui.clip_rect());
-        r.clicked()
+        let acted = action.is_some_and(|label| {
+            let a = ui.add(Button::new(RichText::new(label).size(12.5).color(color)).frame(false));
+            control(widgets, format!("{id}-action"), &a, ui.clip_rect());
+            a.clicked()
+        });
+        (acted, r.clicked())
     })
 }
 

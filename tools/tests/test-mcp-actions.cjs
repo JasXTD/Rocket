@@ -207,7 +207,8 @@ async function run() {
   async function checkResults() {
     assert.equal(sample.git(['rev-parse', 'HEAD']), before, 'local repository unchanged');
     assert(!report.server_error, report.server_error);
-    const writes = requests.filter(r => r.method !== 'GET' && r.route !== '/graphql');
+    // Generating release notes is a POST that GitHub saves nowhere.
+    const writes = requests.filter(r => r.method !== 'GET' && r.route !== '/graphql' && !r.route.endsWith('/releases/generate-notes'));
     if (delivery) assert.equal(writes.length, 4, 'only the four reviewed writes');
     else assert(writes.every(r => r.route.endsWith('/rerun-failed-jobs')), 'no other writes');
     await closeWindow();
@@ -216,7 +217,7 @@ async function run() {
     const logs = [];
     (function walk(p) { for (const f of fs.readdirSync(p, { withFileTypes: true })) { const n = path.join(p, f.name); if (f.isDirectory()) walk(n); else if (f.name.endsWith('.jsonl')) logs.push(n); } })(root);
     const text = logs.map(p => fs.readFileSync(p, 'utf8')).join('\n');
-    for (const secret of [token, 'team/sample', 'Authorization', 'feature/sign-in', 'Rocket-arm64.zip', 'followups', 'Workflow dispatch and draft publishing']) assert(!text.includes(secret), 'private log payload ' + secret);
+    for (const secret of [token, 'team/sample', 'Authorization', 'feature/sign-in', 'Rocket-arm64.zip', 'followups', 'Workflow dispatch and draft publishing', 'Draft publishing by']) assert(!text.includes(secret), 'private log payload ' + secret);
     for (const name of ['hosting-ci-runs', 'hosting-ci-run']) assert(text.includes(`"operation":"${name}"`), 'diagnostics name ' + name);
     pass('Diagnostics name the reads and hold no token, repository path or branch');
     report.requests = requests.length; report.rerun_posts = rerunPosts; report.list_reads = lists().length;

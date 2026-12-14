@@ -30,6 +30,12 @@ keep detailed test evidence in `VALIDATION.md`.
   supply workflow inputs. The new **Releases** page lets you create drafts,
   upload files with SHA-256 verification and review the tag, commit, notes and
   assets before publishing. The same four operations are available in `rocket-cli`.
+- **Releases** now works like Actions: each release shows its state, files,
+  downloads and date; a draft's card starts with publishing and whether it
+  becomes the latest release; files show their SHA-256 and upload in their own
+  row; notes are formatted. **New draft** opens beside the list with a branch
+  menu and **Generate from changes**. Every review, **Run workflow**'s too,
+  opens in Rocket's review dialog and shows how long it stays valid.
 - All eleven interface languages are now supported. Translations now cover the
   Setup Guide, repository management, Git dialogs and results, command palette,
   shortcuts and settings. Language names in Preferences no longer carry a

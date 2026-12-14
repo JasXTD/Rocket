@@ -27,6 +27,8 @@ mod issue_text_tests;
 mod explore_search_tests;
 #[path = "forge/forgejo.rs"]
 mod forgejo_tests;
+#[path = "forge/github_releases.rs"]
+mod github_releases_tests;
 use common::{Fixture, isolated};
 use rocket_git::*;
 use std::{

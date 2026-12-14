@@ -269,7 +269,7 @@ fn clock(seconds: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     rocket_git::local_time(now + seconds * 1000).map_or_else(String::new, |t| format!("{:02}:{:02}", t.hour, t.minute))
 }
-fn now_seconds() -> u64 {
+pub(crate) fn now_seconds() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 pub(crate) fn failure_text(e: &rocket_git::Error) -> String {
@@ -566,6 +566,7 @@ pub(crate) fn view(ui: &mut Ui, tab: &mut Tab, intents: &mut Vec<Intent>, widget
         tab.actions.refresh();
     }
     if !ready {
+        crate::delivery::workflow_review(ui, tab, widgets);
         reach_state(ui, &reach, intents, widgets);
         return;
     }
@@ -698,7 +699,7 @@ pub(crate) fn view(ui: &mut Ui, tab: &mut Tab, intents: &mut Vec<Intent>, widget
 }
 
 /// A button with the external-link mark after its words. Returns whether it was clicked.
-fn external_button(ui: &mut Ui, label: &str, widgets: &mut HashMap<String, UiControl>, id: &str) -> bool {
+pub(crate) fn external_button(ui: &mut Ui, label: &str, widgets: &mut HashMap<String, UiControl>, id: &str) -> bool {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(13.0), TEXT());
     let size = vec2(galley.size().x + 38.0, CONTROL);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -823,6 +824,11 @@ fn reach_state(ui: &mut Ui, reach: &Reach, intents: &mut Vec<Intent>, widgets: &
 /// The page with no runs to show: an icon tile, a title, a sentence, its button and the
 /// guide link, centred in the rest of the page as Agents' empty state is, with no card.
 fn empty_state(ui: &mut Ui, image: Icon, title: &str, text: &str, widgets: &mut HashMap<String, UiControl>, buttons: impl FnOnce(&mut Ui, &mut HashMap<String, UiControl>)) {
+    guided_state(ui, image, title, text, (crate::i18n::tr("How CI checks work"), "actions-guide"), widgets, buttons);
+}
+
+/// [`empty_state`] for any page: `guide` is the link's words and its control's name.
+pub(crate) fn guided_state(ui: &mut Ui, image: Icon, title: &str, text: &str, guide: (&str, &str), widgets: &mut HashMap<String, UiControl>, buttons: impl FnOnce(&mut Ui, &mut HashMap<String, UiControl>)) {
     let area = ui.available_rect_before_wrap();
     let clip = ui.clip_rect();
     // Under the lines: the button, then the link, a frameless button but still a control tall.
@@ -831,11 +837,11 @@ fn empty_state(ui: &mut Ui, image: Icon, title: &str, text: &str, widgets: &mut 
         buttons(ui, widgets);
         ui.add_space(8.0);
         let link = ui.add(
-            Button::new(RichText::new(crate::i18n::tr("How CI checks work")).size(12.5).color(ACCENT_TEXT()))
+            Button::new(RichText::new(guide.0).size(12.5).color(ACCENT_TEXT()))
                 .frame(false)
                 .min_size(vec2(0.0, 22.0)),
         );
-        control(widgets, "actions-guide", &link, clip);
+        control(widgets, guide.1, &link, clip);
         if link.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             crate::guide::request(ui.ctx());
         }
@@ -845,6 +851,11 @@ fn empty_state(ui: &mut Ui, image: Icon, title: &str, text: &str, widgets: &mut 
 
 /// The first read: rows that stand in for runs, and what is happening.
 fn skeleton(ui: &mut Ui) {
+    placeholder_rows(ui, crate::i18n::tr("Reading runs"));
+}
+
+/// Rows that stand in for a list while its first read runs, and `text` about it.
+pub(crate) fn placeholder_rows(ui: &mut Ui, text: &str) {
     let area = ui.available_rect_before_wrap();
     let rect = Rect::from_min_size(pos2(area.left() + 24.0, area.top() + 4.0), vec2((area.width() - 48.0).clamp(200.0, 640.0), 300.0_f32.min(area.height() - 8.0).max(120.0)));
     ui.painter().rect(rect, 8.0, VIEW_BG(), Stroke::new(1.0, CARD_STROKE()), StrokeKind::Inside);
@@ -861,7 +872,7 @@ fn skeleton(ui: &mut Ui) {
     let line = pos2(rect.left() + 14.0, rect.bottom() - 20.0);
     let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(line - vec2(0.0, 10.0), vec2(rect.width() - 28.0, 22.0))).layout(Layout::left_to_right(Align::Center)));
     child.spinner();
-    child.label(RichText::new(crate::i18n::tr("Reading runs")).size(12.0).color(HINT()));
+    child.label(RichText::new(text).size(12.0).color(HINT()));
     ui.ctx().request_repaint_after(Duration::from_millis(120));
     ui.allocate_rect(rect, Sense::hover());
 }
@@ -1039,7 +1050,7 @@ fn run_name(run: &ForgeCiRun) -> String {
     }
 }
 /// A branch name in a small rounded chip. Returns its width.
-fn branch_chip(painter: &Painter, left: Pos2, name: &str, max: f32) -> f32 {
+pub(crate) fn branch_chip(painter: &Painter, left: Pos2, name: &str, max: f32) -> f32 {
     let mut job = text::LayoutJob::simple_singleline(name.to_owned(), FontId::proportional(11.5), BLUE());
     job.wrap = text::TextWrapping::truncate_at_width((max - 14.0).max(20.0));
     let galley = painter.layout_job(job);
