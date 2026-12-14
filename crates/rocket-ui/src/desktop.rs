@@ -1,5 +1,6 @@
 //! Bounded desktop handoffs; targets are arguments, never shell programs.
 use crate::app::Rocket;
+use eframe::egui::{Context, OutputCommand};
 use rocket_git::{CancellationToken, Error, ReadTask, Result};
 use std::{path::Path, process::{Command, Stdio}, time::{Duration, Instant}};
 
@@ -18,8 +19,17 @@ fn opener() -> Result<Command> {
     { Err(Error::InvalidInput(crate::i18n::tr("Desktop opening is unavailable on this platform").into())) }
 }
 
+fn desktop_url(url: &str) -> bool {
+    rocket_git::https_url(url)
+        || (cfg!(windows) && url == "ms-windows-store://downloadsandupdates")
+        || url.strip_prefix("http://127.0.0.1:").is_some_and(|rest| {
+            rest.split(['/', '?', '#']).next().is_some_and(|p| p.parse::<u16>().is_ok_and(|port| port != 0))
+                && rocket_git::https_url(&format!("https://127.0.0.1:{rest}"))
+        })
+}
+
 pub(crate) fn browser_command(url: &str) -> Result<Command> {
-    if !rocket_git::https_url(url) { return Err(Error::InvalidInput(crate::i18n::tr("Rocket opens only plain HTTPS links").into())); }
+    if !desktop_url(url) { return Err(Error::InvalidInput(crate::i18n::tr("Rocket opens only plain HTTPS links").into())); }
     let mut command = opener()?;
     command.arg(url);
     Ok(command)
@@ -77,6 +87,30 @@ fn run(mut command: Command, cancel: CancellationToken) -> Result<()> {
 }
 
 impl Rocket {
+    /// eframe is built without its links feature. Consume requests once, using
+    /// the same bounded desktop worker as issue links. MCP never touches the
+    /// host clipboard, including indirect copy buttons outside the Edit menu.
+    pub(crate) fn platform_commands(&mut self, ctx: &Context) {
+        let mut urls = Vec::new();
+        let allow_desktop = self.host_desktop_allowed();
+        ctx.output_mut(|output| output.commands.retain(|command| match command {
+            OutputCommand::OpenUrl(link) => {
+                urls.push(link.url.clone());
+                false
+            }
+            OutputCommand::CopyText(_) | OutputCommand::CopyImage(_)
+            | OutputCommand::TextSelectionSettled(_) => allow_desktop,
+        }));
+        for url in urls {
+            if !desktop_url(&url) {
+                self.notice = Some(crate::i18n::tr("Rocket opens only plain HTTPS links.").into());
+            } else if let Some(log) = &mut self.opened_urls {
+                log.push(url);
+            } else if allow_desktop {
+                self.launch_desktop(move || browser_command(&url), "issue-link-open");
+            }
+        }
+    }
     pub(crate) fn launch_desktop(&mut self, command: impl FnOnce() -> Result<Command> + Send + 'static, operation: &'static str) {
         let result = (|| {
             if self.quitting { return Err(Error::Cancelled); }
@@ -106,7 +140,8 @@ mod tests {
     use super::*;
     #[test]
     fn desktop_urls_are_https_arguments_not_shell_commands() {
-        for value in ["file:///tmp/a", "-aCalculator", "https://host/a b", "https://user:pass@host/a"] {
+        for value in ["file:///tmp/a", "-aCalculator", "https://host/a b", "https://user:pass@host/a",
+            "http://127.0.0.1:80@evil.invalid/", "http://127.0.0.1:65536/", "ms-windows-store://other"] {
             assert!(browser_command(value).is_err(), "{value}");
         }
         let url = "https://example.invalid/repo/commit/a?x=1&y=2";
@@ -117,6 +152,22 @@ mod tests {
         #[cfg(target_os = "linux")]
         assert_eq!(command.get_program(), "/usr/bin/xdg-open");
         assert!(folder_command(Path::new("-a")).is_err());
+    }
+    #[test]
+    fn egui_links_reach_the_desktop_handoff_once_and_mcp_cannot_copy() {
+        let f = crate::test_common::Fixture::new();
+        let ctx = Context::default();
+        let scope = rocket_git::TransportScope::new(&f.root, vec![]).unwrap();
+        let mut app = Rocket::with_storage_scoped(&ctx, vec![], f.root.join("logs"), f.root.join("state"), Some(scope));
+        app.opened_urls = Some(vec![]);
+        let url = "https://example.invalid/repo";
+        ctx.open_url(eframe::egui::OpenUrl::new_tab(url));
+        ctx.open_url(eframe::egui::OpenUrl::new_tab("file:///unsafe"));
+        ctx.copy_text("private".into());
+        app.platform_commands(&ctx);
+        app.platform_commands(&ctx);
+        assert_eq!(app.opened_urls.unwrap(), [url]);
+        assert!(ctx.output(|out| out.commands.is_empty()));
     }
     #[test]
     fn desktop_precancel_does_not_spawn_and_missing_opener_reports_failure() {

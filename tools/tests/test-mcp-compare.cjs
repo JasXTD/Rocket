@@ -72,7 +72,8 @@ async function run(){try{
  cp.execFileSync(exe,['--init-http',profile,root],{env,windowsHide:true});
  const listener=net.createServer();await new Promise(r=>listener.listen(0,'127.0.0.1',r));const port=listener.address().port;await new Promise(r=>listener.close(r));
  fs.writeFileSync(path.join(profile,'settings'),'ROCKET-MCP-1\n'+port+'\n'+root+'\n');report.endpoint='http://127.0.0.1:'+port+'/mcp';
- const log=fs.openSync(path.join(root,'service.log'),'w');service=cp.spawn(exe,['--http-profile',profile],{env,windowsHide:true,stdio:['ignore','ignore',log]});fs.closeSync(log);client=new RocketHttpClient(profile);
+ const helper=path.join(root,'diff fixture 文.exe');fs.copyFileSync(path.resolve('target/release/examples/external_tool_fixture.exe'),helper);
+ const log=fs.openSync(path.join(root,'service.log'),'w');service=cp.spawn(exe,['--http-profile',profile],{env:{...env,ROCKET_MCP_FIXTURE_PROGRAMS:helper},windowsHide:true,stdio:['ignore','ignore',log]});fs.closeSync(log);client=new RocketHttpClient(profile);
  for(let n=0;;n++){try{assert.equal((await client.raw('GET','/health')).status,200);break}catch(e){if(n===100)throw e;await delay(100)}}
  report.version=(await client.initialize()).serverInfo.version;
  const f=prepared(),unchanged=preserved(f);await open(f);await compare('review-base',feature);
@@ -84,7 +85,6 @@ async function run(){try{
  await select('literal [x].txt');assert.equal(tab().patch_files.length,1);assert.equal(tab().patch_added,1);assert.equal(tab().patch_removed,1);await type('diff-search','after');await until(()=>!tab().diff_tools.searching&&tab().diff_tools.matches===1,'Diff search results');
  assert.deepEqual(preserved(f),unchanged);passed('Tag/branch comparison, Unicode rename paths, old-name filter, literal pathspecs, text diff/search and untouched local changes');
 
- const helper=path.join(root,'diff fixture 文.exe');fs.copyFileSync(path.resolve('target/release/examples/external_tool_fixture.exe'),helper);
  await click('diff-tools-menu');await click('diff-external');await click('tools-edit-profiles');await revealTool('tools-executable');await type('tools-executable',helper);await revealTool('tools-arguments');await type('tools-arguments','diff\n{left}\n{right}');await revealTool('tools-save-settings');await click('tools-save-settings');await click('dialog-submit');await revealTool('tools-start');await click('tools-start');await until(s=>!s.external_tools.running&&!s.input_pending,'External diff complete');assert.equal(state.external_tools.success,true,state.external_tools.error);
  assert.equal(fs.readFileSync(path.join(state.external_tools.workspace,'observed-left'),'utf8'),'before\n');assert.equal(fs.readFileSync(path.join(state.external_tools.workspace,'observed-right'),'utf8'),'after\n');assert.deepEqual(preserved(f),unchanged);await revealTool('tools-dismiss');await click('tools-dismiss');passed('External diff receives the pinned committed versions as read-only copies, not local edits');
 

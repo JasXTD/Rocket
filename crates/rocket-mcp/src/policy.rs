@@ -27,6 +27,16 @@ fn redirected(meta: &std::fs::Metadata) -> bool {
 #[derive(Clone)]
 pub struct Policy {
     pub root: PathBuf,
+    // Only the operator can select helpers, before accepting any MCP input.
+    // Cloned policies keep the same file and parent locks until service exit.
+    #[cfg(windows)]
+    programs: Vec<std::sync::Arc<FixtureProgram>>,
+}
+#[cfg(windows)]
+struct FixtureProgram {
+    path: PathBuf,
+    canonical: PathBuf,
+    _locks: Vec<std::fs::File>,
 }
 impl Policy {
     /// Local operator opt-in for one real, read-only Codex smoke prompt. MCP
@@ -202,18 +212,57 @@ impl Policy {
         }
         Ok(())
     }
-    /// Development control must not become a launcher for unrelated installed programs.
-    pub fn external_executable(&self, path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    pub fn pin_fixture_program(&mut self, path: &Path) -> Result<(), String> {
+        use std::os::windows::fs::OpenOptionsExt;
         self.patch_file(path).map_err(|_| {
             "External tool executables must stay inside the configured fixture root".to_owned()
         })?;
-        if !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        let error = "Choose an existing, unredirected fixture .exe before starting MCP";
+        let canonical = path.canonicalize().map_err(|_| error)?;
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+            || !canonical.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+            || path.components().any(|c| matches!(c, std::path::Component::ParentDir))
         {
-            return Err("External tool tests require a fixture .exe".into());
+            return Err(error.into());
         }
-        Ok(())
+        let mut locks = Vec::new();
+        for part in path.ancestors() {
+            let program = part == path;
+            // OPEN_REPARSE_POINT and BACKUP_SEMANTICS. Keep directories
+            // usable but immovable. Deny writes and deletion of the program.
+            let lock = std::fs::OpenOptions::new().read(true)
+                .custom_flags(0x0020_0000 | 0x0200_0000)
+                .share_mode(if program { 1 } else { 1 | 2 })
+                .open(part).map_err(|_| error)?;
+            let meta = lock.metadata().map_err(|_| error)?;
+            if redirected(&meta) || (if program { !meta.is_file() } else { !meta.is_dir() }) {
+                return Err(error.into());
+            }
+            locks.push(lock);
+            if part.canonicalize().map_err(|_| error)? == self.root {
+                if path.canonicalize().map_err(|_| error)? != canonical {
+                    return Err(error.into());
+                }
+                self.programs.push(std::sync::Arc::new(FixtureProgram {
+                    path: path.to_owned(), canonical, _locks: locks,
+                }));
+                return Ok(());
+            }
+        }
+        Err(error.into())
+    }
+    /// Neither a patch, a saved preference nor a file in the fixture grants launch permission.
+    pub fn external_executable(&self, path: &Path) -> Result<(), String> {
+        #[cfg(windows)]
+        if self.programs.iter().any(|p| (path == p.path || path == p.canonical)
+            && path.canonicalize().is_ok_and(|actual| actual == p.canonical))
+        {
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        let _ = path;
+        Err("MCP can only launch a fixture root helper pinned by the operator at startup".into())
     }
     pub fn patch_file(&self, path: &Path) -> Result<(), String> {
         let error =
@@ -345,7 +394,11 @@ impl Policy {
         if !root.is_dir() {
             return Err("Test root must be a directory".into());
         }
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            #[cfg(windows)]
+            programs: Vec::new(),
+        })
     }
     /// Permit recovery controls only for a detached rebase of the marked fixture branch.
     pub fn rebase_branch(&self, path: &Path, expected: &str) -> bool {
@@ -759,6 +812,35 @@ fn prune_marker_object(text: &str, branch: &str, source: &str) -> Option<rocket_
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_writable_fixture_cannot_authorize_its_own_programs() {
+        let dir = std::env::temp_dir().join(format!("rocket-pins-{}-{}", std::process::id(),
+            rocket_mcp_control::ephemeral_token().unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        let approved = dir.join("helper.exe");
+        let other = dir.join("other.exe");
+        std::fs::write(&approved, b"test data only").unwrap();
+        let policy = Policy::new(&dir).unwrap();
+        assert!(policy.external_executable(&approved).is_err());
+        #[cfg(windows)]
+        let policy = {
+            let mut policy = policy;
+            assert!(policy.pin_fixture_program(&other).is_err());
+            policy.pin_fixture_program(&approved).unwrap();
+            let retained = policy.clone();
+            drop(policy);
+            retained.external_executable(&approved).unwrap();
+            assert!(std::fs::write(&approved, b"replacement").is_err());
+            assert!(std::fs::rename(&approved, &other).is_err());
+            retained
+        };
+        std::fs::write(&other, b"test data only").unwrap();
+        assert!(policy.external_executable(&other).is_err());
+        drop(policy);
+        std::fs::remove_file(approved).unwrap();
+        std::fs::remove_file(other).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
     #[test]
     fn agent_codex_probe_requires_local_consent_exact_program_and_readonly_arguments() {
         let root=std::env::temp_dir().join(format!("rocket-agent-policy-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));

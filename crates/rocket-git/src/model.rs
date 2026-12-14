@@ -24,6 +24,13 @@ impl std::fmt::Display for ObjectId {
     }
 }
 
+/// A linked worktree's .git file can also be reached by its NTFS short name.
+pub(crate) fn git_metadata_name(part: &[u8]) -> bool {
+    part.eq_ignore_ascii_case(b".git")
+        || (part.len() > 4 && part[..4].eq_ignore_ascii_case(b"git~")
+            && part[4..].iter().all(u8::is_ascii_digit))
+}
+
 /// A literal path relative to the repository root. Never use display text as an argument.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RepoPath(Vec<u8>);

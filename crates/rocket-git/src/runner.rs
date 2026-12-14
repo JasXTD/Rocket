@@ -73,6 +73,7 @@ impl Default for CommandLimits {
 }
 
 pub(crate) mod http_safety;
+mod filters;
 mod privilege;
 
 /// Receives a streamed read's standard output as it arrives. Returning false
@@ -616,7 +617,10 @@ impl Runner {
                     "gc.auto=0",
                     "-c",
                     "maintenance.auto=false",
+                    "-c",
+                    "log.showSignature=false",
                 ]);
+            self.protect_filters(&mut command, cwd, args, cancel, writing)?;
             // Writes use Git's normal locking. A cancelled write is reconciled separately;
             // optional read locks must not accidentally become a process-wide policy.
             if !writing {

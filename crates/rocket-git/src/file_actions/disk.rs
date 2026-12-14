@@ -64,7 +64,7 @@ fn identical_bytes_can_restore_either_executable_mode_and_keep_the_original() {
 }
 pub(super) fn validate_path(path: &RepoPath) -> Result<()> {
     for part in path.as_bytes().split(|b| *b == b'/') {
-        if part.eq_ignore_ascii_case(b".git") || part.ends_with(b".") || part.ends_with(b" ") {
+        if crate::model::git_metadata_name(part) || part.ends_with(b".") || part.ends_with(b" ") {
             return fail(FileEditFailure::Unsupported);
         }
         #[cfg(windows)]
@@ -84,6 +84,13 @@ pub(super) fn validate_path(path: &RepoPath) -> Result<()> {
         }
     }
     Ok(())
+}
+#[test]
+fn metadata_and_short_names_are_never_file_edit_targets() {
+    for path in [".Git", "Git~1", "git~2/config", "sub/GIT~10", "GIT~1."] {
+        assert!(validate_path(&RepoPath::new(path.as_bytes()).unwrap()).is_err(), "{path}");
+    }
+    validate_path(&RepoPath::new(b"gitignore".to_vec()).unwrap()).unwrap();
 }
 fn open(root: &Path, path: &Path) -> Result<Option<File>> {
     let mut options = OpenOptions::new();

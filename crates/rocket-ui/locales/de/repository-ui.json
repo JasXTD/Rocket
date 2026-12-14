@@ -1,4 +1,5 @@
 {
+  "Scan skipped a Git directory inside another working tree.": "Die Suche hat ein Git-Verzeichnis in einem anderen Arbeitsbaum übersprungen.",
   "detached at {id}": "losgelöst bei {id}",
   "Enter a full folder path, such as C:\\Projects\\app.": "Geben Sie einen vollständigen Ordnerpfad ein, z. B. C:\\Projects\\app.",
   "Enter an absolute folder path, such as /Users/name/Projects/app.": "Geben Sie einen absoluten Ordnerpfad ein, z. B. /Users/name/Projects/app.",

@@ -1,4 +1,5 @@
 {
+  "Address hidden": "地址已隐藏",
   "Add a remote before reviewing an atomic push.": "请先添加远程仓库，再检查原子推送。",
   "Review cancelled. No push started.": "检查已取消。尚未开始推送。",
   "Review every selected branch, then publish one atomic transaction.": "检查每个选中的分支，然后以单个原子事务发布。",

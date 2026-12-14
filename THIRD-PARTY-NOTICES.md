@@ -5908,7 +5908,7 @@ DEALINGS IN THE SOFTWARE.
 ########################################################################
 Kind: crate
 Name: pin-project-lite
-Version: 0.2.17
+Version: 0.2.19
 License: Apache-2.0 OR MIT
 Platforms: Windows, Linux, macOS
 Source: https://github.com/taiki-e/pin-project-lite
@@ -7084,7 +7084,7 @@ Apache License
 ########################################################################
 Kind: crate
 Name: serde_core
-Version: 1.0.229
+Version: 1.0.228
 License: MIT OR Apache-2.0
 Platforms: Windows, Linux, macOS
 Source: https://github.com/serde-rs/serde

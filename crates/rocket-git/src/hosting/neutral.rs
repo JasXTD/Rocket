@@ -50,7 +50,10 @@ impl NeutralDirectory {
 }
 
 pub(crate) fn neutral_directory() -> Result<NeutralDirectory> {
-    let root = std::env::temp_dir();
+    neutral_directory_in(&std::env::temp_dir())
+}
+
+pub(crate) fn neutral_directory_in(root: &Path) -> Result<NeutralDirectory> {
     for _ in 0..8 {
         let mut bytes = [0u8; 16];
         random(&mut bytes).map_err(|e| Error::io("generate private request folder name", e))?;

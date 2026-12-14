@@ -10,4 +10,6 @@ description = "Local Rocket MCP configuration and service control"
 [lints]
 workspace = true
 
-# OS randomness, files, process control and loopback HTTP use the platform/std only.
+[dependencies]
+# Reuse the existing platform SHA-256 implementation for the server proof.
+rocket-git = { path = "../rocket-git" }

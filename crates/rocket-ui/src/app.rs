@@ -916,14 +916,15 @@ pub struct Rocket {
 impl Rocket {
     pub fn new(ctx: &Context, paths: Vec<PathBuf>) -> std::io::Result<Self> {
         #[cfg(windows)]
-        let log_path = rocket_git::windows_package::data_directory()?
-            .unwrap_or_else(|| {
-                std::env::var_os("LOCALAPPDATA")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(std::env::temp_dir)
-                    .join("Rocket")
-            })
-            .join("logs");
+        let log_path = match rocket_git::windows_package::data_directory()? {
+            Some(path) => path,
+            None => std::env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound,
+                    "Rocket needs an absolute LOCALAPPDATA folder for private storage."))?
+                .join("Rocket"),
+        }.join("logs");
         #[cfg(not(windows))]
         let log_path = rocket_git::local_storage::directory()?.join("logs");
         let state_path = log_path.parent().expect("Rocket directory").join("state");
@@ -1704,7 +1705,7 @@ impl Rocket {
             (
                 values
                     .first()
-                    .and_then(|v| String::from_utf8(v.clone()).ok())
+                    .and_then(|v| crate::small_dialogs::editable_address(v))
                     .unwrap_or_default(),
                 *direction == RemoteUrlKind::Push && values.is_empty(),
             )
@@ -1871,6 +1872,7 @@ impl Rocket {
             Intent::ShowFolder(path) => self.show_folder(&path),
             Intent::OpenIssueLink(url) => self.open_issue_link(&url),
             Intent::ImportPatch(source) => self.import_patch(source),
+            Intent::PastePatch if !self.host_desktop_allowed() => {}
             Intent::PastePatch => {
                 // The text arrives as a paste event in a later frame. A focused text
                 // field or terminal would take it too, so focus is released first.
@@ -2325,6 +2327,9 @@ impl Rocket {
     /// checking it again. The isolated MCP host and tests record it instead.
     pub(crate) fn open_issue_link(&mut self, url: &str) {
         self.open_reviewed_url(url, "issue-link-open");
+    }
+    pub(crate) fn host_desktop_allowed(&self) -> bool {
+        self.transport_scope.is_none()
     }
     pub(crate) fn open_reviewed_url(&mut self, url: &str, operation: &'static str) {
         if !rocket_git::https_url(url) {
@@ -3482,6 +3487,7 @@ impl eframe::App for Rocket {
                 self.open_review_for(index, request);
             }
         self.review_windows(&ctx);
+        self.platform_commands(&ctx);
         // Capture this frame's edits before shutdown or an idle frame. I/O stays
         // on workers; unchanged strings are not cloned or serialized each frame.
         self.poll_state(&ctx);

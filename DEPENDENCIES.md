@@ -1,5 +1,14 @@
 # Dependency review
 
+## Yanked versions — 2026-12-15
+
+The workspace, macOS Lua prototype and vendored epaint locks now use the
+non-yanked serde family 1.0.228 and pin-project-lite 0.2.19 where applicable.
+The prototype also resolves syn 2.0.119 for serde_derive alongside syn 3.
+The release check verifies each registry checksum and yank flag against
+the official index independently of the selected RustSec snapshot. See
+[release tooling](tools/README.md) for the command.
+
 ## JSON and macOS Lua security patches — 2026-12-07
 
 With the user's approval, Rocket pins serde_json 1.0.157 in all three lockfiles.

@@ -1,4 +1,5 @@
 {
+  "Paste blocked. Use one line without control characters, or a program that supports bracketed paste.": "Вставлення заблоковано. Використовуйте один рядок без керівних символів або програму з підтримкою режиму bracketed paste.",
   "$SHELL doesn't name a shell. Choose another shell.": "$SHELL не задає оболонку. Виберіть іншу оболонку.",
   "$SHELL doesn't name an installed shell": "$SHELL не вказує на встановлену оболонку",
   "$SHELL isn't set": "$SHELL не задано",

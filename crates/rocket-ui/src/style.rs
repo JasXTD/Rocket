@@ -1089,6 +1089,10 @@ pub fn clipped_text(ui: &Ui, rect: Rect, text: &str, size: f32, color: Color32) 
         );
 }
 
+pub(crate) fn review_label(bytes: &[u8]) -> String {
+    rocket_git::custom_command_display(&display(bytes))
+}
+
 pub fn display(bytes: &[u8]) -> String {
     const LIMIT: usize = 16 * 1024;
     let mut text = String::from_utf8_lossy(crate::text::prefix(bytes, LIMIT)).into_owned();

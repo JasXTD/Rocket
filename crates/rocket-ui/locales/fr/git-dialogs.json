@@ -1,4 +1,5 @@
 {
+  "Address hidden": "Adresse masquée",
   "Add a remote before reviewing an atomic push.": "Ajoutez un dépôt distant avant de vérifier la poussée atomique.",
   "Review cancelled. No push started.": "Vérification annulée. Aucune poussée lancée.",
   "Review every selected branch, then publish one atomic transaction.": "Vérifiez les branches choisies, puis publiez-les en une transaction atomique.",

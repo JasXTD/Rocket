@@ -68,7 +68,7 @@ fn dialog_header(dialog: &Dialog) -> (Icon, String, String) {
         DialogKind::EditRemote(remote, _) => (
             Icon::Remote,
             tr("Edit remote URL"),
-            display(&remote.name),
+            review_label(&remote.name),
         ),
         DialogKind::Fetch => (
             Icon::Fetch,
@@ -189,18 +189,18 @@ fn dialog_header(dialog: &Dialog) -> (Icon, String, String) {
     let (title, subtitle) = match &dialog.kind {
         DialogKind::Confirm(Action::DropStash(entry), _) => (
             trf!("Drop {stash}?", stash = format!("stash@{{{}}}", entry.index)),
-            display(&entry.subject),
+            review_label(&entry.subject),
         ),
         DialogKind::Confirm(Action::ApplyStash { entry, .. }, _) => (
             trf!("Apply {stash}?", stash = format!("stash@{{{}}}", entry.index)),
-            display(&entry.subject),
+            review_label(&entry.subject),
         ),
         DialogKind::Confirm(Action::DeleteBranch(name), _) => (
-            trf!("Delete {branch}?", branch = display(name)),
+            trf!("Delete {branch}?", branch = review_label(name)),
             tr("Local branch only. Branches on remotes stay.").into(),
         ),
         DialogKind::Confirm(Action::RemoveRemote(remote), _) => (
-            trf!("Remove remote {remote}?", remote = display(&remote.name)),
+            trf!("Remove remote {remote}?", remote = review_label(&remote.name)),
             tr("Its address and remote branches leave this repository.").into(),
         ),
         DialogKind::Quit => (tr("Exit Rocket?").into(), tr("Commit drafts and settings are saved first.").into()),
@@ -847,13 +847,14 @@ impl Rocket {
     /// Last Commit, which only ever undoes a commit.
     fn edit_menu(&mut self, ui: &mut Ui, intents: &mut Vec<Intent>) {
         let target = self.edit_target;
+        let clipboard = self.host_desktop_allowed();
         let selected = target.and_then(|t| t.selection).is_some_and(|range| !range.is_empty());
         for (key, label, shortcut, command, enabled) in [
             ("edit-undo", tr("Undo"), "Ctrl+Z", TextCommand::Undo, target.is_some()),
             ("edit-redo", tr("Redo"), "Ctrl+Y", TextCommand::Redo, target.is_some()),
-            ("edit-cut", tr("Cut"), "Ctrl+X", TextCommand::Cut, selected),
-            ("edit-copy", tr("Copy"), "Ctrl+C", TextCommand::Copy, selected),
-            ("edit-paste", tr("Paste"), "Ctrl+V", TextCommand::Paste, target.is_some()),
+            ("edit-cut", tr("Cut"), "Ctrl+X", TextCommand::Cut, clipboard && selected),
+            ("edit-copy", tr("Copy"), "Ctrl+C", TextCommand::Copy, clipboard && selected),
+            ("edit-paste", tr("Paste"), "Ctrl+V", TextCommand::Paste, clipboard && target.is_some()),
             ("edit-select-all", tr("Select All"), "Ctrl+A", TextCommand::SelectAll, target.is_some()),
         ] {
             if command == TextCommand::Cut {
@@ -993,6 +994,7 @@ impl Rocket {
         let picks = self.tab().map_or_else(Vec::new, |t| t.commit_targets(Operation::CherryPick));
         let reverts = self.tab().map_or_else(Vec::new, |t| t.commit_targets(Operation::Revert));
         let [fetch, pull, push] = [Shortcut::Fetch, Shortcut::Pull, Shortcut::Push].map(|a| self.keybindings.bindings.label(a));
+        let clipboard = self.host_desktop_allowed();
         let commands = &self.commands;
         let widgets = &mut self.frame_widgets;
         let body = menu_body(ui, |ui| {
@@ -1099,7 +1101,7 @@ impl Rocket {
                     if keyed_item(ui, widgets, "repository-series-import", tr("Import Commit Series…"), "", writable && !busy) {
                         intents.push(Intent::Dialog(DialogKind::MailImport(rocket_git::MailImportAction::Start)));
                     }
-                    if keyed_item(ui, widgets, "repository-patch-clipboard", tr("Apply Patch from Clipboard…"), "Ctrl+V", opened && !busy) {
+                    if keyed_item(ui, widgets, "repository-patch-clipboard", tr("Apply Patch from Clipboard…"), "Ctrl+V", opened && !busy && clipboard) {
                         intents.push(Intent::PastePatch);
                     }
                     ui.separator();
@@ -2300,6 +2302,34 @@ mod tests {
                     assert!(app.frame_widgets.contains_key(id), "the open Window menu has {id}");
                 }
                 assert!(!app.frame_widgets.contains_key("menu-mcp"), "Window has no MCP Server Settings");
+            },
+        );
+    }
+
+    #[test]
+    fn review_headers_escape_invisible_names_and_hide_credentials() {
+        common::isolated(
+            "ROCKET_MENUS_UI_CASE",
+            "menus::tests::review_headers_escape_invisible_names_and_hide_credentials",
+            || {
+                let fixture = common::Fixture::new();
+                let ctx = Context::default();
+                let mut app = Rocket::with_log_directory(&ctx, vec![], fixture.root.join("logs"));
+                let name = "ab\u{202e}cd".as_bytes().to_vec();
+                let remote = rocket_git::Remote {
+                    name: name.clone(),
+                    urls: vec![b"https://user:secret@example.invalid/repo".to_vec()],
+                    push_urls: vec![],
+                    fetch_refspecs: vec![],
+                };
+                app.show_dialog(DialogKind::EditRemote(remote.clone(), rocket_git::RemoteUrlKind::Fetch));
+                assert!(app.dialog.as_ref().unwrap().first.is_empty());
+                for action in [Action::DeleteBranch(name), Action::RemoveRemote(remote)] {
+                    app.dialog = None;
+                    app.show_dialog(DialogKind::Confirm(action, String::new()));
+                    let (_, title, _) = super::dialog_header(app.dialog.as_ref().unwrap());
+                    assert!(title.contains(r"ab\u{202e}cd"), "{title}");
+                }
             },
         );
     }

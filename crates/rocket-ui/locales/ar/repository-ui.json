@@ -1,4 +1,5 @@
 {
+  "Scan skipped a Git directory inside another working tree.": "تخطى الفحص مجلد Git داخل شجرة عمل أخرى.",
   "detached at {id}": "HEAD منفصل عند {id}",
   "Enter a full folder path, such as C:\\Projects\\app.": "أدخل مسار مجلد كاملًا، مثل C:\\Projects\\app.",
   "Enter an absolute folder path, such as /Users/name/Projects/app.": "أدخل مسار مجلد مطلقًا، مثل /Users/name/Projects/app.",

@@ -62,6 +62,16 @@ fn run() -> Result<(), String> {
     };
     let root = config.as_ref().map_or(&directory, |c| &c.root);
     let policy = Policy::new(root)?;
+    #[cfg(windows)]
+    let policy = {
+        let mut policy = policy;
+        if let Some(programs) = std::env::var_os("ROCKET_MCP_FIXTURE_PROGRAMS") {
+            for path in std::env::split_paths(&programs) {
+                policy.pin_fixture_program(&path)?;
+            }
+        }
+        policy
+    };
     // Test hosts keep crash metadata inside their explicit profile/fixture root.
     // A storage failure is visible in the native report viewer, without raw paths.
     let _ = rocket_git::crash_reports::install(Ok(directory.join("crashes")),rocket_git::crash_reports::Component::Mcp);

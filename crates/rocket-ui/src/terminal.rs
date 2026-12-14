@@ -58,6 +58,29 @@ pub struct TerminalPane {
 const FIRST_ROWS: usize = 7;
 /// The caption above a waiting first message.
 const FIRST_CAPTION: f32 = 20.0;
+// A terminal interprets control bytes, including a pasted end-of-bracket
+// escape sequence. Refuse the entire paste before queuing any of its bytes.
+fn safe_paste(screen: &Screen, text: &str) -> Option<Vec<u8>> {
+    if text.chars().any(|c| c.is_control()
+        && !(screen.bracketed_paste() && matches!(c, '\r' | '\n' | '\t')))
+    {
+        return None;
+    }
+    Some(screen.paste_input(text))
+}
+
+#[test]
+fn pasted_commands_need_brackets_and_cannot_supply_their_own() {
+    let mut screen = Screen::new(80, 24);
+    assert_eq!(safe_paste(&screen, "echo 文").unwrap(), "echo 文".as_bytes());
+    for text in ["a\nb", "a\r", "a\r\nb", "a\x03", "a\x1b[201~\rb"] {
+        assert!(safe_paste(&screen, text).is_none());
+    }
+    screen.feed(b"\x1b[?2004h");
+    assert_eq!(safe_paste(&screen, "a\nb").unwrap(), b"\x1b[200~a\nb\x1b[201~");
+    assert!(safe_paste(&screen, "\x1b[201~\n").is_none());
+}
+
 impl TerminalPane {
     pub(crate) fn new(session: Session, name: String, network: bool) -> Self {
         Self {
@@ -474,7 +497,14 @@ impl TerminalPane {
                     // On macOS this is Command+C, not the terminal's Ctrl+C.
                     // Ctrl+C arrives as a key event and is encoded below.
                     Event::Copy => {},
-                    Event::Text(text) | Event::Paste(text) => {
+                    Event::Paste(text) => {
+                        if let Some(bytes) = safe_paste(&self.screen, &text) {
+                            self.send(&bytes, "terminal_input_queued");
+                        } else {
+                            self.error = Some(crate::i18n::tr("Paste blocked. Use one line without control characters, or a program that supports bracketed paste.").into());
+                        }
+                    }
+                    Event::Text(text) => {
                         self.send(text.as_bytes(), "terminal_input_queued")
                     }
                     Event::Key {

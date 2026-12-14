@@ -20,6 +20,8 @@ mod neutral;
 mod urls;
 use json::Json;
 pub(crate) use neutral::{NeutralDirectory, neutral_directory};
+#[cfg(unix)]
+pub(crate) use neutral::neutral_directory_in;
 pub use urls::{GitHubRemote, github_web_url};
 
 /// Repositories per page (GitHub's maximum).

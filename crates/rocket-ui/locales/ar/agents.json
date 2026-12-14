@@ -1,4 +1,5 @@
 {
+  "Only start an agent on code you trust. A pull request can supply project settings such as .claude/settings.json or .mcp.json that run programs with your account's access.": "لا تشغّل الوكيل إلا على شيفرة تثق بها. قد يتضمن طلب السحب إعدادات للمشروع مثل ‎.claude/settings.json أو ‎.mcp.json تشغّل برامج بصلاحيات حسابك.",
   "Agent executable": "الملف التنفيذي للوكيل",
   "Agents": "الوكلاء",
   "Arguments · one per line, no shell expansion": "الوسائط · وسيط في كل سطر، دون توسعة بواسطة الصدفة",

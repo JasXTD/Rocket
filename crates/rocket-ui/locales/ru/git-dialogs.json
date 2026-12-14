@@ -1,4 +1,5 @@
 {
+  "Address hidden": "Адрес скрыт",
   "Add a remote before reviewing an atomic push.": "Перед проверкой атомарной отправки добавьте удалённый репозиторий.",
   "Review cancelled. No push started.": "Проверка отменена. Отправка не начата.",
   "Review every selected branch, then publish one atomic transaction.": "Проверьте выбранные ветки и опубликуйте их одной атомарной транзакцией.",

@@ -1,4 +1,5 @@
 {
+  "Paste blocked. Use one line without control characters, or a program that supports bracketed paste.": "貼り付けをブロックしました。制御文字を含まない 1 行のテキストか、ブラケットペーストに対応したプログラムを使用してください。",
   "$SHELL doesn't name a shell. Choose another shell.": "$SHELL にシェルが指定されていません。別のシェルを選んでください。",
   "$SHELL doesn't name an installed shell": "$SHELL がインストール済みのシェルを指していません",
   "$SHELL isn't set": "$SHELL は未設定です",

@@ -1,4 +1,5 @@
 {
+  "Paste blocked. Use one line without control characters, or a program that supports bracketed paste.": "붙여넣기가 차단되었습니다. 제어 문자가 없는 한 줄을 사용하거나 괄호로 묶은 붙여넣기를 지원하는 프로그램을 사용하세요.",
   "$SHELL doesn't name a shell. Choose another shell.": "$SHELL에 셸이 지정되지 않았습니다. 다른 셸을 선택하세요.",
   "$SHELL doesn't name an installed shell": "$SHELL이 설치된 셸을 가리키지 않습니다",
   "$SHELL isn't set": "$SHELL이 설정되지 않았습니다",

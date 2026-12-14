@@ -202,7 +202,9 @@ impl Rocket {
         .into_iter()
         .enumerate()
         {
-            let enabled = text_target.is_some_and(|t| {
+            let enabled = (self.host_desktop_allowed()
+                || !matches!(command, TextCommand::Cut | TextCommand::Copy | TextCommand::Paste))
+                && text_target.is_some_and(|t| {
                 !matches!(command, TextCommand::Cut | TextCommand::Copy)
                     || t.selection.is_some_and(|r| !r.is_empty())
             });

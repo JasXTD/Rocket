@@ -1,4 +1,5 @@
 {
+  "Paste blocked. Use one line without control characters, or a program that supports bracketed paste.": "Inklistringen blockerades. Använd en rad utan styrtecken eller ett program som stöder inklistring med avgränsare.",
   "$SHELL doesn't name a shell. Choose another shell.": "$SHELL anger inget skal. Välj ett annat skal.",
   "$SHELL doesn't name an installed shell": "$SHELL anger inget installerat skal",
   "$SHELL isn't set": "$SHELL är inte angivet",

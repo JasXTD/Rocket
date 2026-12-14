@@ -1,7 +1,8 @@
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),assert=require('node:assert/strict'),crypto=require('node:crypto');
 const {RocketMcpClient}=require('../mcp/mcp-client.cjs');
 const version=fs.readFileSync('Cargo.toml','utf8').match(/\[workspace\.package\][\s\S]*?version\s*=\s*"([^"]+)"/)[1];
-const root=path.resolve('work/mcp-fixtures/management-'+crypto.randomUUID().replaceAll('-',''));
+const fixtureRoot=path.resolve(process.env.ROCKET_TEST_FIXTURE_ROOT||'work/mcp-fixtures');
+const root=path.join(fixtureRoot,'management-'+crypto.randomUUID().replaceAll('-',''));
 const repo=path.join(root,'client'),bare1=path.join(root,'PRIVATE-upstream-one.git'),bare2=path.join(root,'PRIVATE-upstream-two.git'),branch='rocket-ui-test/management',name='fixture-control';
 fs.mkdirSync(repo,{recursive:true});fs.mkdirSync(path.join(root,'hooks'));fs.writeFileSync(path.join(root,'empty.config'),'');
 const env={...process.env};for(const key of Object.keys(env))if(/^(GIT_|SSH_)|_PROXY$/i.test(key))delete env[key];
@@ -25,7 +26,7 @@ fs.writeFileSync(path.join(repo,'.git/rocket-ui-fixture'),branch);
 fs.writeFileSync(path.join(repo,'file.txt'),'staged fixture\n');git(['add','file.txt']);fs.writeFileSync(path.join(repo,'file.txt'),'working fixture\n');fs.writeFileSync(path.join(repo,'untracked.txt'),'untracked fixture\n');
 const hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 const preserved={head:mainTip,index:hash(path.join(repo,'.git/index')),file:hash(path.join(repo,'file.txt')),untracked:hash(path.join(repo,'untracked.txt'))};
-const client=new RocketMcpClient(path.resolve('target',process.env.ROCKET_TEST_PROFILE==='debug'?'debug':'release','rocket-mcp.exe'),path.resolve('work/mcp-fixtures'),env);
+const client=new RocketMcpClient(path.resolve('target',process.env.ROCKET_TEST_PROFILE==='debug'?'debug':'release','rocket-mcp.exe'),fixtureRoot,env);
 const report={root,cases:[]};let state;
 const current=()=>state.tabs.find(t=>t.id===state.active_tab);
 const waitInput=async()=>{for(let n=0;n<150;n++){state=await client.tool('rocket_state');if(!state.input_pending)return;await new Promise(r=>setTimeout(r,20));}throw Error('Input did not settle');};
@@ -54,11 +55,17 @@ async function main(){try{
  for(let i=0;i<100&&!current().search.running;i++){await new Promise(r=>setTimeout(r,10));state=await client.tool('rocket_state');}
  assert(current().search.running);await click('history-stop');assert(current().search.paused);assert(!current().search.complete);await capture('search-stopped');await click('history-more');assert(current().search.complete);assert.equal(current().commit_count,0);
  await type('commit-filter','PRIVATE old query',false);const inputStart=performance.now();await type('commit-filter','PRIVATE_needle [literal].*',false);report.query_input_ms=performance.now()-inputStart;await settle();assert.deepEqual(current().history_ids,[deepId]);report.cases.push('native stop/resume and replacement search rejects stale results');
- await search('x'.repeat(1025));assert(current().search.error?.includes('1024'));assert(!current().search.complete);await capture('search-error');await search('');
+ // The input caps characters, while Git search caps UTF-8 bytes. Reach both boundaries.
+ await search('x'.repeat(1025));assert.equal(current().search.query,'x'.repeat(1024));assert(current().search.complete);
+ await search('é'.repeat(513));assert(current().search.error?.includes('1024'));assert(!current().search.complete);await capture('search-error');await search('');
  await click('view-remotes');assert.equal(current().remotes.length,0);await click('remote-add');await type('dialog-remote-name',name);
  const outside=await client.request('tools/call',{name:'rocket_type',arguments:{target:'dialog-remote-url',text:'https://example.invalid/not-a-fixture',expected_tab:state.active_tab}});assert(outside.isError);
  await type('dialog-remote-url',bare1);await capture('add-remote');await click('dialog-submit');assert(state.activities.at(-1).command_succeeded);assert.equal(current().remotes[0].name,name);
- await click('remote-add');await type('dialog-remote-name',name);await type('dialog-remote-url',bare1);await click('dialog-submit');assert(!state.activities.at(-1).command_succeeded);assert(JSON.stringify(state.activities.at(-1)).includes('already exists'));
+ // Duplicate names are refused by the form, before any operation is queued.
+ await click('remote-add');await type('dialog-remote-name',name);await type('dialog-remote-url',bare2);
+ assert.equal(state.controls.find(c=>c.id==='dialog-submit').enabled,false);
+ const duplicate=await client.request('tools/call',{name:'rocket_click',arguments:{target:'dialog-submit',expected_tab:state.active_tab}});
+ assert(duplicate.isError);assert.equal(git(['config','--get-all',`remote.${name}.url`]),bare1);await click('dialog-cancel');
  await click('remote-edit-fetch-0');await type('dialog-remote-url',bare2);await capture('edit-remote');await click('dialog-submit');assert.equal(git(['config',`remote.${name}.url`]),bare2);
  await click('remote-edit-push-0');assert(state.dialog.flag);await click('dialog-remote-fallback');await type('dialog-remote-url',bare1);await click('dialog-submit');assert.equal(current().remotes[0].push_urls,1);
  await click('remote-edit-push-0');await click('dialog-remote-fallback');await click('dialog-submit');assert.equal(current().remotes[0].push_urls,0);report.cases.push('add/edit fetch and push URLs, push fallback, duplicate-name rejection');

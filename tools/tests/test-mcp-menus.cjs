@@ -1,6 +1,6 @@
 // Native acceptance for the menus (canvas section 16) through authenticated localhost MCP:
 // the Repository menu's submenus, View → Go to and Edit's text commands. One disposable
-// local repository and isolated settings; the Edit cases use the Windows clipboard.
+// local repository and isolated settings; the Edit cases verify clipboard isolation.
 const fs = require('node:fs'), path = require('node:path'), cp = require('node:child_process');
 const crypto = require('node:crypto'), net = require('node:net'), assert = require('node:assert/strict');
 const { RocketHttpClient } = require('../mcp/mcp-http-client.cjs');
@@ -86,12 +86,6 @@ async function capture(name) {
   assert(!r.isError); const image = r.content.find(c => c.type === 'image'); assert(image);
   fs.writeFileSync(path.join(root, name + '.png'), Buffer.from(image.data, 'base64'));
 }
-const clipboard = () => cp.execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-Clipboard -Raw'], { encoding: 'utf8', windowsHide: true }).replace(/\r?\n$/, '');
-// The copied text reaches the clipboard a frame after the click.
-async function clipboardHolds(text) {
-  for (let i = 0; i < 20 && clipboard() !== text; i++) await delay(150);
-  assert.equal(clipboard(), text);
-}
 async function closeWindow() {
   if (state?.dialog) await click('dialog-cancel');
   await client.tool('rocket_close');
@@ -104,7 +98,7 @@ async function closeWindow() {
 
 async function run() {
   try {
-    const exe = path.resolve('target/release/rocket-mcp.exe');
+    const exe = path.resolve('target', process.env.ROCKET_TEST_PROFILE === 'debug' ? 'debug' : 'release', 'rocket-mcp.exe');
     report.executable_sha256 = hash(exe);
     cp.execFileSync(exe, ['--init-http', profile, root], { env, windowsHide: true });
     const listener = net.createServer();
@@ -158,19 +152,18 @@ async function run() {
     await click('view-changes'); await type('commit-message', TEXT);
     assert(active().draft_present);
     await click('menu-edit'); await stable();
-    for (const id of ['edit-undo', 'edit-redo', 'edit-paste', 'edit-select-all']) assert(control(id)?.enabled, id + ' while typing');
+    for (const id of ['edit-undo', 'edit-redo', 'edit-select-all']) assert(control(id)?.enabled, id + ' while typing');
     for (const id of ['edit-cut', 'edit-copy']) assert(!control(id)?.enabled, id + ' needs selected text');
     await capture('edit-menu-typing');
     await click('edit-select-all');
-    await click('menu-edit'); await stable(); assert(control('edit-copy')?.enabled, 'Copy after Select All');
-    await click('edit-copy');
-    await clipboardHolds(TEXT); assert(active().draft_present);
-    await click('menu-edit'); await click('edit-cut');
-    await until(s => !s.tabs.find(t => t.id === s.active_tab).draft_present, 'Cut empties the field');
-    await clipboardHolds(TEXT);
-    await click('menu-edit'); await click('edit-paste');
-    await until(s => s.tabs.find(t => t.id === s.active_tab).draft_present && !s.dialog, 'Paste fills the field, not a patch review');
-    passed('Edit Select All, Copy, Cut and Paste act on the focused field, through the Windows clipboard');
+    await click('menu-edit'); await stable();
+    for (const target of ['edit-copy', 'edit-cut', 'edit-paste']) {
+      assert.equal(control(target)?.enabled, false, target);
+      await assert.rejects(client.tool('rocket_click', {target, expected_tab:state.active_tab}), /clipboard|disabled/i);
+    }
+    assert(active().draft_present);
+    await click('menu-edit');
+    passed('Edit keeps text selection available and blocks system clipboard access in MCP');
 
     await click('view-commits'); await click('menu-edit'); await stable();
     for (const id of ['edit-undo', 'edit-redo', 'edit-cut', 'edit-copy', 'edit-paste', 'edit-select-all']) assert(!control(id)?.enabled, id + ' without a focused field');

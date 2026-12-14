@@ -64,10 +64,14 @@ fn only_command_prompt_refuses_a_network_folder() {
 #[test]
 fn command_prompt_starts_in_the_folder_in_utf8_and_keeps_its_exit_code() {
     let root = folder("cmd");
+    let shadow = root.join("chcp.cmd");
+    fs::write(&shadow, "@echo shadowed>shadowed\r\n").unwrap();
     fs::write(root.join("note.txt"), "é 中 🚀\r\n").unwrap();
     let session =
         Session::start_shell(&root, 100, 18, Arc::new(|| {}), &Shell::CommandPrompt).unwrap();
     wait(&session, "prompt", |s| s.text().trim_end().ends_with('>'));
+    assert!(!root.join("shadowed").exists());
+    fs::remove_file(shadow).unwrap();
     session.input(b"chcp & echo MARK_%CD:~-3%\r").unwrap();
     wait(&session, "code page", |s| s.text().contains("65001"));
     session.input(b"type note.txt\r").unwrap();

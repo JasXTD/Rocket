@@ -1,4 +1,5 @@
 {
+  "Scan skipped a Git directory inside another working tree.": "Sökningen hoppade över en Git-katalog i ett annat arbetsträd.",
   "detached at {id}": "frikopplad vid {id}",
   "Enter a full folder path, such as C:\\Projects\\app.": "Ange en fullständig mappsökväg, t.ex. C:\\Projects\\app.",
   "Enter an absolute folder path, such as /Users/name/Projects/app.": "Ange en absolut mappsökväg, t.ex. /Users/name/Projects/app.",

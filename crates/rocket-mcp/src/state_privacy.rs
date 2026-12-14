@@ -63,7 +63,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir(&root).unwrap();
-        let policy = crate::policy::Policy { root: root.clone() };
+        let policy = crate::policy::Policy::new(&root).unwrap();
         let marker = root.join("rocket-private-state");
         assert!(!policy.private_state_allowed());
         for invalid in ["true", "synthetic-content-only-v1\nextra", &"x".repeat(100)] {

@@ -63,7 +63,7 @@ async function run(){try{
  const exe=path.resolve('target/release/rocket-mcp.exe');report.executable_sha256=hash(exe);
  cp.execFileSync(exe,['--init-http',profile,root],{env,windowsHide:true,stdio:'pipe'});
  const port=await new Promise(resolve=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p))})});fs.writeFileSync(path.join(profile,'settings'),`ROCKET-MCP-1\n${port}\n${root}\n`);
- const log=fs.openSync(path.join(root,'service.stderr.log'),'a');service=cp.spawn(exe,['--http-profile',profile],{env,windowsHide:true,stdio:['ignore','ignore',log]});fs.closeSync(log);client=new RocketHttpClient(profile);
+ const log=fs.openSync(path.join(root,'service.stderr.log'),'a');service=cp.spawn(exe,['--http-profile',profile],{env:{...env,ROCKET_MCP_FIXTURE_PROGRAMS:helper},windowsHide:true,stdio:['ignore','ignore',log]});fs.closeSync(log);client=new RocketHttpClient(profile);
  for(let i=0;;i++){try{assert.equal((await client.raw('GET','/health')).status,200);break}catch(e){if(i===100)throw e;await delay(100)}}
  assert.equal((await client.initialize()).serverInfo.version,version);
  const normal=fixture('PRIVATE_NORMAL 中文');normal.write('untracked 文','PRIVATE_UNTRACKED');normal.write('ignored/output','PRIVATE_IGNORED');const original=snapshot(normal);

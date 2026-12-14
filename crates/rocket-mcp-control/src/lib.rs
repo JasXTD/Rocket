@@ -1,4 +1,4 @@
-//! Shared by Rocket's settings page and its local MCP service. No third-party dependencies.
+//! Shared by Rocket's settings page and its local MCP service.
 #[path = "../../rocket-git/src/process_privilege.rs"]
 mod process_privilege;
 #[cfg(target_os = "macos")]
@@ -383,10 +383,39 @@ mod privilege_tests {
         }
     }
 }
+/// HMAC-SHA256 (RFC 2104) with the profile's 64 ASCII bytes, exactly one
+/// SHA-256 block. Both loopback ports come from the socket, never the peer's
+/// message. A second connection cannot relay a proof for this connection.
+pub fn server_proof(token: &str, nonce: &str, server: u16, client: u16) -> io::Result<String> {
+    if [token, nonce].iter().any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Err(invalid("Invalid MCP proof parameters"));
+    }
+    let hash = |data: &[u8]| rocket_git::sha256_bytes(data)
+        .map_err(|_| io::Error::other("Cannot compute MCP server proof"));
+    let mut inner: Vec<_> = token.bytes().map(|b| b ^ 0x36).collect();
+    write!(inner, "rocket-mcp-server-v1 {server} {client} {nonce}")?;
+    let digest = hash(&inner)?;
+    let mut outer: Vec<_> = token.bytes().map(|b| b ^ 0x5c).collect();
+    for i in (0..digest.len()).step_by(2) {
+        outer.push(u8::from_str_radix(&digest[i..i + 2], 16).map_err(|_| invalid("Invalid SHA-256"))?);
+    }
+    hash(&outer)
+}
+
 fn request(config: &Config, token: &str, method: &str, route: &str) -> io::Result<String> {
     let mut stream = TcpStream::connect_timeout(&config.address(), Duration::from_secs(1))?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    // A lock held during startup or shutdown is not proof of socket ownership.
+    // Verify every connection, including the separate shutdown request.
+    let nonce = secret()?;
+    let expected = server_proof(token, &nonce, config.port, stream.local_addr()?.port())?;
+    write!(stream, "ROCKET-PROBE {nonce}\r\n\r\n")?;
+    let mut proof = [0u8; 64];
+    stream.read_exact(&mut proof)?;
+    if proof != expected.as_bytes() {
+        return Err(invalid("MCP server identity could not be verified. Check the port and service version."));
+    }
     write!(
         stream,
         "{method} {route} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -679,6 +708,42 @@ mod tests {
         assert_eq!(tokens.len(), 64);
         assert!(tokens.iter().all(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit())));
     }
+    #[test]
+    fn server_proof_matches_node_and_binds_both_ports() {
+        let key = "ab".repeat(32);
+        let nonce = "cd".repeat(32);
+        let proof = server_proof(&key, &nonce, 47631, 48123).unwrap();
+        assert_eq!(proof, "34eaf5a25667a0d453a0dffcccf91a5cf0605c1f4d7e40cd0bbd67443d134fb5");
+        assert_ne!(proof, server_proof(&key, &nonce, 47631, 48124).unwrap());
+        assert_ne!(proof, server_proof(&key, &nonce, 47632, 48123).unwrap());
+    }
+
+    #[test]
+    fn occupied_port_with_held_profile_lock_gets_no_credentials() {
+        let root = fixture();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut config = initialize(&root, &root).unwrap();
+        config.port = listener.local_addr().unwrap().port();
+        save(&root, &config).unwrap();
+        let lock = service_lock(&root).unwrap();
+        let other = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut greeting = [0; 81];
+                socket.read_exact(&mut greeting).unwrap();
+                assert!(greeting.starts_with(b"ROCKET-PROBE "));
+                socket.write_all(&[b'0'; 64]).unwrap();
+                assert_eq!(socket.read(&mut greeting).unwrap(), 0);
+            }
+        });
+        assert!(status(&root).is_err());
+        assert!(stop(&root).is_err());
+        other.join().unwrap();
+        drop(lock);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn stopped_profile_distinguishes_available_and_occupied_ports() {
         let root = fixture();

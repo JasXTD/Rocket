@@ -182,6 +182,11 @@ fn review(ui: &mut Ui, w: &mut Widgets, plan: &Plan, mode: Mode, briefing: Optio
         );
         return;
     }
+    parts::strip(
+        ui, AMBER(), Icon::Warning,
+        tr("Only start an agent on code you trust. A pull request can supply project settings such as .claude/settings.json or .mcp.json that run programs with your account's access."),
+        None,
+    );
     pages::titled_card(ui, |ui| card_title(ui, tr("Runs")), |ui| {
         program(ui, tr("Agent executable"), &plan.record.command);
         if let Some(p) = &plan.program {

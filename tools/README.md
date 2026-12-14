@@ -254,12 +254,21 @@ Before publishing, select a current commit from the official RustSec advisory
 database and check it out locally. Run
 `node tools/audit-lockfiles.cjs PATH_TO_ADVISORY_DB FULL_RUSTSEC_COMMIT` with
 Git, Node and cargo-audit (tested with 0.22.2). The command scans the workspace,
-standalone macOS Lua helper and vendored epaint lockfiles without network access.
+standalone macOS Lua helper and vendored epaint lockfiles against that local snapshot.
 It reports each lockfile's SHA-256, package and finding counts, the scanner version
 and database revision. Keep that output to reproduce the check. A vulnerability,
 informational warning or scan failure makes the command exit unsuccessfully.
-The crates.io yanked-version check needs registry data and is excluded from this
-RustSec snapshot check. [RustSec advisory database](https://github.com/RustSec/advisory-db)
+The same run checks the pinned versions and checksums against the official
+[crates.io sparse index](https://doc.rust-lang.org/cargo/reference/registry-index.html).
+It needs HTTPS access to index.crates.io. Missing registry data, a checksum
+mismatch or a yanked version fails the check. [RustSec advisory database](https://github.com/RustSec/advisory-db)
+
+For MCP tests use matching client and host builds. Run
+`node tools/tests/test-mcp-server-proof.cjs` for the loopback identity checks.
+The native HTTP suite creates a disposable folder outside the source checkout
+so it can exercise New Repository. Use file import for patches. Windows helper
+fixtures must build their trusted stubs before starting MCP and pass their
+absolute paths in `ROCKET_MCP_FIXTURE_PROGRAMS` using `path.delimiter`.
 
 ## Windows package acceptance
 

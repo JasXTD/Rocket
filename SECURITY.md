@@ -35,6 +35,21 @@ feature. The [README](README.md) gives an overview.
 The credential and Linux safeguards described below are included in the 0.92.4
 release; their former development-status labels did not reflect publication.
 
+## Repository filters and project trust
+
+Before invoking Git for worktree conversion Rocket reads scoped configuration
+including includes and worktree settings. It overrides local clean, smudge and
+process drivers for reads and refuses affected writes to avoid saving the wrong
+bytes. System and user filters without a local command remain available.
+Only global or system `rocket.trustedFilterDirectory` entries can opt in, using
+the exact output of `git rev-parse --absolute-git-dir`. MCP ignores that opt-in.
+The setting trusts a path, including future changes at that path. Remove it
+before reusing the directory. The in-app guide lists the commands.
+
+This check addresses file conversion. It does not isolate a hostile process
+changing files during a Git command. Review repositories before running tools,
+agents, hooks or other operations that execute project code.
+
 ## Repository input hardening (0.92.5)
 
 Code Map applies one 10,000-file / 64 MiB budget to source reads, including Rust
@@ -752,6 +767,21 @@ remains necessary for other Git clients and for restoring Rocket LFS functionali
 
 ## MCP fixture scope
 
+Before sending a bearer token, Rocket's controller and bundled Node client
+require an HMAC-SHA256 response on the same loopback socket. The response
+binds a fresh nonce and both TCP ports. Use matching versions of the service
+and controller. Ordinary HTTP clients can still connect directly with a bearer
+token and must independently ensure they connect to the correct listener.
+If you used an earlier MCP service on a shared computer, stop it and rotate
+the token in Preferences before reconnecting clients.
+
+MCP windows block clipboard input and output, including patch paste. A
+Windows operator can set `ROCKET_MCP_FIXTURE_PROGRAMS` to a semicolon-separated
+list of exact absolute fixture .exe paths before starting the test host.
+The service holds each approved file against replacement and pins its parent
+directories up to the fixture root. Use only trusted helpers with safe arguments
+and dependencies. The default allows no fixture executables.
+
 The MCP backend propagates its transport scope to every Git client and request.
 Immediately before fetch, quiet fetch, push, clone or remote advertisement, it
 reads effective configuration (including includes), rejects URL rewrite rules and
@@ -992,6 +1022,10 @@ work items. Display strings are not used as write arguments; destination links
 remain locally reconstructed from the validated repository and numeric item ID.
 
 ## Imported custom-command safety
+
+Rocket refuses placeholders and inputs in cmd.exe arguments. Other
+interpreters may still evaluate their arguments as code. Only pass untrusted
+values to programs that handle them as data.
 
 Imported command definitions are data only. Opening, accepting, selecting or editing
 one never checks its executable on disk. The editor offers an explicit **Check**

@@ -694,6 +694,35 @@ fn address_row(
     crate::remote_check::inline_status(ui, &dialog.connection);
 }
 
+// Keep raw URLs only in the expected Git snapshot. Never put a mask in an
+// editable field, where saving it would silently rewrite the remote.
+pub(crate) fn editable_address(bytes: &[u8]) -> Option<String> {
+    let value = std::str::from_utf8(bytes).ok()?;
+    if let Some((_, rest)) = value.split_once("://")
+        && (rest.split('/').next()?.contains('@') || rest.contains(['?', '#']))
+    {
+        return None;
+    }
+    Some(value.to_owned())
+}
+fn shown_address(bytes: &[u8]) -> String {
+    editable_address(bytes).map_or_else(
+        || crate::i18n::tr("Address hidden").into(),
+        |url| rocket_git::custom_command_display(&url),
+    )
+}
+#[test]
+fn credentials_never_enter_the_remote_form_or_label() {
+    for secret in ["https://user:secret@host/project", "https://secret@host/project",
+        "ssh://user:secret@host/path", "https://host/project?token=secret"] {
+        assert!(editable_address(secret.as_bytes()).is_none());
+        assert!(!shown_address(secret.as_bytes()).contains("secret"));
+    }
+    for plain in ["git@host:project", "https://host/project", "C:/data/repo"] {
+        assert_eq!(editable_address(plain.as_bytes()).as_deref(), Some(plain));
+    }
+}
+
 /// Edit remote URL: which address, what it is now, and the new one.
 pub(crate) fn edit_remote_body(
     ui: &mut Ui,
@@ -723,7 +752,7 @@ pub(crate) fn edit_remote_body(
     });
     if let Some(kind) = switch {
         let values = if kind == RemoteUrlKind::Fetch { &remote.urls } else { &remote.push_urls };
-        dialog.first = values.first().map(|v| display(v)).unwrap_or_default();
+        dialog.first = values.first().and_then(|v| editable_address(v)).unwrap_or_default();
         dialog.flag = kind == RemoteUrlKind::Push && values.is_empty();
         dialog.connection = None;
         dialog.error = None;
@@ -731,9 +760,9 @@ pub(crate) fn edit_remote_body(
         return;
     }
     let now = if push {
-        remote.push_urls.first().map_or_else(|| crate::i18n::tr("Same as the fetch URL").into(), |u| display(u))
+        remote.push_urls.first().map_or_else(|| crate::i18n::tr("Same as the fetch URL").into(), |u| shown_address(u))
     } else {
-        remote.urls.first().map_or_else(|| crate::i18n::tr("Not set").into(), |u| display(u))
+        remote.urls.first().map_or_else(|| crate::i18n::tr("Not set").into(), |u| shown_address(u))
     };
     pages::key_value(ui, crate::i18n::tr("Now"), KEY, |ui| {
         ui.add(Label::new(RichText::new(now).monospace().size(12.5).color(MUTED())).truncate());
@@ -773,7 +802,7 @@ fn remote_label(name: &[u8], tab: Option<&Tab>) -> String {
     let url = snapshot(tab)
         .and_then(|s| s.remotes.iter().find(|r| r.name == name))
         .and_then(|r| r.urls.first())
-        .map(|u| display(u));
+        .map(|u| shown_address(u));
     match url {
         Some(url) => format!("{} · {url}", display(name)),
         None => display(name),
@@ -1384,7 +1413,7 @@ pub(crate) fn confirm_body(
                 .collect();
             card(ui, crate::i18n::tr("What goes with it"), |ui| {
                 pages::key_value(ui, crate::i18n::tr("Address"), KEY, |ui| {
-                    value(ui, &remote.urls.first().map_or_else(|| crate::i18n::tr("Not set").into(), |u| display(u)));
+                    value(ui, &remote.urls.first().map_or_else(|| crate::i18n::tr("Not set").into(), |u| shown_address(u)));
                 });
                 pages::key_value(ui, crate::i18n::tr("Remote branches"), KEY, |ui| {
                     let names = tracking.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
@@ -1419,7 +1448,7 @@ pub(crate) fn confirm_body(
                 None => crate::i18n::tr("What it holds").into(),
             };
             card(ui, &title, |ui| {
-                pages::key_value(ui, crate::i18n::tr("Message"), KEY, |ui| value(ui, &display(&entry.subject)));
+                pages::key_value(ui, crate::i18n::tr("Message"), KEY, |ui| value(ui, &review_label(&entry.subject)));
                 if let Some(files) = &files {
                     for (i, (name, added, removed)) in files.iter().take(6).enumerate() {
                         pages::key_value(ui, if i == 0 { crate::i18n::tr("Files") } else { "" }, KEY, |ui| {
@@ -1635,7 +1664,7 @@ pub(crate) fn status(dialog: &Dialog, tab: Option<&Tab>) -> String {
         DialogKind::RepositorySettings => crate::i18n::tr("Saved to .git/config").into(),
         DialogKind::Confirm(Action::DropStash(_), _) => crate::i18n::tr("Can't be undone from Stashes").into(),
         DialogKind::Confirm(Action::DeleteBranch(_), _) => crate::i18n::tr("Deletes 1 local branch").into(),
-        DialogKind::Confirm(Action::RemoveRemote(remote), _) => trf!("Removes {remote}", remote = display(&remote.name)),
+        DialogKind::Confirm(Action::RemoveRemote(remote), _) => trf!("Removes {remote}", remote = review_label(&remote.name)),
         DialogKind::CloseTab(_) if tab.is_some_and(|t| t.delivery.has_draft() || t.conflict.dirty) => crate::i18n::tr("Close repository").into(),
         DialogKind::CloseTab(_) => crate::i18n::tr("Nothing is lost").into(),
         _ => String::new(),

@@ -224,6 +224,15 @@ pub(super) fn program(shell: &Shell) -> io::Result<std::path::PathBuf> {
 }
 // The shell's whole command line. The startup helper hands it over unchanged.
 fn shell_command(shell: &Shell, executable: &Path, history: Option<&Path>) -> io::Result<String> {
+    if matches!(shell, Shell::CommandPrompt) {
+        // Both binaries come from GetSystemDirectoryW. Never search the checkout.
+        // /D disables AutoRun and /S strips only the outer quotes after /K.
+        let chcp = executable.with_file_name("chcp.com");
+        return Ok(format!(
+            r#""{}" /d /s /K ""{}" 65001>nul""#,
+            executable.display(), chcp.display()
+        ));
+    }
     let Some(arguments) = shell.arguments() else {
         // Test hosts can select an owned history file before PSReadLine's first read,
         // so acceptance tests neither read nor append the user's normal history.
@@ -635,8 +644,10 @@ mod tests {
         let line = |shell: &Shell| shell_command(shell, &shell.program().unwrap(), None).unwrap();
         let bash = Shell::GitBash(r"C:\Program Files\Git\bin\bash.exe".into());
         assert_eq!(line(&bash), r#""C:\Program Files\Git\bin\bash.exe" --login -i"#);
-        // A quoted /K would leave cmd.exe a stray quote in front of chcp.
-        assert!(line(&Shell::CommandPrompt).ends_with(r#"cmd.exe" /d /K "chcp 65001>nul""#));
+        let system = system_directory().unwrap();
+        assert_eq!(line(&Shell::CommandPrompt), format!(
+            r#""{}\cmd.exe" /d /s /K ""{}\chcp.com" 65001>nul""#, system.display(), system.display()
+        ));
         let custom = Shell::Custom {
             program: r"D:\Tools\shell.exe".into(),
             arguments: vec!["--flag".into(), "two words".into(), String::new(), r#"say "hi""#.into()],

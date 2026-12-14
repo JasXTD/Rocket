@@ -1,4 +1,5 @@
 {
+  "Address hidden": "アドレスは非表示です",
   "Add a remote before reviewing an atomic push.": "リモートを追加してからアトミックプッシュを確認してください。",
   "Review cancelled. No push started.": "確認をキャンセルしました。プッシュは開始していません。",
   "Review every selected branch, then publish one atomic transaction.": "選択した各ブランチを確認し、1 回のアトミックな処理で公開します。",

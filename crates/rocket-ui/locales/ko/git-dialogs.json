@@ -1,4 +1,5 @@
 {
+  "Address hidden": "주소 숨김",
   "Add a remote before reviewing an atomic push.": "원자적 푸시를 검토하기 전에 원격 리포지토리를 추가하세요.",
   "Review cancelled. No push started.": "검토를 취소했습니다. 푸시를 시작하지 않았습니다.",
   "Review every selected branch, then publish one atomic transaction.": "선택한 각 브랜치를 검토한 후 하나의 원자적 트랜잭션으로 게시합니다.",

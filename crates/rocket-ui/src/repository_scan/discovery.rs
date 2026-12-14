@@ -108,6 +108,15 @@ pub fn verify(
     let bare = normal(&root.join("HEAD"), false)
         && normal(&root.join("objects"), true)
         && normal(&root.join("refs"), true);
+    // A checkout can track HEAD, objects and refs, even with core.bare=false.
+    // Check ancestors on discovery AND on add, including above the scan root.
+    if bare && !ordinary && !normal(&dotgit, false)
+        && root.ancestors().skip(1).any(|parent| parent.join(".git").try_exists().unwrap_or(true))
+    {
+        return Err(Error::InvalidInput(
+            tr("Scan skipped a Git directory inside another working tree.").into(),
+        ));
+    }
     if !ordinary && !bare && !normal(&dotgit, false) {
         // In particular, don't let a removed .git make Git search a parent checkout.
         return Err(Error::InvalidInput(
@@ -439,6 +448,21 @@ mod tests {
         .unwrap();
         assert!(report.repositories.is_empty());
         assert_eq!(report.skipped, 0);
+    }
+
+    #[test]
+    fn scan_ignores_git_directories_tracked_in_a_worktree() {
+        let f = Fixture::new();
+        let nested = f.repository.join("data/repo");
+        fs::create_dir_all(&nested).unwrap();
+        f.run_at(&nested, &["init", "--bare"]);
+        let cancel = CancellationToken::new();
+        for root in [&f.repository, &f.repository.join("data"), &nested] {
+            let report = scan(&f.git, root, true, None, &Progress::default(), &cancel).unwrap();
+            assert!(!report.repositories.iter().any(|r| same_path(&r.path, &nested)));
+            assert!(report.invalid >= 1);
+        }
+        assert!(verify(&f.git, &nested, None, false, &cancel).is_err());
     }
 
     #[test]

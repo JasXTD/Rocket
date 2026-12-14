@@ -13,6 +13,6 @@ for (const match of lock.matchAll(/^\[\[package\]\]\r?\n(.*?)(?=^\[\[package\]\]
   actual.push(`${name} ${version} ${hash}`);
 }
 const expected = require('./approved-crates.json').map(p => `${p.name} ${p.version} ${p.checksum}`);
-assert.equal(expected.length, 124);
+assert.equal(expected.length, 125);
 assert.deepEqual(actual.sort(), expected.sort(), 'Lockfile differs from the approved source graph');
-console.log('PASS exact approved registry graph: 124 versions and checksums');
+console.log('PASS exact approved registry graph: ' + expected.length + ' versions and checksums');

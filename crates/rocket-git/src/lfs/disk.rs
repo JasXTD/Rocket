@@ -12,7 +12,7 @@ pub(super) fn target(repo: &Repository, path: &RepoPath) -> Result<PathBuf> {
         || s.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
         || s.split('/').any(|p| {
             let stem = p.split('.').next().unwrap_or("").to_ascii_uppercase();
-            p.eq_ignore_ascii_case(".git")
+            crate::model::git_metadata_name(p.as_bytes())
                 || p.ends_with(['.', ' '])
                 || matches!(
                     stem.as_str(),

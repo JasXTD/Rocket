@@ -102,36 +102,63 @@ function Git([string[]]$Arguments) {
     Assert-That ($result.Code -eq 0) ('Fixture Git failed: ' + $result.Err)
     $result.Out.Trim()
 }
-function Http([string]$Method, [string]$Route, $Body = $null) {
-    $request = [Net.HttpWebRequest]::Create("http://127.0.0.1:$script:port$Route")
-    $request.Proxy = $null
-    $request.Method = $Method
-    $request.Timeout = 30000
-    $request.ReadWriteTimeout = 30000
-    $request.KeepAlive = $false
-    $request.Headers['Authorization'] = 'Bearer ' + $script:token
-    $request.Headers['MCP-Protocol-Version'] = '2025-11-25'
-    $request.Accept = 'application/json, text/event-stream'
-    if ($null -ne $Body) {
-        $bytes = $utf8.GetBytes(($Body | ConvertTo-Json -Depth 24 -Compress))
-        $request.ContentType = 'application/json'
-        $request.ContentLength = $bytes.Length
-        $stream = $request.GetRequestStream()
-        try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
-    } elseif ($Method -eq 'POST') { $request.ContentLength = 0 }
-    $response = $request.GetResponse()
+# This standalone PowerShell 5.1 smoke test cannot depend on Node. Authenticate
+# the same socket before every request, including health checks during startup.
+function Confirm-RocketServer([Net.Sockets.TcpClient]$Client) {
+    $stream = $Client.GetStream()
+    $random = New-Object byte[] 32
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($random) } finally { $rng.Dispose() }
+    $nonce = [BitConverter]::ToString($random).Replace('-', '').ToLowerInvariant()
+    $localPort = $Client.Client.LocalEndPoint.Port
+    $hmac = [Security.Cryptography.HMACSHA256]::new($utf8.GetBytes($script:token))
     try {
-        $inputStream = $response.GetResponseStream()
+        $digest = $hmac.ComputeHash($utf8.GetBytes("rocket-mcp-server-v1 $script:port $localPort $nonce"))
+        $expected = [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
+    } finally { $hmac.Dispose() }
+    $probe = $utf8.GetBytes("ROCKET-PROBE $nonce`r`n`r`n")
+    $stream.Write($probe, 0, $probe.Length)
+    $proof = New-Object byte[] 64
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    for ($offset = 0; $offset -lt 64; $offset += $count) {
+        $stream.ReadTimeout = [Math]::Max(1, [int](3000 - $watch.ElapsedMilliseconds))
+        $count = $stream.Read($proof, $offset, 64 - $offset)
+        if (!$count -or $watch.ElapsedMilliseconds -gt 3000) { throw 'MCP proof missing.' }
+    }
+    if ($utf8.GetString($proof) -cne $expected) { throw 'MCP server proof failed.' }
+}
+function Http([string]$Method, [string]$Route, $Body = $null) {
+    $client = [Net.Sockets.TcpClient]::new()
+    try {
+        $client.Connect([Net.IPAddress]::Loopback, $script:port)
+        $stream = $client.GetStream()
+        $stream.WriteTimeout = 30000
+        Confirm-RocketServer $client
+        $stream.ReadTimeout = 30000
+        $bytes = New-Object byte[] 0
+        if ($null -ne $Body) { $bytes = $utf8.GetBytes(($Body | ConvertTo-Json -Depth 24 -Compress)) }
+        $header = $utf8.GetBytes((@(
+            "$Method $Route HTTP/1.1", "Host: 127.0.0.1:$script:port",
+            "Authorization: Bearer $script:token", 'MCP-Protocol-Version: 2025-11-25',
+            'Accept: application/json, text/event-stream', 'Content-Type: application/json',
+            "Content-Length: $($bytes.Length)", 'Connection: close', '', ''
+        ) -join "`r`n"))
+        $stream.Write($header, 0, $header.Length)
+        if ($bytes.Length) { $stream.Write($bytes, 0, $bytes.Length) }
         $buffer = New-Object byte[] 8192
         $memory = New-Object IO.MemoryStream
         try {
-            while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
                 if ($memory.Length + $read -gt 32MB) { throw 'MCP response exceeded its bound.' }
                 $memory.Write($buffer, 0, $read)
             }
-            $utf8.GetString($memory.ToArray())
-        } finally { $memory.Dispose(); $inputStream.Dispose() }
-    } finally { $response.Dispose() }
+            $parts = $utf8.GetString($memory.ToArray()) -split "`r`n`r`n", 2
+            if ($parts.Count -ne 2 -or $parts[0] -notmatch '^HTTP/1\.1 (200|202) ' -or
+                $parts[0] -notmatch '(?m)^Content-Length: (\d+)\r?$' -or
+                $utf8.GetByteCount($parts[1]) -ne [int]$Matches[1]) { throw 'Invalid MCP response.' }
+            $parts[1]
+        } finally { $memory.Dispose() }
+    } finally { $client.Dispose() }
 }
 function Rpc([string]$Method, $Parameters) {
     $script:requestId++

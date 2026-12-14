@@ -1,4 +1,5 @@
 {
+  "Scan skipped a Git directory inside another working tree.": "L’analyse a ignoré un répertoire Git situé dans une autre copie de travail.",
   "detached at {id}": "détaché sur {id}",
   "Enter a full folder path, such as C:\\Projects\\app.": "Saisissez un chemin de dossier complet, comme C:\\Projects\\app.",
   "Enter an absolute folder path, such as /Users/name/Projects/app.": "Saisissez un chemin absolu, comme /Users/name/Projects/app.",

@@ -1,4 +1,5 @@
 {
+  "Address hidden": "Adresse ausgeblendet",
   "Add a remote before reviewing an atomic push.": "Fügen Sie vor der Prüfung des atomaren Push einen Remote hinzu.",
   "Review cancelled. No push started.": "Prüfung abgebrochen. Kein Push gestartet.",
   "Review every selected branch, then publish one atomic transaction.": "Prüfen Sie alle gewählten Branches und veröffentlichen Sie sie in einer atomaren Transaktion.",

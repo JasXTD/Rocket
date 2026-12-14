@@ -1,4 +1,5 @@
 {
+  "Paste blocked. Use one line without control characters, or a program that supports bracketed paste.": "已阻止粘贴。请使用不含控制字符的单行文本，或使用支持括号粘贴模式的程序。",
   "$SHELL doesn't name a shell. Choose another shell.": "$SHELL 未指定 Shell。请选择其他 Shell。",
   "$SHELL doesn't name an installed shell": "$SHELL 未指向已安装的 Shell",
   "$SHELL isn't set": "$SHELL 未设置",

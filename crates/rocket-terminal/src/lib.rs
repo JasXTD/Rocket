@@ -86,14 +86,11 @@ impl Shell {
             }
         }
     }
-    /// The arguments it starts with, or `None` for PowerShell's startup line, which is
-    /// Rocket's own.
+    /// User-visible arguments, or `None` for a startup line built by Rocket.
     pub fn arguments(&self) -> Option<Vec<String>> {
         match self {
-            Self::WindowsPowerShell | Self::PowerShell(_) => None,
+            Self::WindowsPowerShell | Self::PowerShell(_) | Self::CommandPrompt => None,
             Self::GitBash(_) => Some(vec!["--login".into(), "-i".into()]),
-            // ConPTY's pipe is UTF-8; the console's own code page would mangle other text.
-            Self::CommandPrompt => Some(vec!["/d".into(), "/K".into(), "chcp 65001>nul".into()]),
             Self::Custom { arguments, .. } => Some(arguments.clone()),
         }
     }
@@ -463,12 +460,5 @@ mod privilege_tests {
                 assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
             });
         }
-    }
-    #[test]
-    fn command_prompt_disables_autorun_before_startup_command() {
-        assert_eq!(
-            Shell::CommandPrompt.arguments().unwrap(),
-            ["/d", "/K", "chcp 65001>nul"]
-        );
     }
 }

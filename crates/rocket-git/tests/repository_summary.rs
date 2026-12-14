@@ -59,6 +59,49 @@ fn push_elsewhere(f: &Fixture, other: &Path, n: usize) -> String {
 }
 
 #[test]
+fn local_filters_cannot_run_during_status_or_summary() {
+    isolated(CASE, "local_filters_cannot_run_during_status_or_summary", || {
+        let f = Fixture::new();
+        f.write(".gitattributes", "a.txt filter=Mixed.name\n");
+        f.write("a.txt", "original\n");
+        f.commit("base");
+        let repo = f.repo();
+        let reads = SummaryReads { status: true, last_commit: true };
+        let marker = f.repository.join("filter-ran");
+        // A size change lets Git detect a modification without converting the bytes.
+        f.write("a.txt", "modified\n");
+        fs::File::options().write(true).open(f.repository.join("a.txt")).unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000)).unwrap();
+        // Install only after open. An earlier safe check must not bless a later change.
+        f.write(".git/drivers", "[filter \"Mixed.name\"]\n clean = echo invoked >filter-ran && cat\n");
+        f.run(&["config", "include.path", "drivers"]);
+        let dir = text(f.run(&["rev-parse", "--absolute-git-dir"]));
+        f.run(&["config", "rocket.trustedFilterDirectory", &dir]);
+        f.run(&["--no-optional-locks", "status", "--porcelain=v2"]);
+        assert!(marker.exists(), "the raw Git control must exercise the filter");
+        fs::remove_file(&marker).unwrap();
+        assert!(!repo.status(&token()).unwrap().entries.is_empty());
+        assert!(!marker.exists());
+        assert_eq!(repo.summary(reads, &token()).unwrap().changes.unwrap().tracked, 1);
+        assert!(!marker.exists());
+        let index = f.run(&["ls-files", "--stage"]);
+        let stage = repo.stage_all(&token()).unwrap();
+        assert!(matches!(stage.result, Err(Error::InvalidInput(_))));
+        assert_eq!(f.run(&["ls-files", "--stage"]), index);
+        assert!(!marker.exists());
+        f.run(&["config", "filter.Mixed.name.process", "echo invoked >filter-ran"]);
+        f.run(&["config", "filter.Mixed.name.required", "true"]);
+        assert_eq!(repo.summary(reads, &token()).unwrap().changes.unwrap().tracked, 1);
+        assert!(!marker.exists());
+        f.run(&["config", "--unset", "filter.Mixed.name.process"]);
+        fs::write(std::env::var_os("GIT_CONFIG_GLOBAL").unwrap(),
+            format!("[rocket]\n trustedFilterDirectory = {dir}\n")).unwrap();
+        repo.status(&token()).unwrap();
+        assert!(marker.exists(), "explicit user trust applies to this Git directory");
+    });
+}
+
+#[test]
 fn summary_reads_the_branch_upstream_changes_and_times() {
     isolated(CASE, "summary_reads_the_branch_upstream_changes_and_times", || {
         let f = Fixture::new();

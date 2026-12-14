@@ -120,6 +120,9 @@ Every operation that writes follows the same rules, so dialogs do not repeat the
 
 ### Open, create and clone
 
+- A copied Git folder can define programs that run during a status check. Rocket disables local file filters on reads and blocks writes that might need them. Changes can look different when a filter is off. Scan folder skips Git directories disguised as ordinary folders inside another checkout.
+- Only after reviewing the repository and its included settings, run git rev-parse --absolute-git-dir in the working tree. To allow its filters, run git config --global --add rocket.trustedFilterDirectory "PATH" with that exact output in place of PATH. Remove trust before replacing the folder with git config --global --fixed-value --unset-all rocket.trustedFilterDirectory "PATH".
+
 - Open lists folders with Git repositories marked by their current branch. Double-click a repository to open it, or a folder to look inside; the arrow at the end of a row goes into any folder. Ctrl+L, or the pencil, takes a typed or pasted path. Hidden and system folders are not listed, as in File Explorer.
 - New repository works in a new folder or in an existing project folder; its parent folder must exist. Under the folder, Rocket says what creating will do before you create. Your project files stay as they are: nothing is staged or committed. Existing repositories, and folders inside another repository, cannot be initialized here; Open it opens the repository instead.
 - Clone accepts an HTTPS URL, an SSH address such as ssh://git@host/owner/repo.git, or a local repository path. The clone goes into a new folder: choose its parent folder, and its name comes from the source until you change it. The parent folder must exist. Rocket refuses existing destinations, including empty folders.
@@ -239,6 +242,7 @@ Every operation that writes follows the same rules, so dialogs do not repeat the
 
 - Adding a remote saves it in this repository's configuration. Nothing is downloaded until you fetch.
 - Editing a remote URL changes it locally. Ref mappings and other settings are preserved, and no connection is made. Without a separate push URL, pushes use the fetch URL.
+- If an address is hidden, the edit field starts empty. Enter a complete replacement URL to change it. Cancel keeps the saved address.
 - Removing a remote deletes its remote-tracking branches from this repository. Local branches and working files remain, and nothing is deleted from the server.
 
 ## Fetch and pull
@@ -442,6 +446,8 @@ Push branches together publishes several branches in one atomic push: every sele
 
 ### Starting from an issue or pull request
 
+Review the source before starting an agent. The agent runs as you and may follow project settings in the author's files, including .claude/settings.json and .mcp.json.
+
 - Start agent on an open issue in Hosting → Issues, or in a pull request's details, opens a new session made from it. Fix with agent on a failed run in Actions does the same for its failed jobs. In New session, the Issue or pull request field takes a number, a link or words from the title; on GitLab a number is an issue's, and a merge request's link finds it. These need the repository's hosting account connected in Hosting, for a repository one of this checkout's remotes points to.
 - Rocket reads the issue's text and comments, or the pull request's review comments, failed checks, description and discussion, when the dialog opens. Bitbucket has no issues; Azure DevOps lists work items. If the read fails or you stop it, Try again; an issue can also Start without its text, with the task's words only. A pull request's session starts on its head, so it needs the read.
 - Task says what the agent is asked to do. For an issue: Fix it, Plan first or Your own task. For a pull request: Address review comments, Fix failing checks or Your own task. Plan first also starts Claude Code with --permission-mode plan, listed in the review with the other arguments; other programs get only its words. Changing Task, or what a pull request puts in the message, writes the message again.
@@ -588,7 +594,7 @@ Push branches together publishes several branches in one atomic push: every sele
 
 - Each line in Arguments is one argument, passed without quoting or a shell.
 - {repo}, {branch}, {commit} and {file} are replaced by the repository folder, the current branch, the selected commit and the selected file.
-- To run a script, choose cmd.exe or powershell.exe as the program. That shell then interprets its arguments, including replaced values such as branch names.
+- Commands using cmd.exe accept literal arguments only. For branch names, paths and inputs, choose a program that treats each argument as data. Other interpreters can execute text passed to them as code.
 - Every run shows the exact command first and runs in the repository folder. Output appears in Activity. Stop ends the program and everything it started; programs it opens, such as an editor, keep running.
 - In the editor, Insert puts a placeholder at the cursor; a checkbox's placeholder gets a line of its own. Runs as shows the command line with each input's default.
 - Import marks each definition New or Same name. One with the same group and name as a command you already have is skipped; rename one of them to keep both. Export says before you click whether the file is new.
@@ -852,6 +858,8 @@ kept only in memory; Activity & diagnostics retains the individual read events.
 
 ### Drawer and terminal
 
+- Paste one line at a time into a shell. A program that enables bracketed paste can also receive several lines and tabs. Rocket rejects embedded terminal control sequences.
+
 - The arrow at the right of the drawer's tab strip collapses the drawer to that strip, which keeps the last operation, or the terminal's state, in view. The arrow, that line or a tab opens the drawer again at the height you left it.
 - The toolbar's Activity and Terminal buttons and Ctrl+` hide the drawer completely. On a collapsed drawer the first press opens it.
 - A running operation has one spinner and one Stop: in the footer of the dialog it came from while that is open, otherwise in its Activity row while the drawer is open, otherwise in the status bar. Anywhere else it is only named. The Terminal menu acts only on the terminal.
@@ -945,6 +953,7 @@ kept only in memory; Activity & diagnostics retains the individual read events.
 - In a test window, a click on pull, force push, Push Branches Together or a remote tag runs an input check first. It shows only if it takes over a second. Stop or Esc drops the click, and so does using the window yourself; nothing has run by then.
 - Only marked test repositories inside the test repositories folder can be controlled. Stop the server to change its port or folder. After an edit, Save keeps it and Discard drops it; Start server waits until you choose one.
 - Connected tools need the access token. Copy token puts it on the clipboard; Rocket never shows it. Rotating the token disconnects clients that still use the old one.
+- Test windows cannot use the system clipboard. Import a patch from a file in the test folder. External fixture programs are disabled by default.
 - Close a controlled test window before stopping its server; closing a test window leaves the server running.
 - On Linux the server's folder, ~/.local/state/rocket/mcp, is yours only (0700) and its settings and token are 0600. Rocket refuses a folder other users can change, or files they can open, and says how to fix it; Rotate token replaces a token others could read.
 

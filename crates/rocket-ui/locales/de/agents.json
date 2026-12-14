@@ -1,4 +1,5 @@
 {
+  "Only start an agent on code you trust. A pull request can supply project settings such as .claude/settings.json or .mcp.json that run programs with your account's access.": "Starte einen Agenten nur für vertrauenswürdigen Code. Ein Pull Request kann Projekteinstellungen wie .claude/settings.json oder .mcp.json enthalten, die Programme mit den Rechten deines Kontos ausführen.",
   "Agent executable": "Agent-Programm",
   "Agents": "Agenten",
   "Arguments · one per line, no shell expansion": "Argumente · eines pro Zeile, keine Shell-Erweiterung",

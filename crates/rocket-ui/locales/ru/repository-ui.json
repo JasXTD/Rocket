@@ -1,4 +1,5 @@
 {
+  "Scan skipped a Git directory inside another working tree.": "При сканировании пропущен каталог Git внутри другого рабочего дерева.",
   "detached at {id}": "HEAD отделён на {id}",
   "Enter a full folder path, such as C:\\Projects\\app.": "Введите полный путь к папке, например C:\\Projects\\app.",
   "Enter an absolute folder path, such as /Users/name/Projects/app.": "Введите абсолютный путь к папке, например /Users/name/Projects/app.",

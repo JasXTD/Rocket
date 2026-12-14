@@ -1,4 +1,5 @@
 {
+  "Scan skipped a Git directory inside another working tree.": "別の作業ツリー内の Git ディレクトリをスキャン対象から除外しました。",
   "detached at {id}": "{id} で HEAD を分離",
   "Enter a full folder path, such as C:\\Projects\\app.": "C:\\Projects\\app のようにフォルダーのフルパスを入力してください。",
   "Enter an absolute folder path, such as /Users/name/Projects/app.": "/Users/name/Projects/app のようにフォルダーの絶対パスを入力してください。",

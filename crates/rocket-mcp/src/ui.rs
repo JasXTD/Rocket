@@ -948,6 +948,9 @@ impl Ui {
             return Ok(());
         }
         let target = request.args["target"].as_str().unwrap();
+        if matches!(target, "edit-copy" | "edit-cut" | "edit-paste" | "repository-patch-clipboard") {
+            return Err("The system clipboard is unavailable through MCP".into());
+        }
         if matches!(target,"agents-review"|"agents-confirm") {
             let f=self.app.agents.form.as_ref().ok_or("Open an agent session review first")?;
             self.agent_record_allowed(&f.proposed())?;
@@ -3010,6 +3013,7 @@ impl Ui {
 }
 impl App for Ui {
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        input.events.retain(|event| !matches!(event, Event::Copy | Event::Cut | Event::Paste(_)));
         self.deliver_raw_input(ctx, input);
         self.app.shortcut_raw_input(ctx, input);
     }

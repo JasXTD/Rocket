@@ -12,6 +12,20 @@ keep detailed test evidence in `VALIDATION.md`.
 
 ## Unreleased
 
+- Opening and listing repositories disables locally configured Git filters by
+  default. The guide explains how to trust a reviewed Git directory. Scans skip
+  bare Git directories inside checkouts, and restores reject short names of Git metadata.
+- Command Prompt starts with the system copy of chcp. Terminal paste blocks
+  unsafe control characters. Custom commands using cmd.exe require literal arguments.
+- Rocket checks the local MCP server's identity before sending its token.
+  MCP windows cannot use the system clipboard and fixture executables need
+  explicit approval at service startup.
+- Remote dialogs hide embedded credentials, confirmations show invisible
+  characters, and agent reviews warn about project settings. Unix AI drafts
+  use private state storage. Windows requires a private state location.
+- Replaced yanked dependency versions and added a crates.io release check.
+  Browser buttons now route through Rocket's checked desktop opener.
+
 - On GitHub.com, **Actions → Run workflow** lets you choose a branch or tag and
   supply workflow inputs. The new **Releases** page lets you create drafts,
   upload files with SHA-256 verification and review the tag, commit, notes and

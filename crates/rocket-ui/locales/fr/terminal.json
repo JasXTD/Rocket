@@ -1,4 +1,5 @@
 {
+  "Paste blocked. Use one line without control characters, or a program that supports bracketed paste.": "Collage bloqué. Utilisez une seule ligne sans caractères de contrôle ou un programme prenant en charge le collage encadré.",
   "$SHELL doesn't name a shell. Choose another shell.": "$SHELL ne désigne aucun shell. Choisissez-en un autre.",
   "$SHELL doesn't name an installed shell": "$SHELL ne désigne aucun shell installé",
   "$SHELL isn't set": "$SHELL n’est pas défini",

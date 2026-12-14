@@ -35,7 +35,7 @@ pub fn target(dialog: &Dialog) -> Option<String> {
     let text = match &dialog.kind {
         DialogKind::AddRemote => dialog.second.trim().to_owned(),
         DialogKind::EditRemote(remote, kind) if *kind == RemoteUrlKind::Push && dialog.flag => {
-            remote.urls.first().map(|u| display(u))?
+            crate::small_dialogs::editable_address(remote.urls.first()?)?
         }
         DialogKind::EditRemote(..) | DialogKind::Clone => dialog.first.trim().to_owned(),
         _ => return None,

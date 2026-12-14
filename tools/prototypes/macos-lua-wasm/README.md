@@ -14,7 +14,7 @@ and the native VM are trusted, hash-reviewed build inputs.
 
 Dependencies were approved on 2026-11-09. All 127 archives matched their official
 SHA-256 hashes and the user reported a clean Malwarebytes scan before extraction.
-The standalone lockfile and `approved-crates.json` bind all 124 registry versions.
+The standalone lockfile and `approved-crates.json` bind all 125 registry versions.
 The December 7 security update pins Wasmtime and Pulley 50.0.4, Cranelift
 0.137.4 and serde_json 1.0.157. It changes 26 of those entries. The November 9
 results below apply to the earlier pins.

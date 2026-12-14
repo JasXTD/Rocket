@@ -226,6 +226,14 @@ impl CustomCommand {
                 )
             })?;
             for part in parts {
+                // cmd.exe reparses its command tail even when launched without a shell.
+                // Only literal arguments can be reviewed as the actual command text.
+                if self.action == CommandAction::Program
+                    && program.file_name().is_some_and(|s| s.eq_ignore_ascii_case("cmd.exe"))
+                    && !matches!(part, Part::Text(_))
+                {
+                    return Err(definition("cmd.exe accepts only literal arguments. Use a program that reads arguments directly for placeholders or inputs."));
+                }
                 if let Part::Input(key) = part {
                     let input =
                         self.inputs.iter().find(|i| i.key == key).ok_or_else(|| {
@@ -642,6 +650,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn command_prompt_accepts_literal_arguments_only() {
+        let mut c = command("/d\n/c\necho safe");
+        c.program = Path::new(&c.program).with_file_name("CmD.ExE").to_string_lossy().into_owned();
+        c.validate().unwrap();
+        for arg in ["{branch}", "prefix={file}", "{repo}", "{path}", "{submodule}"] {
+            c.arguments = format!("/d\n/c\necho {arg}");
+            assert!(c.validate().is_err(), "{arg}");
+        }
+    }
     #[test]
     fn definitions_allow_only_known_placeholders_and_absolute_programs() {
         assert!(command("status\n--short").validate().is_ok());

@@ -515,6 +515,12 @@ impl Repository {
         let provider = request.provider;
         let executable = provider.executable(request.executable.as_deref())?;
         // Each provider invocation starts outside the repository in its own empty directory.
+        // A CLI may look for instructions in parent folders, including /tmp.
+        #[cfg(unix)]
+        let folder = crate::hosting::neutral_directory_in(
+            &crate::local_storage::directory().map_err(|e| Error::io("locate private draft folder", e))?
+        )?;
+        #[cfg(not(unix))]
         let folder = crate::hosting::neutral_directory()?;
         let mut runner = self.runner.clone();
         runner.limits = CommandLimits {

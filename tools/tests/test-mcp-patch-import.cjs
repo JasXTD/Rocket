@@ -1,10 +1,6 @@
 // Native Windows check of 0.52 patch import through authenticated localhost MCP: a patch file
 // dropped on the window opens the reviewed import and applies; a dropped folder opens as a
-// repository; MCP refuses a drop outside the fixture root; Repository → Apply patch from
-// clipboard reviews and applies the clipboard's patch, and other clipboard text only gives a
-// notice. The clipboard case puts synthetic text on the Windows clipboard and restores the
-// previous text afterwards; if the clipboard holds anything but text, that case is skipped
-// and reported rather than overwriting it. Synthetic owned repositories; no network.
+// repository. MCP must refuse outside paths and clipboard access.
 // Usage: node tools/tests/test-mcp-patch-import.cjs
 const fs = require('node:fs'), path = require('node:path'), cp = require('node:child_process');
 const crypto = require('node:crypto'), net = require('node:net'), assert = require('node:assert/strict');
@@ -41,14 +37,6 @@ function patchFor(r, line) {
   return patch;
 }
 
-const ps = script => cp.execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; ' + script], { encoding: 'utf8', windowsHide: true }).trim();
-const clip = {
-  formats: () => JSON.parse(ps('$d=[Windows.Forms.Clipboard]::GetDataObject(); $f=@(); if ($d) { $f=@($d.GetFormats()) }; ConvertTo-Json -Compress -InputObject @{ text=[Windows.Forms.Clipboard]::ContainsText(); formats=$f }')),
-  save: file => ps(`[IO.File]::WriteAllText('${file}', [Windows.Forms.Clipboard]::GetText(), (New-Object Text.UTF8Encoding $false))`),
-  set: file => ps(`[Windows.Forms.Clipboard]::SetText([IO.File]::ReadAllText('${file}', [Text.Encoding]::UTF8))`),
-  clear: () => ps('[Windows.Forms.Clipboard]::Clear()'),
-};
-
 let client, service, state;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const passed = text => { report.cases.push(text); console.error('PASS ' + text); };
@@ -75,12 +63,14 @@ async function closeConsole() { await stable(); if (control('console-close')) aw
 async function closeDialog() { for (let n = 0; state?.dialog && n < 3; n++) await click('dialog-cancel'); assert(!state.dialog, 'Dialog still open'); }
 async function closeWindow() { if (state?.dialog && !state.write) await closeDialog(); await client.tool('rocket_close'); await until(s => ['closed', 'not_started'].includes(s.window) || (s.dialog?.kind === 'quit' && !s.input_pending), 'Close window or exit confirmation'); if (state.dialog?.kind === 'quit') { await client.tool('rocket_click', { target: 'dialog-submit', expected_tab: state.active_tab }); await until(s => ['closed', 'not_started'].includes(s.window), 'Closed window'); } }
 const review = () => until(s => s.dialog?.kind === 'patch-import' && s.dialog.patch?.preview_loaded && !s.dialog.patch.loading && !s.busy, 'Patch review');
-async function menuItem(id) {
+async function checkClipboardBlocked() {
+  const target = 'repository-patch-clipboard';
   await click('menu-repository');
-  if (SUBMENU[id]) { await click(SUBMENU[id]); await stable(); }
-  const visible = () => { const c = control(id); return c && c.rect[3] - c.rect[1] >= 20; };
-  for (let i = 0; i < 8 && !visible(); i++) { await client.tool('rocket_scroll', { target: 'repository-menu-scroll', direction: 'down', pixels: 250, expected_tab: state.active_tab }); await settle(); }
-  await click(id);
+  await click(SUBMENU[target]); await stable();
+  assert.equal(control(target)?.enabled, false);
+  await assert.rejects(client.tool('rocket_click', {target, expected_tab:state.active_tab}), /clipboard|disabled/i);
+  await click('menu-repository');
+  assert(!state.dialog);
 }
 
 async function main() {
@@ -89,7 +79,7 @@ async function main() {
   const dropped = path.join(root, 'change 文.patch');
   fs.writeFileSync(dropped, patchFor(first, 'PRIVATE dropped'));
   try {
-    const exe = path.resolve('target/release/rocket-mcp.exe'); report.executable_sha256 = hash(exe);
+    const exe = path.resolve('target', process.env.ROCKET_TEST_PROFILE === 'debug' ? 'debug' : 'release', 'rocket-mcp.exe'); report.executable_sha256 = hash(exe);
     cp.execFileSync(exe, ['--init-http', profile, root], { env, windowsHide: true });
     const listener = net.createServer(); await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve)); const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
     fs.writeFileSync(path.join(profile, 'settings'), 'ROCKET-MCP-1\n' + port + '\n' + root + '\n');
@@ -123,44 +113,8 @@ async function main() {
     await refused({ paths: [path.join(root, 'missing.patch')] }, /exist|fixture/);
     passed('A dropped folder opens as a repository; drops outside the fixture root or of missing files are refused');
 
-    // The clipboard: only if it holds text or nothing, and restored afterwards.
-    // Only plain text can be put back exactly; any other format (HTML, RTF, images, files)
-    // would be lost, so then the case is skipped. (The first 0.52.0 run checked only for
-    // text: it restored the text of a clipboard that listed 8 formats, leaving 3.)
-    const before = clip.formats();
-    const plain = ['System.String', 'UnicodeText', 'Text', 'Locale', 'OEMText'];
-    report.clipboard_formats_before = before.formats;
-    if (before.formats.some(f => !plain.includes(f))) {
-      report.clipboard_skipped = 'The clipboard held more than plain text; it was left untouched';
-      console.error('SKIP clipboard case: ' + report.clipboard_skipped);
-    } else {
-      const saved = path.join(root, 'clipboard-saved.txt'), text = path.join(root, 'clipboard-patch.txt');
-      if (before.text) clip.save(saved);
-      try {
-        fs.writeFileSync(text, patchFor(first, 'PRIVATE pasted'));
-        clip.set(text);
-        await menuItem('repository-patch-clipboard');
-        await review();
-        assert(state.dialog.patch_clipboard_bytes > 0);
-        assert.equal(state.dialog.patch.path, '');
-        await capture('patch-clipboard-review');
-        await click('dialog-submit');
-        await until(s => !s.dialog?.patch?.applying && !s.busy, 'Applied');
-        assert(fs.readFileSync(notes, 'utf8').includes('PRIVATE pasted'));
-        await closeDialog();
-        first.git(['checkout', '--', '.']);
-        fs.writeFileSync(text, 'PRIVATE ordinary copied text\n');
-        clip.set(text);
-        await menuItem('repository-patch-clipboard');
-        await until(s => !s.busy && /not a patch/.test(s.notice || ''), 'Not-a-patch notice');
-        assert(!state.dialog);
-        await capture('patch-clipboard-not-a-patch');
-        passed('Repository → Apply patch from clipboard reviews and applies the clipboard patch (CRLF normalized by Windows), and ordinary text only gives a notice');
-      } finally {
-        if (before.text) { clip.set(saved); fs.rmSync(saved); } else clip.clear();
-        report.clipboard_restored = before.text ? 'text' : 'cleared (it was empty)';
-      }
-    }
+    await checkClipboardBlocked();
+    passed('Apply patch from clipboard is blocked in MCP');
     await resize(780, 620); await drop([dropped]); await review(); await capture('patch-dropped-narrow'); await closeDialog(); await resize(1480, 920);
     await closeWindow(); await client.raw('POST', '/shutdown');
     const records = fs.readdirSync(root).filter(n => n.startsWith('mcp-logs-')).flatMap(n => fs.readdirSync(path.join(root, n)).filter(x => /^rocket(?:\.\d+)?\.jsonl$/.test(x)).flatMap(x => fs.readFileSync(path.join(root, n, x), 'utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)));

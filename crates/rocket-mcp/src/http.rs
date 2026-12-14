@@ -238,11 +238,29 @@ fn constant_equal(a: &[u8], b: &[u8]) -> bool {
     }
     difference == 0
 }
-fn read_request(stream: &mut TcpStream) -> Result<HttpRequest, Response> {
+fn read_request(stream: &mut TcpStream, bearer: &str) -> Result<HttpRequest, Response> {
     let deadline = Instant::now() + READ_TIMEOUT;
     let mut bytes = Vec::new();
+    let mut proved = false;
     let header_end = loop {
         if let Some(i) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+            // Optional preamble for Rocket's own clients. No request is
+            // authorized by this proof. The normal HTTP checks still follow.
+            if !proved && i + 4 == bytes.len()
+                && let Some(nonce) = bytes[..i].strip_prefix(b"ROCKET-PROBE ")
+            {
+                let invalid = || Response::text(400, "Invalid server probe");
+                let proof = rocket_mcp_control::server_proof(
+                    bearer.strip_prefix("Bearer ").ok_or_else(invalid)?,
+                    std::str::from_utf8(nonce).map_err(|_| invalid())?,
+                    stream.local_addr().map_err(|_| invalid())?.port(),
+                    stream.peer_addr().map_err(|_| invalid())?.port(),
+                ).map_err(|_| invalid())?;
+                write_before(stream, proof.as_bytes(), deadline).map_err(|_| invalid())?;
+                proved = true;
+                bytes.clear();
+                continue;
+            }
             break i + 4;
         }
         if bytes.len() >= MAX_HEADER {
@@ -464,7 +482,7 @@ pub fn spawn(
                         let active = count.clone();
                         active.fetch_add(1, Ordering::AcqRel);
                         workers.push(thread::spawn(move || {
-                            let response = match read_request(&mut stream) {
+                            let response = match read_request(&mut stream, &service.bearer) {
                                 Ok(request) => service.handle(request),
                                 Err(error) => error,
                             };
@@ -561,6 +579,26 @@ mod tests {
         fn drop(&mut self) {
             self.shared.shutdown();
             self.thread.take().unwrap().join().unwrap();
+        }
+    }
+    #[test]
+    fn server_proof_uses_this_socket_and_does_not_replace_http_authentication() {
+        let f = Fixture::new();
+        for authenticated in [false, true] {
+            let mut stream = TcpStream::connect(f.config.address()).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let nonce = "cd".repeat(32);
+            write!(stream, "ROCKET-PROBE {nonce}\r\n\r\n").unwrap();
+            let mut proof = [0; 64];
+            stream.read_exact(&mut proof).unwrap();
+            let token = "ab".repeat(32);
+            assert_eq!(proof, rocket_mcp_control::server_proof(&token, &nonce, f.config.port,
+                stream.local_addr().unwrap().port()).unwrap().as_bytes());
+            let auth = if authenticated { format!("Authorization: Bearer {token}\r\n") } else { String::new() };
+            write!(stream, "GET /health HTTP/1.1\r\nHost: {}\r\n{auth}\r\n", f.config.address()).unwrap();
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).unwrap();
+            assert!(reply.starts_with(if authenticated { "HTTP/1.1 200" } else { "HTTP/1.1 401" }));
         }
     }
     #[test]
