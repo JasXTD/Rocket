@@ -157,14 +157,22 @@ Follow this only when you are ready to create a real remote and upload history.
 Rocket does not generate a README, license or ignore rules during publication.
 Cancellation cannot undo a remote repository that has already been created.
 
+## Run a workflow or publish a release
+
+For a GitHub.com remote, connect the matching account in **Preferences → Accounts**.
+Use **Actions → Run workflow** to start a manual run or **Releases → New draft**
+to prepare a release. See [run workflows and manage releases](../../HOSTING.md#run-workflows-and-manage-releases-on-githubcom)
+for the review and upload steps.
+
 ## Pull requests and other providers
 
 All hosting adapters expose **Details and reviews** with their supported review
-and merge actions. GitHub additionally offers multiline inline comments and
-thread replies/resolve/reopen. Review the preview before every write. GitLab
-approval and Bitbucket/Azure vote endpoints cannot carry accompanying messages;
-publish a separate comment if necessary. Server permissions and merge policies
-still apply, and missing or partial collections are shown explicitly.
+and merge actions. GitHub supports multiline inline comments. The available
+[discussion actions](../../HOSTING.md#discussion-actions) vary by provider.
+Check the preview before every write. GitLab approvals and Bitbucket or Azure
+votes cannot include a message. Publish a separate comment if necessary.
+Server permissions and merge policies still apply. Rocket indicates when
+data is missing or incomplete.
 
 Review/reply drafts and uncertain review, thread and merge results are saved in
 the Windows user-protected local store. Connect the same account and use

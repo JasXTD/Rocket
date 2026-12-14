@@ -32,7 +32,7 @@ programs inherit the user's environment and may use existing credentials. They
 run with the user's access: worktrees are not a security sandbox. Rocket does
 not add options that bypass agent permissions, nor auto-commit, merge or push.
 
-The **GitHub Copilot** preset is pending release. It finds the native `copilot`
+The **GitHub Copilot** preset finds the native `copilot`
 executable on your absolute PATH entries, in `~/.local/bin`, or Windows' WinGet
 links folder. Installed links resolve to their native target for review. If it
 is not found, select the native executable yourself; a Windows `.cmd`/`.bat`
@@ -93,7 +93,7 @@ reference remain. **Forget session** only removes Rocket's record;
 use Worktrees to manage the retained checkout. Failed or cancelled creation can
 leave a registered worktree or branch: inspect it before trying another creation.
 
-### Conversation activity and resume (pending release)
+### Conversation activity and resume
 
 **Track conversation activity** adds session-scoped lifecycle hooks for the
 Claude Code, Codex and Copilot presets. It does not edit provider configuration
@@ -138,7 +138,7 @@ stored nor logged by Rocket. Each run has a bounded capability-protected loopbac
 receiver; stopping or exiting closes it. Provider processes retain their normal
 access and own history. These events never grant permission or trigger a merge.
 
-### Integrate (pending release)
+### Integrate
 
 1. In **Integrate**, choose **Open worktree** to see its Changes view. Review and commit
    the changes you want to bring back; Rocket does not commit them automatically.
@@ -156,7 +156,12 @@ The agent branch and worktree remain after integration. Nothing is pushed,
 deleted, stashed, or discarded automatically. A dirty checkout shows a refusal
 with its files preserved. There is no remote agent service or cost dashboard.
 
-### Starting from an issue, a pull request or a failed run (pending release)
+### Starting from an issue, a pull request or a failed run
+
+Before starting an agent on a pull request, review the author's files and
+project settings, including `.claude/settings.json` and `.mcp.json`. The agent
+runs with your account's permissions. A separate worktree does not isolate it
+from the rest of your computer.
 
 **Start agent** on an open issue in Hosting → Issues, **Start agent** in a pull request's
 details (Address review comments, Fix failing checks or Your own task) and **Fix with

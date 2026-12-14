@@ -1,8 +1,10 @@
 # Hosting accounts and pull requests
 
-The published baseline is [Rocket 0.92.2](docs/releases/0.92.2.md). The discussion
-extensions marked below are pending the next release. Features, permissions and
-validation coverage differ by provider, as described below.
+You can [clone a repository](docs/wiki/Getting-started.md#open-clone-or-create)
+from GitHub, GitLab, Gitea or Forgejo using its Git URL.
+The hosting features below depend on the provider and your account permissions.
+[Rocket 0.92.12](docs/releases/0.92.12.md) adds workflow runs and release
+management for GitHub.com.
 
 Open a repository, then **Repository → Remotes & Hosting → Hosting**; accounts are in **Edit → Preferences → Accounts** (Hosting links there). This is separate from Git transport, Git Credential Manager and system SSH. Connecting a hosting account does not rewrite remotes or local Git configuration.
 
@@ -30,7 +32,7 @@ claim of real-account or self-hosted GitLab acceptance.
 
 | Provider | Server | Repository field | Features |
 | --- | --- | --- | --- |
-| GitHub | https://github.com | owner/repository | PRs, issues, reviewed same-repository/cross-fork creation; PR details, inline reviews and reviewed merge/squash/rebase |
+| GitHub | https://github.com | owner/repository | PRs, issues, reviewed same-repository/cross-fork creation, PR details, inline reviews, reviewed merge/squash/rebase, [workflow runs and releases](#run-workflows-and-manage-releases-on-githubcom) |
 | GitHub Enterprise Server | your HTTPS server origin, optional port | owner/repository | Token accounts; PRs, issues, search, reviewed creation, PR details/reviews and reviewed merge/squash/rebase |
 | GitLab | https://gitlab.com or your HTTPS GitLab server | namespace/project; nested namespaces allowed | MRs, issues, server-side search, reviewed creation; details, comments, approval and merge/squash |
 | Bitbucket Cloud | https://bitbucket.org | workspace/repository | PR creation/details, comments, approval/change requests and merge/squash; no native issue adapter |
@@ -71,8 +73,8 @@ this adapter. Bitbucket Cloud/Server and Azure support comments and review votes
 Their vote endpoints do not accept accompanying text: publish a separate comment
 if needed. Gitea and Forgejo support comments, approvals and change requests with a message.
 GitHub.com/GHES, GitLab, Gitea, Forgejo, Bitbucket Cloud/Server and Azure Services/Server
-publish inline comments. Version 0.92.2 has thread reply/resolve/reopen controls
-for GitHub.com/GHES. The pending discussion extension is described below.
+publish inline comments. See [discussion actions](#discussion-actions) for
+the reply, resolve and reopen controls available on each provider.
 
 GitLab sends one single-line discussion at a time using its exact base/head/start
 diff refs and both old/new paths for a rename. Select **Comment**, leave the
@@ -159,7 +161,7 @@ shows up to 50 threads and 20 comments per thread. Comments are identified by
 GraphQL's 64-bit `fullDatabaseId` (the deprecated 32-bit `databaseId` is not used),
 which GitHub Enterprise Server has from 3.17 on.
 
-### Discussion actions — pending next release
+### Discussion actions
 
 | Provider | Reply | Resolve / reopen |
 | --- | --- | --- |
@@ -632,32 +634,37 @@ Bitbucket Data Center build-status API, which is not used.
 
 ## Run workflows and manage releases on GitHub.com
 
-In the next desktop release, connect the GitHub.com account you want to use
-in **Preferences → Accounts**. Open a repository with a matching remote.
-A remembered sign-in can read lists. Writes require an explicit connection.
+Connect your GitHub.com account in **Preferences → Accounts** and open a
+repository with a matching remote. A remembered sign-in can read lists.
+Writes require an explicit connection.
+
+In **Releases**, switch between **All**, **Drafts** and **Pre-releases**.
+Check the latest badge, author, date, file count and downloads. Use **Load more**
+for older releases or **Open in browser** to see the release on GitHub.
 
 - In **Actions → Run workflow**, choose an active workflow that declares
   `workflow_dispatch`. Enter a branch or tag and any inputs, one `NAME=value`
   per line. For example, enter `architecture=arm64`. Keep secrets out of inputs.
   Review the workflow path, resolved commit and values before choosing **Run workflow**.
 - In **Releases → New draft**, enter the tag, choose the target branch and add a
-  title and notes. **Generate from changes** asks GitHub to write notes from the
-  pull requests merged since the last release; GitHub saves nothing. You can mark
-  a pre-release. **Review** checks the tag and commit, and **Create draft** saves
-  it on GitHub. Rocket never moves an existing tag.
+  title and notes. **Generate from changes** asks GitHub to suggest notes from
+  the pull requests merged since the last release. Preview and edit the notes
+  and mark a pre-release if needed. **Review** checks the tag and commit.
+  **Create draft** saves the draft on GitHub. Rocket never moves an existing tag.
 - On a draft, choose **Add file** and pick one file. The review shows its name,
-  size and SHA-256; **Upload** sends it, and its row shows the transfer. Repeat
-  for additional files. Rocket refuses duplicate names and checks GitHub's
-  returned digest after transfer.
+  size and SHA-256. Choose **Upload** to start the transfer. Track progress in
+  the file row or choose **Stop** to cancel. Rocket refuses duplicate names
+  and checks the size and SHA-256 returned by GitHub. Repeat for additional files.
 - Choose **Review and publish**. **Make it the latest release** is ticked for a
-  full release, as on GitHub; untick it to keep the current latest release. Check
-  the repository, visibility, commit, release notes and every file's SHA-256.
+  full release. Untick it to keep the current latest release. Pre-releases
+  cannot be marked latest. Check the repository, visibility, commit, release
+  notes and every file's SHA-256.
   Only **Publish release** makes the draft available to readers of the repository.
 
 Each confirmation consumes one review. If two minutes pass, or the reviewed
 file or remote state changes, review again. If Rocket cannot verify a write,
 check GitHub before trying again. Rocket does not retry writes automatically.
-See [permissions, limits and CLI examples](CLI.md#github-actions-and-releases-unreleased).
+See [permissions, limits and CLI examples](CLI.md#github-actions-and-releases).
 
 The desktop uses GitHub’s [workflow list](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#list-repository-workflows),
 [release list](https://docs.github.com/en/rest/releases/releases?apiVersion=2026-03-10#list-releases),

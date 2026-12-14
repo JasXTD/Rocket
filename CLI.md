@@ -1,7 +1,7 @@
 # Rocket CLI
 
-This guide covers the current source tree. Sections marked unreleased require a new build.
 The portable packages include `rocket-cli` (`rocket-cli.exe` on Windows).
+Run `rocket-cli --version` to check your installed version.
 Platform requirements and provider-specific limits still apply.
 
 ## Hosting commands
@@ -91,11 +91,12 @@ including local operations. Linux and macOS accept Git 2.56.1 or newer and patch
 releases in the 2.50–2.55 series. The desktop app and MCP use the same
 [Git version requirements](SECURITY.md#git-version-requirements).
 
-## GitHub Actions and releases (unreleased)
+## GitHub Actions and releases
 
-These four CLI commands work with GitHub.com. Each requires an explicit
-`--repository OWNER/REPO` and `--token-env NAME_TOKEN`. Use a token scoped to the
-intended repository. Follow the [hosting credential rules](#hosting-commands) above.
+[Rocket 0.92.12](docs/releases/0.92.12.md) includes four commands for GitHub.com.
+Each requires `--repository OWNER/REPO` and `--token-env NAME_TOKEN`.
+Use a token scoped to the intended repository. Follow the
+[hosting credential rules](#hosting-commands) above.
 Use **Actions write** and **Contents read** for [workflow dispatch](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#create-a-workflow-dispatch-event)
 and ref checks. [Release changes](https://docs.github.com/en/rest/releases/releases?apiVersion=2026-03-10)
 and [asset uploads](https://docs.github.com/en/rest/releases/assets?apiVersion=2026-03-10#upload-a-release-asset)

@@ -34,6 +34,11 @@ language you chose for AI drafts stay unchanged.
 
 ## Open, clone or create?
 
+On the Welcome screen, **Start** sits beside **Recent** in wide windows and
+above it in narrow ones. With seven or more recent repositories, use **Filter**
+to find a name or path. Open **Repository manager** below the list to manage
+all saved repositories.
+
 | What you already have | Choose | What Rocket does |
 | --- | --- | --- |
 | A folder that is already a Git repository | **File → Open Repository** | Opens the existing local repository |
@@ -44,6 +49,11 @@ language you chose for AI drafts stay unchanged.
 address bar. **Clone** needs a source URL or local repository path and a new
 destination. Rocket refuses a clone destination that already exists, even if
 it is empty. It does not overwrite an existing folder to make a clone work.
+
+If Rocket blocks a write because a local Git filter could change the file
+contents, [review the filter](../../SECURITY.md#repository-filters-and-project-trust)
+before enabling it. The [in-app guide](../../crates/rocket-ui/src/guide.md#open-create-and-clone)
+lists the commands to grant and remove trust. Review each submodule separately.
 
 For a private clone, follow [Remotes and accounts](Remotes-and-accounts.md).
 

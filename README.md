@@ -52,10 +52,10 @@ guide.
 > Pick your package on the [download page](https://jasxtd.github.io/Rocket/get.html), or
 > [build from source](#build-and-run).
 
-**New in 0.92.12** — Rocket checks local Git filters in repositories and
-submodules before showing changes. You can run GitHub workflows, prepare
-release drafts and verify uploads from Rocket. All eleven interface languages
-are now supported.
+**New in 0.92.12** — Filter recent repositories on the redesigned Welcome screen,
+run GitHub workflows and publish releases with verified uploads. Rocket checks
+local Git filters in repositories and nested submodules before showing changes.
+All eleven interface languages are now supported.
 [Release notes](docs/releases/0.92.12.md)
 
 ## Features
@@ -132,8 +132,8 @@ are now supported.
   replies and resolution; GitLab server-side search for merge requests and issues.
   Non-GitHub adapters are tested with mock APIs.
 - CI marks on commits and branches, an **Actions** page and **Re-run failed jobs**.
-- Coming in the next release, [GitHub workflow dispatch and releases](HOSTING.md#run-workflows-and-manage-releases-on-githubcom)
-  let you run a workflow, create a draft, upload assets and review a release before publishing.
+- On GitHub.com, [run a workflow or manage releases](HOSTING.md#run-workflows-and-manage-releases-on-githubcom).
+  Create a draft, generate notes, verify uploads and review the release before publishing.
 - **SSH keys**: find, create, unlock and assign per repository, plus Direct key mode without
   ssh-agent.
 
@@ -249,7 +249,7 @@ hosting PRs and reviews, and selected recovery workflows. The CLI covers a subse
 the desktop; see the [command reference and examples](CLI.md) for supported operations,
 preview requirements, exit codes and cancellation.
 
-The next CLI release adds the same [GitHub Actions and release operations](CLI.md#github-actions-and-releases-unreleased)
+The CLI also supports [GitHub Actions and releases](CLI.md#github-actions-and-releases)
 with a separate preview and confirmation for each change.
 
 ## Build and run
