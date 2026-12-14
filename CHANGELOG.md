@@ -12,8 +12,12 @@ keep detailed test evidence in `VALIDATION.md`.
 
 ## Unreleased
 
-- Opening and listing repositories disables locally configured Git filters by
-  default. The guide explains how to trust a reviewed Git directory. Scans skip
+## 0.92.12 — Safer repository checks and GitHub releases
+
+- The Welcome screen puts Start and Recent side by side in wide windows.
+  Filter long lists by name or path and open Repository manager from the list.
+- Rocket disables local Git filters in repositories and submodules by default
+  when reading changes. The guide explains how to trust a reviewed Git directory. Scans skip
   bare Git directories inside checkouts, and restores reject short names of Git metadata.
 - Command Prompt starts with the system copy of chcp. Terminal paste blocks
   unsafe control characters. Custom commands using cmd.exe require literal arguments.
@@ -30,12 +34,9 @@ keep detailed test evidence in `VALIDATION.md`.
   supply workflow inputs. The new **Releases** page lets you create drafts,
   upload files with SHA-256 verification and review the tag, commit, notes and
   assets before publishing. The same four operations are available in `rocket-cli`.
-- **Releases** now works like Actions: each release shows its state, files,
-  downloads and date; a draft's card starts with publishing and whether it
-  becomes the latest release; files show their SHA-256 and upload in their own
-  row; notes are formatted. **New draft** opens beside the list with a branch
-  menu and **Generate from changes**. Every review, **Run workflow**'s too,
-  opens in Rocket's review dialog and shows how long it stays valid.
+- **Releases** shows each release's state, files, downloads and date. You can
+  generate notes from changes, track uploads and choose whether to mark the
+  release as latest. Each review shows how long it stays valid.
 - All eleven interface languages are now supported. Translations now cover the
   Setup Guide, repository management, Git dialogs and results, command palette,
   shortcuts and settings. Language names in Preferences no longer carry a
@@ -46,6 +47,8 @@ keep detailed test evidence in `VALIDATION.md`.
   masked entirely with Xs no longer trigger the token rule.
 - History checks reuse one Git process per object walk. The CLI omits local
   branch and status details when secret protection refuses a push.
+- Code Map follows the displayed commit across views. Comparisons include
+  deletions and explain when a comparison is unavailable.
 
 ## 0.92.11 — Faster repository loading and safer Git operations
 

@@ -52,11 +52,11 @@ guide.
 > Pick your package on the [download page](https://jasxtd.github.io/Rocket/get.html), or
 > [build from source](#build-and-run).
 
-**New in 0.92.11** — Rocket starts loading history while Git checks your files
-and restores your saved branch and sort order on the first read. Long menus
-scroll, automatic fetch wakes idle windows, and Git operations stop before
-overwriting a local file that blocks a folder they need to create.
-[Release notes](docs/releases/0.92.11.md)
+**New in 0.92.12** — Rocket checks local Git filters in repositories and
+submodules before showing changes. You can run GitHub workflows, prepare
+release drafts and verify uploads from Rocket. All eleven interface languages
+are now supported.
+[Release notes](docs/releases/0.92.12.md)
 
 ## Features
 
