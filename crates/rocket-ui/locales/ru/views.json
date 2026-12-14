@@ -25,7 +25,6 @@
   "Clear recent messages": "Очистить недавние сообщения",
   "Clear the path": "Очистить путь",
   "Clear this list; diagnostics keep the records": "Очистить этот список (в диагностике записи сохранятся)",
-  "Click to open": "Щёлкните, чтобы открыть",
   "Clone": "Клонировать",
   "Collapse all merges": "Свернуть все слияния",
   "Collapse merge": "Свернуть слияние",
@@ -115,7 +114,6 @@
   "Multiple or non-UTF-8 URLs must be edited with Git so their original values are preserved.": "Несколько URL или URL не в UTF-8 нужно изменять в Git, чтобы сохранить их исходные значения.",
   "Needs every file version: keep this preview to search changed code": "Нужны все версии файлов: оставьте этот предпросмотр, чтобы искать в изменённом коде",
   "New branch…": "Новая ветка…",
-  "New to Rocket? Setup Guide": "Впервые в Rocket? Мастер настройки",
   "No branches yet. Create the first commit to start one.": "Веток пока нет. Создайте первый коммит, чтобы появилась ветка.",
   "No commits in {scope} add or remove this text under {path}.": "Нет коммитов, которые добавляют или удаляют этот текст в {path} ({scope}).",
   "No commits in {scope} add or remove this text.": "Нет коммитов, которые добавляют или удаляют этот текст ({scope}).",
@@ -213,7 +211,6 @@
   "from {path}": "из {path}",
   "more history remains": "осталась ещё история",
   "no upstream": "нет вышестоящей ветки",
-  "or drop a repository folder anywhere in this window": "или перетащите папку репозитория в любое место этого окна",
   "points to {target}": "указывает на {target}",
   "push uses the fetch address": "отправка использует адрес получения",
   "separate push address": "отдельный адрес отправки",
@@ -375,5 +372,10 @@
     "many": "{count} звёзд"
   },
   "Search repositories": "Поиск репозиториев",
-  "Open repository page": "Открыть страницу репозитория"
+  "Open repository page": "Открыть страницу репозитория",
+  "New to Rocket?": "Впервые в Rocket?",
+  "No recent repositories yet": "Недавних репозиториев пока нет",
+  "Repositories you open appear here with their current branch.": "Открытые вами репозитории появятся здесь вместе с текущей веткой.",
+  "All repositories, folders and workspaces": "Все репозитории, папки и рабочие области",
+  "Drop a repository folder anywhere in this window": "Перетащите папку репозитория в любое место этого окна"
 }

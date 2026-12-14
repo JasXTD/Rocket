@@ -28,7 +28,6 @@
   "Clear recent messages": "مسح الرسائل الأخيرة",
   "Clear the path": "مسح المسار",
   "Clear this list; diagnostics keep the records": "مسح هذه القائمة؛ تحتفظ التشخيصات بالسجلات",
-  "Click to open": "انقر للفتح",
   "Clone": "استنساخ",
   "Collapse all merges": "طي كل عمليات الدمج",
   "Collapse merge": "طي الدمج",
@@ -124,7 +123,6 @@
   "Multiple or non-UTF-8 URLs must be edited with Git so their original values are preserved.": "يجب تحرير عناوين URL المتعددة أو غير المرمّزة بـ UTF-8 باستخدام Git للحفاظ على قيمها الأصلية.",
   "Needs every file version: keep this preview to search changed code": "يتطلب كل إصدارات الملفات: احتفظ بهذه المعاينة للبحث في الكود المعدّل",
   "New branch…": "فرع جديد…",
-  "New to Rocket? Setup Guide": "جديد على Rocket؟ دليل الإعداد",
   "No branches yet. Create the first commit to start one.": "لا فروع بعد. أنشئ الإيداع الأول لبدء فرع.",
   "No commits in {scope} add or remove this text under {path}.": "لا إيداعات في {scope} تضيف هذا النص أو تزيله ضمن {path}.",
   "No commits in {scope} add or remove this text.": "لا إيداعات في {scope} تضيف هذا النص أو تزيله.",
@@ -225,7 +223,6 @@
   "from {path}": "من {path}",
   "more history remains": "يتبقى مزيد من السجل",
   "no upstream": "بلا منبع",
-  "or drop a repository folder anywhere in this window": "أو أفلت مجلد مستودع في أي مكان من هذه النافذة",
   "points to {target}": "يشير إلى {target}",
   "push uses the fetch address": "يستخدم الدفع عنوان الجلب",
   "separate push address": "عنوان دفع منفصل",
@@ -420,5 +417,10 @@
     "other": "النجوم: {count}"
   },
   "Search repositories": "البحث في المستودعات",
-  "Open repository page": "فتح صفحة المستودع"
+  "Open repository page": "فتح صفحة المستودع",
+  "New to Rocket?": "جديد على Rocket؟",
+  "No recent repositories yet": "لا توجد مستودعات حديثة بعد",
+  "Repositories you open appear here with their current branch.": "تظهر هنا المستودعات التي تفتحها مع فرعها الحالي.",
+  "All repositories, folders and workspaces": "كل المستودعات والمجلدات ومساحات العمل",
+  "Drop a repository folder anywhere in this window": "أفلت مجلد مستودع في أي مكان من هذه النافذة"
 }

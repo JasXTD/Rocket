@@ -24,7 +24,6 @@
   "Clear recent messages": "Rensa senaste meddelanden",
   "Clear the path": "Rensa sökvägen",
   "Clear this list; diagnostics keep the records": "Rensa listan; diagnostiken behåller posterna",
-  "Click to open": "Klicka för att öppna",
   "Clone": "Klona",
   "Collapse all merges": "Fäll ihop alla merges",
   "Collapse merge": "Fäll ihop merge",
@@ -112,7 +111,6 @@
   "Multiple or non-UTF-8 URLs must be edited with Git so their original values are preserved.": "Flera URL:er eller URL:er som inte är UTF-8 måste redigeras med Git så att deras ursprungliga värden bevaras.",
   "Needs every file version: keep this preview to search changed code": "Kräver alla filversioner: behåll den här förhandsvisningen för att söka i ändrad kod",
   "New branch…": "Ny gren…",
-  "New to Rocket? Setup Guide": "Ny i Rocket? Kom igång-guide",
   "No branches yet. Create the first commit to start one.": "Inga grenar än. Skapa den första commiten för att starta en.",
   "No commits in {scope} add or remove this text under {path}.": "Inga commits i {scope} lägger till eller tar bort den här texten under {path}.",
   "No commits in {scope} add or remove this text.": "Inga commits i {scope} lägger till eller tar bort den här texten.",
@@ -209,7 +207,6 @@
   "from {path}": "från {path}",
   "more history remains": "mer historik återstår",
   "no upstream": "ingen upstream",
-  "or drop a repository folder anywhere in this window": "eller släpp en repomapp var som helst i det här fönstret",
   "points to {target}": "pekar på {target}",
   "push uses the fetch address": "push använder hämtningsadressen",
   "separate push address": "separat push-adress",
@@ -360,5 +357,10 @@
     "other": "{count} stjärnor"
   },
   "Search repositories": "Sök repon",
-  "Open repository page": "Öppna repots sida"
+  "Open repository page": "Öppna repots sida",
+  "New to Rocket?": "Ny i Rocket?",
+  "No recent repositories yet": "Inga senaste repon än",
+  "Repositories you open appear here with their current branch.": "Repon som du öppnar visas här med sin aktuella gren.",
+  "All repositories, folders and workspaces": "Alla repon, mappar och arbetsytor",
+  "Drop a repository folder anywhere in this window": "Släpp en repomapp var som helst i det här fönstret"
 }

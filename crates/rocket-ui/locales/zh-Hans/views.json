@@ -21,7 +21,6 @@
   "Clear recent messages": "清除最近的提交信息",
   "Clear the path": "清除路径",
   "Clear this list; diagnostics keep the records": "清空此列表；诊断仍会保留记录",
-  "Click to open": "单击打开",
   "Clone": "克隆",
   "Collapse all merges": "折叠所有合并",
   "Collapse merge": "折叠合并",
@@ -103,7 +102,6 @@
   "Multiple or non-UTF-8 URLs must be edited with Git so their original values are preserved.": "多个 URL 或非 UTF-8 URL 必须用 Git 编辑，以保留其原始值。",
   "Needs every file version: keep this preview to search changed code": "需要所有文件版本：请保留此预览后再搜索更改的代码",
   "New branch…": "新建分支…",
-  "New to Rocket? Setup Guide": "初次使用 Rocket？设置向导",
   "No branches yet. Create the first commit to start one.": "还没有分支。创建第一个提交即可开始。",
   "No commits in {scope} add or remove this text under {path}.": "{scope} 中没有在 {path} 下添加或删除此文本的提交。",
   "No commits in {scope} add or remove this text.": "{scope} 中没有添加或删除此文本的提交。",
@@ -197,7 +195,6 @@
   "from {path}": "来自 {path}",
   "more history remains": "还有更多历史",
   "no upstream": "无上游",
-  "or drop a repository folder anywhere in this window": "或将仓库文件夹拖放到此窗口的任意位置",
   "points to {target}": "指向 {target}",
   "push uses the fetch address": "推送使用获取地址",
   "separate push address": "单独的推送地址",
@@ -315,5 +312,10 @@
   "{n} searches left this minute": "本分钟还可搜索 {n} 次",
   "{count} stars": "{count} 个星标",
   "Search repositories": "搜索仓库",
-  "Open repository page": "打开仓库页面"
+  "Open repository page": "打开仓库页面",
+  "New to Rocket?": "初次使用 Rocket？",
+  "No recent repositories yet": "暂无最近使用的仓库",
+  "Repositories you open appear here with their current branch.": "你打开的仓库会显示在这里，并附带其当前分支。",
+  "All repositories, folders and workspaces": "所有仓库、文件夹和工作区",
+  "Drop a repository folder anywhere in this window": "将仓库文件夹拖放到此窗口的任意位置"
 }

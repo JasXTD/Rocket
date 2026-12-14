@@ -21,7 +21,6 @@
   "Clear recent messages": "최근 메시지 지우기",
   "Clear the path": "경로 지우기",
   "Clear this list; diagnostics keep the records": "이 목록을 지웁니다. 진단 기록은 유지됩니다",
-  "Click to open": "클릭하여 열기",
   "Clone": "복제",
   "Collapse all merges": "모든 병합 접기",
   "Collapse merge": "병합 접기",
@@ -103,7 +102,6 @@
   "Multiple or non-UTF-8 URLs must be edited with Git so their original values are preserved.": "URL이 여러 개이거나 UTF-8이 아니면 원래 값이 보존되도록 Git으로 편집해야 합니다.",
   "Needs every file version: keep this preview to search changed code": "모든 파일 버전이 필요합니다. 변경된 코드를 검색하려면 이 미리 보기를 유지하세요",
   "New branch…": "새 브랜치…",
-  "New to Rocket? Setup Guide": "Rocket이 처음이신가요? 시작 가이드",
   "No branches yet. Create the first commit to start one.": "아직 브랜치가 없습니다. 첫 커밋을 만들면 브랜치가 시작됩니다.",
   "No commits in {scope} add or remove this text under {path}.": "{scope}에는 {path} 아래에서 이 텍스트를 추가하거나 제거한 커밋이 없습니다.",
   "No commits in {scope} add or remove this text.": "{scope}에는 이 텍스트를 추가하거나 제거한 커밋이 없습니다.",
@@ -197,7 +195,6 @@
   "from {path}": "{path}에서",
   "more history remains": "남은 기록이 더 있음",
   "no upstream": "업스트림 없음",
-  "or drop a repository folder anywhere in this window": "또는 이 창의 아무 곳에나 리포지토리 폴더를 끌어다 놓으세요",
   "points to {target}": "{target} 가리킴",
   "push uses the fetch address": "푸시에 페치 주소 사용",
   "separate push address": "별도 푸시 주소",
@@ -315,5 +312,10 @@
   "{n} searches left this minute": "이번 1분 동안 남은 검색 {n}회",
   "{count} stars": "스타 {count}개",
   "Search repositories": "리포지토리 검색",
-  "Open repository page": "리포지토리 페이지 열기"
+  "Open repository page": "리포지토리 페이지 열기",
+  "New to Rocket?": "Rocket이 처음이신가요?",
+  "No recent repositories yet": "아직 최근 리포지토리가 없습니다",
+  "Repositories you open appear here with their current branch.": "연 리포지토리가 현재 브랜치와 함께 여기에 표시됩니다.",
+  "All repositories, folders and workspaces": "모든 리포지토리, 폴더 및 작업 공간",
+  "Drop a repository folder anywhere in this window": "이 창의 아무 곳에나 리포지토리 폴더를 끌어다 놓으세요"
 }

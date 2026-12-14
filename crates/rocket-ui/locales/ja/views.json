@@ -21,7 +21,6 @@
   "Clear recent messages": "最近のメッセージをクリア",
   "Clear the path": "パスをクリア",
   "Clear this list; diagnostics keep the records": "この一覧をクリアします（診断ログには記録が残ります）",
-  "Click to open": "クリックして開く",
   "Clone": "クローン",
   "Collapse all merges": "すべてのマージを折りたたむ",
   "Collapse merge": "マージを折りたたむ",
@@ -103,7 +102,6 @@
   "Multiple or non-UTF-8 URLs must be edited with Git so their original values are preserved.": "複数の URL や UTF-8 以外の URL は、元の値を保つため Git で編集してください。",
   "Needs every file version: keep this preview to search changed code": "すべてのファイルのバージョンが必要です。変更されたコードを検索するには、このプレビューを保持してください",
   "New branch…": "新しいブランチ…",
-  "New to Rocket? Setup Guide": "Rocket は初めてですか？セットアップガイド",
   "No branches yet. Create the first commit to start one.": "まだブランチはありません。最初のコミットを作成するとブランチが作られます。",
   "No commits in {scope} add or remove this text under {path}.": "「{scope}」には、{path} 以下でこのテキストを追加または削除したコミットはありません。",
   "No commits in {scope} add or remove this text.": "「{scope}」には、このテキストを追加または削除したコミットはありません。",
@@ -197,7 +195,6 @@
   "from {path}": "{path} から",
   "more history remains": "未確認の履歴があります",
   "no upstream": "アップストリームなし",
-  "or drop a repository folder anywhere in this window": "または、このウィンドウ内の任意の場所にリポジトリのフォルダーをドロップ",
   "points to {target}": "{target} を参照",
   "push uses the fetch address": "プッシュはフェッチのアドレスを使用",
   "separate push address": "プッシュ用の別アドレス",
@@ -315,5 +312,10 @@
   "{n} searches left this minute": "この 1 分間であと {n} 回検索できます",
   "{count} stars": "スター {count}",
   "Search repositories": "リポジトリを検索",
-  "Open repository page": "リポジトリのページを開く"
+  "Open repository page": "リポジトリのページを開く",
+  "New to Rocket?": "Rocket は初めてですか？",
+  "No recent repositories yet": "最近使ったリポジトリはまだありません",
+  "Repositories you open appear here with their current branch.": "開いたリポジトリが現在のブランチとともにここに表示されます。",
+  "All repositories, folders and workspaces": "すべてのリポジトリ、フォルダー、ワークスペース",
+  "Drop a repository folder anywhere in this window": "このウィンドウ内の任意の場所にリポジトリのフォルダーをドロップ"
 }

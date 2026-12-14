@@ -24,7 +24,6 @@
   "Clear recent messages": "Effacer les messages récents",
   "Clear the path": "Effacer le chemin",
   "Clear this list; diagnostics keep the records": "Effacer cette liste ; les diagnostics conservent les enregistrements",
-  "Click to open": "Cliquez pour ouvrir",
   "Clone": "Cloner",
   "Collapse all merges": "Replier toutes les fusions",
   "Collapse merge": "Replier la fusion",
@@ -112,7 +111,6 @@
   "Multiple or non-UTF-8 URLs must be edited with Git so their original values are preserved.": "Les URL multiples ou non UTF-8 doivent être modifiées avec Git pour préserver leurs valeurs d'origine.",
   "Needs every file version: keep this preview to search changed code": "Nécessite toutes les versions des fichiers : conservez cet aperçu pour rechercher dans le code modifié",
   "New branch…": "Nouvelle branche…",
-  "New to Rocket? Setup Guide": "Nouveau sur Rocket ? Guide de configuration",
   "No branches yet. Create the first commit to start one.": "Aucune branche pour l'instant. Créez le premier commit pour en démarrer une.",
   "No commits in {scope} add or remove this text under {path}.": "Aucun commit dans {scope} n'ajoute ni ne retire ce texte sous {path}.",
   "No commits in {scope} add or remove this text.": "Aucun commit dans {scope} n'ajoute ni ne retire ce texte.",
@@ -209,7 +207,6 @@
   "from {path}": "depuis {path}",
   "more history remains": "il reste de l'historique",
   "no upstream": "pas d'amont",
-  "or drop a repository folder anywhere in this window": "ou déposez un dossier de dépôt n'importe où dans cette fenêtre",
   "points to {target}": "pointe vers {target}",
   "push uses the fetch address": "la poussée utilise l'adresse de récupération",
   "separate push address": "adresse de poussée distincte",
@@ -360,5 +357,10 @@
     "other": "{count} étoiles"
   },
   "Search repositories": "Rechercher des dépôts",
-  "Open repository page": "Ouvrir la page du dépôt"
+  "Open repository page": "Ouvrir la page du dépôt",
+  "New to Rocket?": "Nouveau sur Rocket ?",
+  "No recent repositories yet": "Aucun dépôt récent pour l'instant",
+  "Repositories you open appear here with their current branch.": "Les dépôts que vous ouvrez apparaissent ici avec leur branche actuelle.",
+  "All repositories, folders and workspaces": "Tous les dépôts, dossiers et espaces de travail",
+  "Drop a repository folder anywhere in this window": "Déposez un dossier de dépôt n'importe où dans cette fenêtre"
 }

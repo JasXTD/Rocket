@@ -25,7 +25,6 @@
   "Clear recent messages": "Очистити нещодавні повідомлення",
   "Clear the path": "Очистити шлях",
   "Clear this list; diagnostics keep the records": "Очистити цей список (у діагностиці записи збережуться)",
-  "Click to open": "Клацніть, щоб відкрити",
   "Clone": "Клонувати",
   "Collapse all merges": "Згорнути всі злиття",
   "Collapse merge": "Згорнути злиття",
@@ -115,7 +114,6 @@
   "Multiple or non-UTF-8 URLs must be edited with Git so their original values are preserved.": "Кілька URL або URL не в UTF-8 слід змінювати в Git, щоб зберегти їхні початкові значення.",
   "Needs every file version: keep this preview to search changed code": "Потрібні всі версії файлів: залиште цей перегляд, щоб шукати у зміненому коді",
   "New branch…": "Нова гілка…",
-  "New to Rocket? Setup Guide": "Уперше в Rocket? Майстер налаштування",
   "No branches yet. Create the first commit to start one.": "Гілок ще немає. Створіть перший коміт, щоб з'явилася гілка.",
   "No commits in {scope} add or remove this text under {path}.": "Немає комітів, які додають або видаляють цей текст у {path} ({scope}).",
   "No commits in {scope} add or remove this text.": "Немає комітів, які додають або видаляють цей текст ({scope}).",
@@ -213,7 +211,6 @@
   "from {path}": "з {path}",
   "more history remains": "залишилася ще історія",
   "no upstream": "немає відстежуваної гілки",
-  "or drop a repository folder anywhere in this window": "або перетягніть папку репозиторію в будь-яке місце цього вікна",
   "points to {target}": "вказує на {target}",
   "push uses the fetch address": "надсилання використовує адресу отримання",
   "separate push address": "окрема адреса надсилання",
@@ -375,5 +372,10 @@
     "many": "{count} зірок"
   },
   "Search repositories": "Пошук репозиторіїв",
-  "Open repository page": "Відкрити сторінку репозиторію"
+  "Open repository page": "Відкрити сторінку репозиторію",
+  "New to Rocket?": "Уперше в Rocket?",
+  "No recent repositories yet": "Нещодавніх репозиторіїв поки немає",
+  "Repositories you open appear here with their current branch.": "Відкриті вами репозиторії з’являться тут разом із поточною гілкою.",
+  "All repositories, folders and workspaces": "Усі репозиторії, теки та робочі області",
+  "Drop a repository folder anywhere in this window": "Перетягніть папку репозиторію в будь-яке місце цього вікна"
 }

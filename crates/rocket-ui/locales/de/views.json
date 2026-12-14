@@ -24,7 +24,6 @@
   "Clear recent messages": "Letzte Nachrichten leeren",
   "Clear the path": "Pfad leeren",
   "Clear this list; diagnostics keep the records": "Diese Liste leeren; die Diagnose behält die Einträge",
-  "Click to open": "Zum Öffnen klicken",
   "Clone": "Klonen",
   "Collapse all merges": "Alle Merges einklappen",
   "Collapse merge": "Merge einklappen",
@@ -112,7 +111,6 @@
   "Multiple or non-UTF-8 URLs must be edited with Git so their original values are preserved.": "Mehrere oder Nicht-UTF-8-URLs müssen mit Git bearbeitet werden, damit ihre ursprünglichen Werte erhalten bleiben.",
   "Needs every file version: keep this preview to search changed code": "Benötigt alle Dateiversionen: Behalten Sie diese Vorschau, um geänderten Code zu durchsuchen",
   "New branch…": "Neuer Branch…",
-  "New to Rocket? Setup Guide": "Neu bei Rocket? Einrichtungshilfe",
   "No branches yet. Create the first commit to start one.": "Noch keine Branches. Erstellen Sie den ersten Commit, um einen anzulegen.",
   "No commits in {scope} add or remove this text under {path}.": "In {scope} fügt kein Commit diesen Text unter {path} hinzu oder entfernt ihn.",
   "No commits in {scope} add or remove this text.": "In {scope} fügt kein Commit diesen Text hinzu oder entfernt ihn.",
@@ -209,7 +207,6 @@
   "from {path}": "aus {path}",
   "more history remains": "weiterer Verlauf vorhanden",
   "no upstream": "kein Upstream",
-  "or drop a repository folder anywhere in this window": "oder einen Repository-Ordner irgendwo in dieses Fenster ziehen",
   "points to {target}": "zeigt auf {target}",
   "push uses the fetch address": "Push verwendet die Fetch-Adresse",
   "separate push address": "separate Push-Adresse",
@@ -360,5 +357,10 @@
     "other": "{count} Sterne"
   },
   "Search repositories": "Repositorys durchsuchen",
-  "Open repository page": "Repository-Seite öffnen"
+  "Open repository page": "Repository-Seite öffnen",
+  "New to Rocket?": "Neu bei Rocket?",
+  "No recent repositories yet": "Noch keine zuletzt geöffneten Repositorys",
+  "Repositories you open appear here with their current branch.": "Repositorys, die Sie öffnen, erscheinen hier mit ihrem aktuellen Branch.",
+  "All repositories, folders and workspaces": "Alle Repositorys, Ordner und Arbeitsbereiche",
+  "Drop a repository folder anywhere in this window": "Einen Repository-Ordner irgendwo in dieses Fenster ziehen"
 }

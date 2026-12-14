@@ -9,189 +9,305 @@ use crate::{
 use eframe::egui::*;
 use rocket_git::*;
 impl Rocket {
-    /// No repository open: Open / Clone / New cards, the drop hint, recent
-    /// repositories and the Git discovery status.
+    /// No repository open: the header with the Setup Guide; Start (Open folder, Clone, New
+    /// repository) and Recent side by side in a wide window, one above the other in a
+    /// narrow one; Explore; and a status line with Git's discovery and the drop hint. The
+    /// page sits a little above the middle when it fits, and while a folder is dragged over
+    /// the window an outline covers it.
     pub(crate) fn welcome(&mut self, ui: &mut Ui, intents: &mut Vec<Intent>) {
         let ready = self.backend.is_some();
         let dropping = ui.input(|i| !i.raw.hovered_files.is_empty());
-        let top = (ui.available_height() * 0.12).clamp(24.0, 96.0);
+        let area = ui.max_rect();
+        let viewport = ui.available_height();
+        // Last frame's height places the page; a new height re-runs the frame unpainted.
+        let height_id = Id::unique("welcome-height");
+        let last = ui.data(|d| d.get_temp::<f32>(height_id));
+        let filter_id = Id::unique(RECENT_FILTER);
+        let mut filter = ui.data(|d| d.get_temp::<String>(filter_id)).unwrap_or_default();
         ScrollArea::vertical()
             .id_salt("welcome")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let width = (ui.available_width() - 48.0).clamp(300.0, 640.0);
-                ui.add_space(top);
-                ui.horizontal(|ui| {
-                    ui.add_space(((ui.available_width() - width) / 2.0).max(24.0));
-                    ui.vertical(|ui| {
-                        ui.set_width(width);
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        ui.label(RichText::new(tr("Open a repository")).font(semibold(22.0)));
-                        ui.label(
-                            RichText::new(
-                                tr("Each repository opens in its own tab. Nothing changes until you act."),
-                            )
-                            .color(MUTED()),
-                        );
-                        ui.add_space(18.0);
-                        let guided = ui.button(tr("New to Rocket? Setup Guide"));
-                        pages::control(&mut self.frame_widgets, "welcome-setup", &guided, ui.clip_rect());
-                        if guided.clicked() { intents.push(Intent::GuidedSetup); }
-                        ui.add_space(10.0);
-                        let gap = 12.0;
-                        let card = ((width - 2.0 * gap) / 3.0).floor();
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
-                            for (image, title, detail, shortcut, key, enabled, kind) in [
-                                (
-                                    Icon::Folder,
-                                    tr("Open folder"),
-                                    tr("Existing repository"),
-                                    "Ctrl+O",
-                                    "open",
-                                    ready,
-                                    DialogKind::Open,
-                                ),
-                                (
-                                    Icon::Fetch,
-                                    tr("Clone"),
-                                    tr("From a URL or path"),
-                                    "Ctrl+Shift+O",
-                                    "repository-clone-welcome",
-                                    ready,
-                                    DialogKind::Clone,
-                                ),
-                                (
-                                    Icon::Plus,
-                                    tr("New repository"),
-                                    tr("Start tracking a project"),
-                                    "Ctrl+N",
-                                    "repository-new-welcome",
-                                    ready && self.write.is_none(),
-                                    DialogKind::NewRepository,
-                                ),
-                            ] {
-                                let r = start_card(ui, card, image, title, detail, shortcut, enabled);
-                                pages::control(&mut self.frame_widgets, key, &r, ui.clip_rect());
-                                if r.clicked() {
-                                    intents.push(Intent::Dialog(kind));
-                                }
-                            }
-                        });
-                        ui.add_space(16.0);
-                        pages::caption(ui, tr("Explore"));
-                        ui.add_space(4.0);
-                        // Enter opens Explore with this search or address, on the host
-                        // Explore searches now.
-                        let host = self.explore_host();
-                        let hint = if host.is_github() {
-                            tr("Search GitHub or paste a repository address").to_owned()
-                        } else {
-                            crate::i18n::trf!("Search {host} or paste a repository address", host = host.name())
-                        };
-                        let explore = ui.add_enabled(
-                            ready,
-                            TextEdit::singleline(&mut self.explore.query)
-                                .hint_text(hint)
-                                .desired_width(width)
-                                .margin(Margin::symmetric(10, 7)),
-                        );
-                        pages::control(&mut self.frame_widgets, "welcome-explore", &explore, ui.clip_rect());
-                        if explore.lost_focus()
-                            && ui.input(|i| i.key_pressed(Key::Enter))
-                            && !self.explore.query.trim().is_empty()
-                        {
-                            intents.push(Intent::Explore(Some(self.explore.query.clone())));
-                        }
-                        ui.add_space(12.0);
-                        // Dropping works anywhere in the window; the hint lights up while
-                        // a folder is dragged over it.
-                        let (zone, _) =
-                            ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
-                        if dropping {
-                            ui.painter().rect_filled(zone, 8.0, ACCENT_SOFT());
-                        }
-                        ui.painter().rect_stroke(
-                            zone,
-                            8.0,
-                            Stroke::new(1.0, if dropping { BLUE() } else { BORDER() }),
-                            StrokeKind::Inside,
-                        );
-                        ui.painter().text(
-                            zone.center(),
-                            Align2::CENTER_CENTER,
-                            if dropping {
-                                tr("Release to open this folder")
-                            } else {
-                                tr("or drop a repository folder anywhere in this window")
-                            },
-                            FontId::proportional(12.5),
-                            if dropping { BLUE() } else { FAINT() },
-                        );
-                        if !self.recent.is_empty() {
-                            ui.add_space(22.0);
-                            ui.horizontal(|ui| {
-                                pages::caption(ui, tr("Recent"));
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(
-                                        RichText::new(tr("Click to open")).size(11.5).color(FAINT()),
-                                    );
-                                });
-                            });
+                let width = welcome_width(ui.available_width());
+                let columns = width >= WELCOME_COLUMNS;
+                ui.add_space(last.map_or(24.0, |height| ((viewport - height) * 0.4).max(24.0)));
+                let height = ui
+                    .horizontal(|ui| {
+                        ui.add_space(((ui.available_width() - width) / 2.0).max(24.0));
+                        ui.vertical(|ui| {
+                            ui.set_width(width);
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            for (i, path) in self.recent.iter().enumerate() {
-                                let r = recent_row(ui, path, self.recent_heads.get(path));
-                                pages::control(
-                                    &mut self.frame_widgets,
-                                    format!("welcome-recent-{i}"),
-                                    &r,
-                                    ui.clip_rect(),
-                                );
-                                if r.clicked() {
-                                    intents.push(Intent::Open(path.clone()));
-                                }
+                            self.welcome_header(ui, width, intents);
+                            let filtering = self.recent.len() > RECENT_FILTER_FROM;
+                            if columns {
+                                ui.add_space(24.0);
+                                ui.horizontal_top(|ui| {
+                                    ui.spacing_mut().item_spacing.x = WELCOME_GAP;
+                                    ui.vertical(|ui| {
+                                        ui.set_width(WELCOME_START);
+                                        caption_row(ui, tr("Start"), if filtering { FILTER_ROW } else { CAPTION });
+                                        self.start_list(ui, ready, intents);
+                                    });
+                                    ui.vertical(|ui| {
+                                        ui.set_width(width - WELCOME_START - WELCOME_GAP);
+                                        self.recent_section(ui, &mut filter, START_CARD, ready, intents);
+                                    });
+                                });
+                                ui.add_space(28.0);
+                            } else {
+                                ui.add_space(20.0);
+                                caption_row(ui, tr("Start"), CAPTION);
+                                self.start_cards(ui, width, ready, intents);
+                                ui.add_space(20.0);
+                                self.recent_section(ui, &mut filter, 0.0, ready, intents);
+                                ui.add_space(20.0);
                             }
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                        }
-                        ui.add_space(20.0);
-                        if let Some(error) = &self.startup_error {
-                            pages::callout(ui, RED(), error);
-                            ui.add_space(4.0);
-                            let retry = ui.button(tr("Retry Git discovery"));
-                            pages::control(
-                                &mut self.frame_widgets,
-                                "welcome-git-retry",
-                                &retry,
-                                ui.clip_rect(),
-                            );
-                            if retry.clicked() {
-                                self.start_backend();
-                            }
-                        } else if let Some(backend) = &self.backend {
-                            ui.horizontal(|ui| {
-                                let (mark, _) =
-                                    ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                                icon(ui.painter(), mark, Icon::Check, GREEN());
-                                let version = backend
-                                    .version
-                                    .strip_prefix("git version ")
-                                    .unwrap_or(&backend.version);
-                                ui.label(
-                                    RichText::new(trf!("Git {version} found", version))
-                                        .size(12.0)
-                                        .color(FAINT()),
-                                )
-                                .on_hover_text(backend.executable.display().to_string());
-                            });
-                        } else {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(RichText::new(tr("Finding Git…")).size(12.0).color(MUTED()));
-                            });
-                        }
-                    });
+                            self.welcome_explore(ui, width, ready, intents);
+                            ui.add_space(if columns { 22.0 } else { 18.0 });
+                            self.welcome_status(ui, dropping);
+                        })
+                        .response
+                        .rect
+                        .height()
+                    })
+                    .inner;
+                if last.is_none_or(|last| (last - height).abs() > 0.5) {
+                    ui.data_mut(|d| d.insert_temp(height_id, height));
+                    ui.ctx().request_discard("Welcome page height");
+                }
+                ui.add_space(24.0);
+            });
+        ui.data_mut(|d| d.insert_temp(filter_id, filter));
+        if dropping {
+            drop_outline(ui, area);
+        }
+    }
+
+    /// Title and subtitle, with "New to Rocket?" and the Setup Guide at the right when they
+    /// fit beside the subtitle, else on a row under it.
+    fn welcome_header(&mut self, ui: &mut Ui, width: f32, intents: &mut Vec<Intent>) {
+        let subtitle = tr("Each repository opens in its own tab. Nothing changes until you act.");
+        let lead = ui.painter().layout_no_wrap(tr("New to Rocket?").into(), FontId::proportional(12.5), FAINT());
+        let button = pages::button_width(ui, tr("Setup Guide"), 0.0);
+        let guide = lead.size().x + 10.0 + button;
+        let wide = ui.painter().layout_no_wrap(subtitle.into(), TextStyle::Body.resolve(ui.style()), MUTED()).size().x;
+        let beside = wide + 24.0 + guide <= width;
+        let text = ui
+            .vertical(|ui| {
+                ui.set_width(if beside { width - guide - 24.0 } else { width });
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.label(RichText::new(tr("Open a repository")).font(semibold(22.0)));
+                ui.label(RichText::new(subtitle).color(MUTED()));
+            })
+            .response
+            .rect;
+        let guided = if beside {
+            let height = ui.spacing().interact_size.y;
+            let rect = Rect::from_min_size(pos2(text.left() + width - button, text.bottom() - height), vec2(button, height));
+            let at = pos2(rect.left() - 10.0 - lead.size().x, rect.center().y - lead.size().y / 2.0);
+            ui.painter().galley(at, lead, FAINT());
+            ui.put(rect, Button::new(tr("Setup Guide")))
+        } else {
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("New to Rocket?")).size(12.5).color(FAINT()));
+                ui.button(tr("Setup Guide"))
+            })
+            .inner
+        };
+        pages::control(&mut self.frame_widgets, "welcome-setup", &guided, ui.clip_rect());
+        if guided.clicked() {
+            intents.push(Intent::GuidedSetup);
+        }
+    }
+
+    /// Open folder, Clone and New repository: each one's look, shortcut, control name and dialog.
+    fn start_actions(&self, ui: &Ui, ready: bool) -> [StartAction; 3] {
+        let hint = |default| crate::shortcuts::hint(ui.ctx(), default);
+        [
+            StartAction {
+                image: Icon::Folder,
+                title: tr("Open folder"),
+                detail: tr("Existing repository"),
+                shortcut: hint("Ctrl+O"),
+                key: "open",
+                enabled: ready,
+                kind: DialogKind::Open,
+            },
+            StartAction {
+                image: Icon::Fetch,
+                title: tr("Clone"),
+                detail: tr("From a URL or path"),
+                shortcut: hint("Ctrl+Shift+O"),
+                key: "repository-clone-welcome",
+                enabled: ready,
+                kind: DialogKind::Clone,
+            },
+            StartAction {
+                image: Icon::Plus,
+                title: tr("New repository"),
+                detail: tr("Start tracking a project"),
+                shortcut: hint("Ctrl+N"),
+                key: "repository-new-welcome",
+                enabled: ready && self.write.is_none(),
+                kind: DialogKind::NewRepository,
+            },
+        ]
+    }
+
+    /// Start beside Recent: the three actions as rows of one card.
+    fn start_list(&mut self, ui: &mut Ui, ready: bool, intents: &mut Vec<Intent>) {
+        let actions = self.start_actions(ui, ready);
+        let width = ui.available_width();
+        welcome_card().show(ui, |ui| {
+            ui.set_width(width - 2.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, action) in actions.iter().enumerate() {
+                let r = start_row(ui, action, i, actions.len());
+                pages::control(&mut self.frame_widgets, action.key, &r, ui.clip_rect());
+                if r.clicked() {
+                    intents.push(Intent::Dialog(action.kind.clone()));
+                }
+            }
+        });
+    }
+
+    /// Start above Recent in a narrow window: the three actions as cards in a row.
+    fn start_cards(&mut self, ui: &mut Ui, width: f32, ready: bool, intents: &mut Vec<Intent>) {
+        let actions = self.start_actions(ui, ready);
+        let gap = 12.0;
+        let card = ((width - 2.0 * gap) / 3.0).floor();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for action in &actions {
+                let r = start_card(ui, card, action);
+                pages::control(&mut self.frame_widgets, action.key, &r, ui.clip_rect());
+                if r.clicked() {
+                    intents.push(Intent::Dialog(action.kind.clone()));
+                }
+            }
+        });
+    }
+
+    /// Recent: its caption (with a filter once more than six repositories are listed) and a
+    /// card of rows ending in Repository manager, at least `least` tall. With no repositories,
+    /// or none the filter matches, the card says so.
+    fn recent_section(&mut self, ui: &mut Ui, filter: &mut String, least: f32, ready: bool, intents: &mut Vec<Intent>) {
+        let width = ui.available_width();
+        let filtering = self.recent.len() > RECENT_FILTER_FROM;
+        if filtering {
+            ui.allocate_ui_with_layout(vec2(width, FILTER_ROW), Layout::left_to_right(Align::Max), |ui| {
+                pages::caption(ui, tr("Recent"));
+                ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
+                    let field = ui.add(
+                        TextEdit::singleline(filter)
+                            .hint_text(tr("Filter"))
+                            .desired_width(FILTER_WIDTH)
+                            .margin(Margin { left: 26, right: 8, top: 3, bottom: 3 }),
+                    );
+                    let glass = Rect::from_center_size(pos2(field.rect.left() + 14.0, field.rect.center().y), vec2(12.0, 12.0));
+                    icon(ui.painter(), glass, Icon::Search, FAINT());
+                    pages::control(&mut self.frame_widgets, RECENT_FILTER, &field, ui.clip_rect());
                 });
             });
+            ui.add_space(6.0);
+        } else {
+            caption_row(ui, tr("Recent"), CAPTION);
+        }
+        let needle = if filtering { filter.trim().to_lowercase() } else { String::new() };
+        let shown: Vec<usize> = (0..self.recent.len())
+            .filter(|&i| needle.is_empty() || display_path(&self.recent[i]).to_lowercase().contains(&needle))
+            .collect();
+        let rows = if shown.is_empty() { EMPTY_RECENT } else { shown.len() as f32 * RECENT_ROW };
+        let extra = (least - 2.0 - rows - MANAGER_ROW).max(0.0);
+        welcome_card().show(ui, |ui| {
+            ui.set_width(width - 2.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if shown.is_empty() {
+                let (rect, _) = ui.allocate_exact_size(vec2(width - 2.0, EMPTY_RECENT + extra), Sense::hover());
+                if self.recent.is_empty() {
+                    empty_recent(ui, rect, Icon::Clock, tr("No recent repositories yet"), Some(tr("Repositories you open appear here with their current branch.")));
+                } else {
+                    empty_recent(ui, rect, Icon::Search, tr("No matches"), None);
+                }
+            } else {
+                for (n, &i) in shown.iter().enumerate() {
+                    let path = &self.recent[i];
+                    let r = recent_row(ui, path, self.recent_heads.get(path), n == 0);
+                    pages::control(&mut self.frame_widgets, format!("welcome-recent-{i}"), &r, ui.clip_rect());
+                    if r.clicked() {
+                        intents.push(Intent::Open(path.clone()));
+                    }
+                }
+                ui.add_space(extra);
+            }
+            let manager = manager_row(ui, ready && self.write.is_none());
+            pages::control(&mut self.frame_widgets, "welcome-manager", &manager, ui.clip_rect());
+            if manager.clicked() {
+                intents.push(Intent::Dialog(DialogKind::RepositoryManager));
+            }
+        });
+    }
+
+    /// Explore across the page: Enter opens Explore with the search or address, on the host
+    /// Explore searches now.
+    fn welcome_explore(&mut self, ui: &mut Ui, width: f32, ready: bool, intents: &mut Vec<Intent>) {
+        caption_row(ui, tr("Explore"), CAPTION);
+        let host = self.explore_host();
+        let hint = if host.is_github() {
+            tr("Search GitHub or paste a repository address").to_owned()
+        } else {
+            crate::i18n::trf!("Search {host} or paste a repository address", host = host.name())
+        };
+        let enter = ui.painter().layout_no_wrap("Enter".into(), FontId::proportional(11.0), MUTED()).size().x + 12.0;
+        let explore = ui.add_enabled(
+            ready,
+            TextEdit::singleline(&mut self.explore.query)
+                .hint_text(hint)
+                .desired_width(width)
+                .margin(Margin { left: 32, right: (enter + 14.0) as i8, top: 8, bottom: 8 }),
+        );
+        let rect = explore.rect;
+        let glass = Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(14.0, 14.0));
+        icon(ui.painter(), glass, Icon::Search, if ready { MUTED() } else { FAINT() });
+        shortcut_chip(ui.painter(), rect.right() - 7.0, rect.center().y, "Enter");
+        pages::control(&mut self.frame_widgets, "welcome-explore", &explore, ui.clip_rect());
+        if explore.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !self.explore.query.trim().is_empty() {
+            intents.push(Intent::Explore(Some(self.explore.query.clone())));
+        }
+    }
+
+    /// Git's discovery and, once Git is found, the drop hint, lit while a folder is dragged
+    /// over the window.
+    fn welcome_status(&mut self, ui: &mut Ui, dropping: bool) {
+        if let Some(error) = &self.startup_error {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            pages::callout(ui, RED(), error);
+            let retry = ui.button(tr("Retry Git discovery"));
+            pages::control(&mut self.frame_widgets, "welcome-git-retry", &retry, ui.clip_rect());
+            if retry.clicked() {
+                self.start_backend();
+            }
+        } else if let Some(backend) = &self.backend {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (mark, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                icon(ui.painter(), mark, Icon::Check, GREEN());
+                let version = backend.version.strip_prefix("git version ").unwrap_or(&backend.version);
+                ui.label(RichText::new(trf!("Git {version} found", version)).size(12.0).color(FAINT()))
+                    .on_hover_text(backend.executable.display().to_string());
+                ui.add_space(22.0);
+                let ink = if dropping { BLUE() } else { FAINT() };
+                let (arrow, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                icon(ui.painter(), arrow, Icon::ArrowDown, ink);
+                ui.label(RichText::new(tr("Drop a repository folder anywhere in this window")).size(12.0).color(ink));
+            });
+        } else {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(tr("Finding Git…")).size(12.0).color(MUTED()));
+            });
+        }
     }
     pub(crate) fn activity(&mut self, ui: &mut Ui) {
         self.drawer_header(ui, true);
@@ -587,22 +703,116 @@ fn activity_row(
     );
 }
 
-/// A start action on the welcome screen: icon tile, title, purpose and shortcut.
-fn start_card(
-    ui: &mut Ui,
-    width: f32,
+/// The welcome screen's column in an area `available` wide: 72% of it, from 640 to 1040
+/// points, and at least 24 points from each edge.
+pub(crate) fn welcome_width(available: f32) -> f32 {
+    (available * 0.72).clamp(640.0, 1040.0).min(available - 48.0).max(300.0)
+}
+/// From this column width Start and Recent sit side by side.
+const WELCOME_COLUMNS: f32 = 880.0;
+/// Start's width beside Recent, and the gap between them.
+const WELCOME_START: f32 = 320.0;
+const WELCOME_GAP: f32 = 20.0;
+const START_ROW: f32 = 60.0;
+/// Start's card beside Recent: three rows inside a 1-point edge. Recent is never shorter.
+const START_CARD: f32 = 2.0 + 3.0 * START_ROW;
+const RECENT_ROW: f32 = 46.0;
+const MANAGER_ROW: f32 = 40.0;
+/// Recent's card says there is nothing to list in at least this much room.
+const EMPTY_RECENT: f32 = 96.0;
+const CAPTION: f32 = 16.0;
+/// Recent's caption row while it holds the filter.
+const FILTER_ROW: f32 = 24.0;
+const FILTER_WIDTH: f32 = 220.0;
+/// Recent shows its filter once it lists more repositories than this.
+const RECENT_FILTER_FROM: usize = 6;
+/// The filter's control name, and the key its text is kept under between frames.
+const RECENT_FILTER: &str = "welcome-recent-filter";
+
+/// A start action on the welcome screen.
+struct StartAction {
     image: Icon,
-    title: &str,
-    detail: &str,
-    shortcut: &str,
+    title: &'static str,
+    detail: &'static str,
+    /// The shortcut as the user's bindings show it.
+    shortcut: String,
+    key: &'static str,
     enabled: bool,
-) -> Response {
+    kind: DialogKind,
+}
+
+/// The welcome screen's cards: PANEL inside a hairline edge.
+fn welcome_card() -> Frame {
+    Frame::new()
+        .fill(PANEL())
+        .stroke(Stroke::new(1.0, HAIRLINE()))
+        .corner_radius(10)
+}
+
+/// A caption at the foot of a row `height` tall, then the gap to what it names, so Start's
+/// and Recent's captions line up while Recent's row holds its filter.
+fn caption_row(ui: &mut Ui, text: &str, height: f32) {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), height), Layout::bottom_up(Align::Min), |ui| {
+        pages::caption(ui, text)
+    });
+    ui.add_space(6.0);
+}
+
+/// A shortcut key cap whose right edge is `right`, centred on `y`; returns its rectangle.
+fn shortcut_chip(painter: &Painter, right: f32, y: f32, shortcut: &str) -> Rect {
+    let chip = painter.layout_no_wrap(shortcut.into(), FontId::proportional(11.0), MUTED());
+    let rect = Rect::from_min_max(pos2(right - chip.size().x - 12.0, y - 10.0), pos2(right, y + 10.0));
+    painter.rect(rect, 5.0, RAISED(), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
+    painter.galley(rect.center() - chip.size() / 2.0, chip, MUTED());
+    rect
+}
+
+/// The icon tile of a start action.
+fn start_tile(painter: &Painter, tile: Rect, image: Icon, enabled: bool) {
+    painter.rect_filled(tile, 7.0, if enabled { ACCENT_SOFT() } else { RAISED() });
+    icon(painter, tile.shrink(7.0), image, if enabled { BLUE() } else { FAINT() });
+}
+
+/// A start action as a row of Start's card beside Recent: icon tile, title with the
+/// shortcut on its line, and the purpose under both, so the purpose keeps the row's width.
+fn start_row(ui: &mut Ui, action: &StartAction, index: usize, count: usize) -> Response {
     let response = ui.add_enabled(
-        enabled,
+        action.enabled,
+        Button::new("").frame(false).min_size(vec2(ui.available_width(), START_ROW)),
+    );
+    let rect = response.rect;
+    let painter = ui.painter();
+    if action.enabled && (response.hovered() || response.has_focus()) {
+        // Inside the card's 10-point corners and 1-point edge.
+        let top = if index == 0 { 9 } else { 0 };
+        let bottom = if index + 1 == count { 9 } else { 0 };
+        painter.rect_filled(rect, CornerRadius { nw: top, ne: top, sw: bottom, se: bottom }, HOVER());
+    }
+    if index > 0 {
+        painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, HAIRLINE()));
+    }
+    let ink = if action.enabled { TEXT() } else { FAINT() };
+    let tile = Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(28.0, 28.0));
+    start_tile(painter, tile, action.image, action.enabled);
+    let title_y = rect.center().y - 9.0;
+    let chip = shortcut_chip(painter, rect.right() - 12.0, title_y, &action.shortcut);
+    let left = tile.right() + 12.0;
+    clipped_text(ui, Rect::from_min_max(pos2(left, title_y - 9.0), pos2(chip.left() - 8.0, title_y + 9.0)), action.title, 13.5, ink);
+    let detail_y = rect.center().y + 10.0;
+    clipped_text(ui, Rect::from_min_max(pos2(left, detail_y - 8.0), pos2(rect.right() - 12.0, detail_y + 8.0)), action.detail, 12.0, FAINT());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, action.enabled, action.title));
+    response.on_hover_text(format!("{} ({})", action.title, action.shortcut))
+}
+
+/// A start action as a card, for a window too narrow for Start beside Recent: icon tile,
+/// title, purpose and shortcut.
+fn start_card(ui: &mut Ui, width: f32, action: &StartAction) -> Response {
+    let response = ui.add_enabled(
+        action.enabled,
         Button::new("").frame(false).min_size(vec2(width, 96.0)),
     );
     let rect = response.rect;
-    let hot = enabled && (response.hovered() || response.has_focus());
+    let hot = action.enabled && (response.hovered() || response.has_focus());
     let painter = ui.painter();
     painter.rect(
         rect,
@@ -611,52 +821,30 @@ fn start_card(
         Stroke::new(1.0, if hot { BORDER() } else { HAIRLINE() }),
         StrokeKind::Inside,
     );
-    let ink = if enabled { TEXT() } else { FAINT() };
+    let ink = if action.enabled { TEXT() } else { FAINT() };
     let tile = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(28.0, 28.0));
-    painter.rect_filled(tile, 7.0, if enabled { ACCENT_SOFT() } else { RAISED() });
-    icon(
-        painter,
-        tile.shrink(7.0),
-        image,
-        if enabled { BLUE() } else { FAINT() },
-    );
+    start_tile(painter, tile, action.image, action.enabled);
     painter.text(
         pos2(rect.left() + 14.0, rect.top() + 58.0),
         Align2::LEFT_CENTER,
-        title,
+        action.title,
         semibold(13.5),
         ink,
     );
     // The shortcut sits beside the icon so the purpose line keeps the full width.
-    let chip = painter.layout_no_wrap(shortcut.into(), FontId::proportional(11.0), MUTED());
-    let chip_rect = Rect::from_min_max(
-        pos2(
-            rect.right() - 12.0 - chip.size().x - 12.0,
-            tile.center().y - 10.0,
-        ),
-        pos2(rect.right() - 12.0, tile.center().y + 10.0),
-    );
+    shortcut_chip(painter, rect.right() - 12.0, tile.center().y, &action.shortcut);
     clipped_text(
         ui,
         Rect::from_min_max(
             pos2(rect.left() + 14.0, rect.bottom() - 30.0),
             pos2(rect.right() - 12.0, rect.bottom() - 12.0),
         ),
-        detail,
+        action.detail,
         12.0,
         FAINT(),
     );
-    let painter = ui.painter();
-    painter.rect(
-        chip_rect,
-        5.0,
-        RAISED(),
-        Stroke::new(1.0, BORDER()),
-        StrokeKind::Inside,
-    );
-    painter.galley(chip_rect.center() - chip.size() / 2.0, chip, MUTED());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, title));
-    response.on_hover_text(format!("{title} ({shortcut})"))
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, action.enabled, action.title));
+    response.on_hover_text(format!("{} ({})", action.title, action.shortcut))
 }
 
 /// Display only: drop Windows' extended-length prefix (`\\?\`, `\\?\UNC\`).
@@ -672,9 +860,10 @@ pub(crate) fn display_path(path: &std::path::Path) -> String {
     }
 }
 
-/// A recent repository: initial tile, folder name and full path, and its branch once
-/// HEAD has been read (`None` while reading, `Some(None)` when it could not be read).
-fn recent_row(ui: &mut Ui, path: &std::path::Path, head: Option<Option<&Head>>) -> Response {
+/// A recent repository as a row of Recent's card: initial tile, folder name and full path,
+/// and its branch once HEAD has been read (`None` while reading, `Some(None)` when it could
+/// not be read). Rows after the first have a hairline above them.
+fn recent_row(ui: &mut Ui, path: &std::path::Path, head: Option<Option<&Head>>, first: bool) -> Response {
     let full = display_path(path);
     let name = path
         .file_name()
@@ -682,16 +871,18 @@ fn recent_row(ui: &mut Ui, path: &std::path::Path, head: Option<Option<&Head>>) 
     let response = ui.add(
         Button::new("")
             .frame(false)
-            .min_size(vec2(ui.available_width(), 46.0)),
+            .min_size(vec2(ui.available_width(), RECENT_ROW)),
     );
     let rect = response.rect;
-    style::row_background(
-        ui.painter(),
-        rect,
-        false,
-        response.hovered() || response.has_focus(),
-    );
-    let tile = Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), vec2(28.0, 28.0));
+    if response.hovered() || response.has_focus() {
+        // Inside the card's 10-point corners and 1-point edge.
+        let top = if first { 9 } else { 0 };
+        ui.painter().rect_filled(rect, CornerRadius { nw: top, ne: top, sw: 0, se: 0 }, HOVER());
+    }
+    if !first {
+        ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(1.0, HAIRLINE()));
+    }
+    let tile = Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(28.0, 28.0));
     ui.painter().rect_filled(tile, 7.0, RAISED());
     ui.painter().text(
         tile.center(),
@@ -750,6 +941,87 @@ fn recent_row(ui: &mut Ui, path: &std::path::Path, head: Option<Option<&Head>>) 
     }
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
     response.on_hover_text(hover)
+}
+
+/// Recent's last row: Repository manager, with every repository, folder and workspace.
+fn manager_row(ui: &mut Ui, enabled: bool) -> Response {
+    let response = ui.add_enabled(
+        enabled,
+        Button::new("").frame(false).min_size(vec2(ui.available_width(), MANAGER_ROW)),
+    );
+    let rect = response.rect;
+    let title = tr("Repository manager");
+    let shortcut = crate::shortcuts::hint(ui.ctx(), "Ctrl+Shift+M");
+    let painter = ui.painter();
+    if enabled && (response.hovered() || response.has_focus()) {
+        painter.rect_filled(rect, CornerRadius { nw: 0, ne: 0, sw: 9, se: 9 }, HOVER());
+    }
+    painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, HAIRLINE()));
+    let mark = Rect::from_center_size(pos2(rect.left() + 21.0, rect.center().y), vec2(14.0, 14.0));
+    icon(painter, mark, Icon::Database, if enabled { MUTED() } else { FAINT() });
+    let chip = shortcut_chip(painter, rect.right() - 12.0, rect.center().y, &shortcut);
+    let left = mark.right() + 8.0;
+    let name = painter.layout_no_wrap(title.into(), semibold(12.5), ACCENT_TEXT());
+    let after = left + name.size().x + 8.0;
+    painter
+        .with_clip_rect(Rect::from_min_max(pos2(left, rect.top()), pos2(chip.left() - 8.0, rect.bottom())).intersect(painter.clip_rect()))
+        .galley(pos2(left, rect.center().y - name.size().y / 2.0), name, if enabled { ACCENT_TEXT() } else { FAINT() });
+    if after < chip.left() - 8.0 {
+        clipped_text(
+            ui,
+            Rect::from_min_max(pos2(after, rect.top()), pos2(chip.left() - 8.0, rect.bottom())),
+            tr("All repositories, folders and workspaces"),
+            12.0,
+            FAINT(),
+        );
+    }
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, title));
+    response.on_hover_text(format!("{title} ({shortcut})"))
+}
+
+/// What Recent's card says when it has nothing to list.
+fn empty_recent(ui: &Ui, rect: Rect, image: Icon, title: &str, line: Option<&str>) {
+    let painter = ui.painter();
+    let title = painter.layout_no_wrap(title.into(), semibold(13.0), TEXT());
+    let line = line.map(|line| painter.layout(line.into(), FontId::proportional(12.0), FAINT(), rect.width() - 40.0));
+    let height = 28.0 + title.size().y + line.as_ref().map_or(0.0, |l| 4.0 + l.size().y);
+    let mut y = rect.center().y - height / 2.0;
+    icon(painter, Rect::from_center_size(pos2(rect.center().x, y + 10.0), vec2(20.0, 20.0)), image, FAINT());
+    y += 28.0;
+    let below = y + title.size().y + 4.0;
+    painter.galley(pos2(rect.center().x - title.size().x / 2.0, y), title, TEXT());
+    if let Some(line) = line {
+        painter.galley(pos2(rect.center().x - line.size().x / 2.0, below), line, FAINT());
+    }
+}
+
+/// While a folder is dragged over the window: a dashed outline over the page and, in its
+/// middle, what releasing does.
+fn drop_outline(ui: &Ui, area: Rect) {
+    let rect = area.shrink(14.0);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 14.0, BLUE().gamma_multiply(0.08));
+    // A rounded rectangle, clockwise from the top-right corner.
+    let radius = 14.0;
+    let mut outline = Vec::new();
+    for (centre, from) in [
+        (pos2(rect.right() - radius, rect.top() + radius), -90.0_f32),
+        (pos2(rect.right() - radius, rect.bottom() - radius), 0.0),
+        (pos2(rect.left() + radius, rect.bottom() - radius), 90.0),
+        (pos2(rect.left() + radius, rect.top() + radius), 180.0),
+    ] {
+        for step in 0..=6 {
+            let angle = (from + 15.0 * step as f32).to_radians();
+            outline.push(centre + vec2(angle.cos(), angle.sin()) * radius);
+        }
+    }
+    outline.push(outline[0]);
+    painter.extend(Shape::dashed_line(&outline, Stroke::new(2.0, BLUE()), 8.0, 6.0));
+    let text = painter.layout_no_wrap(tr("Release to open this folder").into(), semibold(16.0), BLUE());
+    let card = Rect::from_center_size(rect.center(), vec2(text.size().x + 56.0, 96.0));
+    painter.rect(card, 12.0, PANEL(), Stroke::new(1.0, EDGE_ACCENT()), StrokeKind::Inside);
+    icon(painter, Rect::from_center_size(card.center() - vec2(0.0, 16.0), vec2(24.0, 24.0)), Icon::ArrowDown, BLUE());
+    painter.galley(pos2(card.center().x - text.size().x / 2.0, card.center().y + 8.0), text, BLUE());
 }
 pub(crate) fn commits(
     ui: &mut Ui,
@@ -3900,5 +4172,190 @@ mod tests {
         assert_eq!(split_draft("A\nB"), ("A", "B"));
         assert_eq!(split_draft("A\r\n\r\nB"), ("A", "B"));
         assert_eq!(join_draft("A", ""), "A");
+    }
+}
+
+#[cfg(test)]
+mod welcome_tests {
+    use super::{RECENT_FILTER, WELCOME_COLUMNS, welcome_width};
+    use crate::app::Rocket;
+    use crate::i18n::{Language, scoped, tr};
+    use crate::test_common as common;
+    use eframe::egui::{Context, FullOutput, Id, Pos2, RawInput, Rect, Shape, vec2};
+    use std::{path::Path, thread, time::{Duration, Instant}};
+
+    const NAMES: [&str; 12] = [
+        "app-shell", "Demo_API", "Rocket", "website", "dotfiles", "api-server",
+        "design-tokens", "mobile-app", "game-engine", "notes", "infra", "old-prototype",
+    ];
+
+    #[test]
+    fn welcome_column_grows_with_the_window() {
+        for (window, column) in [(780.0, 640.0), (1100.0, 792.0), (1280.0, 921.6), (1471.0, 1040.0), (1920.0, 1040.0), (680.0, 632.0)] {
+            assert!((welcome_width(window) - column).abs() < 0.01, "{window}: {}", welcome_width(window));
+        }
+        assert!(welcome_width(1100.0) < WELCOME_COLUMNS && welcome_width(1280.0) >= WELCOME_COLUMNS);
+    }
+
+    fn settle(ctx: &Context, app: &mut Rocket) {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        app.poll(ctx);
+        while app.busy() {
+            assert!(Instant::now() < deadline, "Rocket did not settle");
+            thread::sleep(Duration::from_millis(10));
+            app.poll(ctx);
+        }
+    }
+
+    /// `count` recent repositories that do not exist, so each reads as Unavailable.
+    fn recent(ctx: &Context, app: &mut Rocket, root: &Path, count: usize) {
+        app.recent = NAMES.iter().take(count).map(|name| root.join("repositories").join(name)).collect();
+        settle(ctx, app);
+    }
+
+    /// The window laid out as a shown frame settles: three passes, the last one returned.
+    fn frame(ctx: &Context, app: &mut Rocket, width: f32, height: f32) -> FullOutput {
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+        let mut output = None;
+        for _ in 0..3 {
+            app.frame_widgets.clear();
+            let pass = ctx.run_ui(RawInput { screen_rect: Some(bounds), ..Default::default() }, |ui| app.shell(ui, &mut Vec::new()));
+            if let Some(previous) = output.replace(pass) {
+                FullOutput::drop_without_applying_deltas(previous);
+            }
+        }
+        output.expect("three passes")
+    }
+
+    fn rect(app: &Rocket, key: &str) -> Rect {
+        app.frame_widgets.get(key).unwrap_or_else(|| panic!("{key} is on the page")).rect
+    }
+
+    #[test]
+    fn welcome_sets_start_beside_recent_in_a_wide_window_and_above_it_in_a_narrow_one() {
+        common::isolated(
+            "ROCKET_WELCOME_UI_CASE",
+            "views::welcome_tests::welcome_sets_start_beside_recent_in_a_wide_window_and_above_it_in_a_narrow_one",
+            || {
+                let fixture = common::Fixture::new();
+                let ctx = Context::default();
+                ctx.set_fonts(crate::fonts::definitions());
+                let mut app = Rocket::with_log_directory(&ctx, vec![], fixture.root.join("logs"));
+                settle(&ctx, &mut app);
+                assert!(app.backend.is_some(), "{:?}", app.startup_error);
+                recent(&ctx, &mut app, &fixture.root, 3);
+
+                // Wide: Start beside Recent with their first rows level, Recent as tall as Start.
+                frame(&ctx, &mut app, 1480.0, 920.0).drop_without_applying_deltas();
+                let (open, new) = (rect(&app, "open"), rect(&app, "repository-new-welcome"));
+                let (row, manager) = (rect(&app, "welcome-recent-0"), rect(&app, "welcome-manager"));
+                assert!(row.left() >= open.right() + 19.0, "Recent beside Start: {open:?} {row:?}");
+                assert!((row.top() - open.top()).abs() < 1.0, "first rows level: {open:?} {row:?}");
+                assert!((manager.bottom() - new.bottom()).abs() < 1.0, "Recent ends with Start: {new:?} {manager:?}");
+                assert!(!app.frame_widgets.contains_key(RECENT_FILTER), "three repositories need no filter");
+                assert!(ctx.globally_used_rect().right() <= 1480.5, "{:?}", ctx.globally_used_rect());
+
+                // Narrow: Start's cards in a row above Recent, and the page needs no scrolling.
+                frame(&ctx, &mut app, 780.0, 620.0).drop_without_applying_deltas();
+                let (open, clone) = (rect(&app, "open"), rect(&app, "repository-clone-welcome"));
+                let (row, explore) = (rect(&app, "welcome-recent-0"), rect(&app, "welcome-explore"));
+                assert!(clone.left() > open.right() && (clone.top() - open.top()).abs() < 1.0, "cards in a row: {open:?} {clone:?}");
+                assert!(row.top() > open.bottom(), "Recent under Start: {open:?} {row:?}");
+                assert!(explore.height() >= 30.0 && explore.bottom() <= 620.0 - 22.0, "Explore shows unscrolled: {explore:?}");
+                assert!(ctx.globally_used_rect().right() <= 780.5, "{:?}", ctx.globally_used_rect());
+
+                // Twelve: the filter shows, and Start keeps its height beside the longer list.
+                recent(&ctx, &mut app, &fixture.root, 12);
+                frame(&ctx, &mut app, 1480.0, 920.0).drop_without_applying_deltas();
+                assert!(app.frame_widgets.contains_key(RECENT_FILTER));
+                let (new, last) = (rect(&app, "repository-new-welcome"), rect(&app, "welcome-recent-11"));
+                assert!(new.bottom() < last.top(), "Start keeps its height: {new:?} {last:?}");
+
+                // The filter keeps the rows whose path holds its text, under their own names.
+                ctx.data_mut(|d| d.insert_temp(Id::unique(RECENT_FILTER), "demo_api".to_owned()));
+                frame(&ctx, &mut app, 1480.0, 920.0).drop_without_applying_deltas();
+                let mut rows: Vec<&String> = app.frame_widgets.keys().filter(|k| k.starts_with("welcome-recent-") && *k != RECENT_FILTER).collect();
+                rows.sort();
+                assert_eq!(rows, ["welcome-recent-1"]);
+            },
+        );
+    }
+
+    /// Text a frame cut short: elided labels and text running past its clip. The same test
+    /// as `i18n::tests::cut_texts`, which is private to that module.
+    fn cut_texts(output: &FullOutput) -> Vec<String> {
+        fn visit(shape: &Shape, clip: Rect, cut: &mut Vec<String>) {
+            match shape {
+                Shape::Text(text) => {
+                    let rect = text.visual_bounding_rect();
+                    if text.galley.elided || (rect.left() < clip.right() && rect.right() > clip.right() + 0.5) {
+                        cut.push(text.galley.job.text.clone());
+                    }
+                }
+                Shape::Vec(shapes) => shapes.iter().for_each(|s| visit(s, clip, cut)),
+                _ => {}
+            }
+        }
+        let mut cut = Vec::new();
+        for clipped in &output.shapes {
+            visit(&clipped.shape, clipped.clip_rect, &mut cut);
+        }
+        cut
+    }
+
+    /// No language cuts the welcome screen's own text, with no recent repositories and with
+    /// twelve, from the narrowest window up.
+    #[test]
+    fn welcome_text_is_whole_in_every_language() {
+        common::isolated("ROCKET_WELCOME_UI_CASE", "views::welcome_tests::welcome_text_is_whole_in_every_language", || {
+            let fixture = common::Fixture::new();
+            let ctx = Context::default();
+            let mut app = Rocket::with_log_directory(&ctx, vec![], fixture.root.join("logs"));
+            settle(&ctx, &mut app);
+            assert!(app.backend.is_some(), "{:?}", app.startup_error);
+            let mut problems = Vec::new();
+            for language in Language::ALL {
+                scoped(language, || {
+                    ctx.set_fonts(crate::fonts::definitions());
+                    let mut texts: Vec<String> = [
+                        "Open a repository",
+                        "Each repository opens in its own tab. Nothing changes until you act.",
+                        "New to Rocket?",
+                        "Setup Guide",
+                        "Open folder",
+                        "Existing repository",
+                        "Clone",
+                        "From a URL or path",
+                        "New repository",
+                        "Start tracking a project",
+                        "Repository manager",
+                        "All repositories, folders and workspaces",
+                        "Filter",
+                        "No recent repositories yet",
+                        "Repositories you open appear here with their current branch.",
+                        "Drop a repository folder anywhere in this window",
+                        "Search GitHub or paste a repository address",
+                        "Unavailable",
+                    ]
+                    .into_iter()
+                    .map(|english| tr(english).to_owned())
+                    .collect();
+                    texts.extend(["Start", "Recent", "Explore"].map(|caption| tr(caption).to_uppercase()));
+                    for count in [0, 12] {
+                        recent(&ctx, &mut app, &fixture.root, count);
+                        for (width, height) in [(780.0, 620.0), (1100.0, 760.0), (1480.0, 920.0)] {
+                            let output = frame(&ctx, &mut app, width, height);
+                            for cut in cut_texts(&output) {
+                                if texts.contains(&cut) {
+                                    problems.push(format!("{language:?} at {width} with {count} recent: {cut:?} is cut"));
+                                }
+                            }
+                            output.drop_without_applying_deltas();
+                        }
+                    }
+                });
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
     }
 }
