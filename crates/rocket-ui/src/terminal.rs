@@ -142,7 +142,10 @@ impl TerminalPane {
         }
     }
     fn send(&mut self, bytes: &[u8], event: &'static str) {
-        match self.session.input(bytes) {
+        self.input_result(self.session.input(bytes), event);
+    }
+    fn input_result(&mut self, result: std::io::Result<()>, event: &'static str) {
+        match result {
             Ok(()) => {
                 self.error = None;
                 self.events.push(event);
@@ -273,9 +276,8 @@ impl TerminalPane {
             self.error = Some(crate::i18n::tr("This program didn't turn on pasted input. Send the message as one line.").into());
             return;
         }
-        let mut bytes = self.screen.paste_input(&text);
-        bytes.push(b'\r');
-        self.send(&bytes, "terminal_input_queued");
+        let result = self.session.submit_prompt(&self.screen, &text);
+        self.input_result(result, "terminal_input_queued");
         if self.error.is_none() {
             self.command.clear();
             self.first = None;

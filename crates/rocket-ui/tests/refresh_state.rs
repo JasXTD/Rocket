@@ -1,6 +1,8 @@
 #![cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[path = "../../rocket-git/tests/common/mod.rs"]
 mod common;
+#[path = "support/snapshot.rs"]
+mod snapshot;
 use common::Fixture;
 use rocket_git::*;
 use rocket_ui::{
@@ -30,11 +32,8 @@ fn full_snapshot_reduces_commands_and_reads_all_sections_fresh() {
             assert!(snap.warnings.is_empty(), "{:?}", snap.warnings);
             let after = fs::read_to_string(logs.join("rocket.jsonl")).unwrap();
             assert_eq!(
-                after[before.len()..]
-                    .lines()
-                    .filter(|line| line.contains("\"event\":\"git_start\""))
-                    .count(),
-                10
+                snapshot::commands(snapshot::records(&after[before.len()..]).iter()),
+                snapshot::FULL
             );
             let combined = backend
                 .snapshot(
@@ -50,11 +49,8 @@ fn full_snapshot_reduces_commands_and_reads_all_sections_fresh() {
             );
             let combined_log = fs::read_to_string(logs.join("rocket.jsonl")).unwrap();
             assert_eq!(
-                combined_log[after.len()..]
-                    .lines()
-                    .filter(|line| line.contains("\"event\":\"git_start\""))
-                    .count(),
-                10
+                snapshot::commands(snapshot::records(&combined_log[after.len()..]).iter()),
+                snapshot::FULL
             );
             f.run(&["branch", "external"]);
             f.run(&["pack-refs", "--all", "--prune"]);
@@ -263,17 +259,15 @@ fn patch_contains(app: &Rocket, text: &str) -> bool {
     })
 }
 
-fn last_auto_refresh_commands(app: &Rocket) -> usize {
-    *auto_refresh_command_counts(app).last().expect("completed automatic refresh")
+fn last_auto_refresh_commands(app: &Rocket) -> Vec<String> {
+    auto_refresh_commands(app).pop().expect("completed automatic refresh")
 }
-fn auto_refresh_command_counts(app: &Rocket) -> Vec<usize> {
-    let records: Vec<serde_json::Value> = fs::read_to_string(app.log_path.join("rocket.jsonl"))
-        .unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-    assert!(records.iter().all(|r| r["dropped_before"] == 0));
+fn auto_refresh_commands(app: &Rocket) -> Vec<Vec<String>> {
+    let records = snapshot::records(&fs::read_to_string(app.log_path.join("rocket.jsonl")).unwrap());
     records.iter().filter(|r| r["event"] == "request_end" && r["operation"] == "auto_refresh").map(|end| {
         let request = &end["request"];
         assert!(request.as_u64().is_some_and(|id| id != 0));
-        records.iter().filter(|r| r["event"] == "git_start" && &r["request"] == request).count()
+        snapshot::commands(records.iter().filter(|r| &r["request"] == request))
     }).collect()
 }
 
@@ -309,7 +303,7 @@ fn opening_without_rules_or_template_skips_only_absent_settings() {
 fn network_followup_reuses_rules_and_detects_external_changes() {
     common::isolated("ROCKET_UI_TEST_CASE", "network_followup_reuses_rules_and_detects_external_changes", || {
         use rocket_ui::{app::ActiveWrite, backend::Outcome};
-        use std::sync::{Arc, mpsc};
+        use std::sync::Arc;
         let f = Fixture::new();
         f.write("文.rs", "base\n"); f.commit("base T-1");
         let include = f.root.join("links.config");
@@ -340,14 +334,13 @@ fn network_followup_reuses_rules_and_detects_external_changes() {
             // completed write. Native MCP covers the actual network cancellation.
             f.run(&["branch", &format!("external-{label}")]);
             f.write("文.rs", format!("external {label}\n"));
-            app.write = Some(ActiveWrite {
-                owner: Some(app.tabs[0].id), label: label.into(), title: "Synthetic cancelled network write".into(),
-                task: WriteTask::spawn(|_| Ok(Outcome { summary: "Cancelled fixture write".into(), ..Default::default() })).unwrap(),
-                fetch_progress: mpsc::channel().1, clone_progress: mpsc::channel().1,
-                force_push_progress: mpsc::channel().1, force_push_phase: None,
-                progress: String::new(), fraction: None, cancelling: true,
-                started: Instant::now(), submitted_draft: None,
-            });
+            let task = WriteTask::spawn(|_| Ok(Outcome {
+                summary: "Cancelled fixture write".into(),
+                ..Default::default()
+            })).unwrap();
+            let mut write = ActiveWrite::without_progress(Some(app.tabs[0].id), label, task);
+            write.cancelling = true;
+            app.write = Some(write);
             until(&mut app, &ctx, |a| a.write.is_none());
             assert!(app.tabs[0].background_refresh);
             assert!(!app.tabs[0].loading(), "background reconciliation must not block navigation");
@@ -406,12 +399,13 @@ fn real_fetch_and_pull_reconcile_once_and_publish_external_changes() {
             f.run_at(&peer, &["commit", "-m", "incoming"]);
             f.run_at(&peer, &["push", "origin", "main"]);
             let tip = f.run_at(&peer, &["rev-parse", "HEAD"]);
-            let counts = auto_refresh_command_counts(&app).len();
+            let before = auto_refresh_commands(&app).len();
             app.dispatch(Intent::Execute(app.tabs[0].id, action));
             assert!(app.write.is_some());
             settled(&mut app, &ctx);
-            let refreshes = auto_refresh_command_counts(&app);
-            assert_eq!(&refreshes[counts..], &[10], "exactly one complete post-fetch snapshot");
+            let refreshes = auto_refresh_commands(&app);
+            assert_eq!(refreshes.len(), before + 1, "exactly one post-fetch snapshot");
+            assert_eq!(refreshes[before], snapshot::FULL);
             let log = fs::read_to_string(app.log_path.join("rocket.jsonl")).unwrap();
             let records: Vec<serde_json::Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
             assert!(!records.iter().any(|r| r["event"] == "step_start" && r["operation"] == "refresh"
@@ -517,8 +511,8 @@ fn worktree_refresh_reuses_history_but_reads_changes_and_selected_diff_fresh() {
             f.write("a.rs", format!("{value}\n"));
             until(&mut app, &ctx, |a| a.tabs[0].refresh_count > count && !a.busy());
             let commands = last_auto_refresh_commands(&app);
-            println!("worktree_refresh_git_commands={commands}");
-            assert_eq!(commands, 4, "one discovery, two configuration guards and fresh status");
+            assert_eq!(commands, ["config", "config", "config", "ls-files", "rev-parse", "status"],
+                "discovery, two configuration guards and a fresh status with filter and gitlink checks");
             assert_eq!(app.tabs[0].commits().as_ptr(), history);
             assert_eq!(app.tabs[0].draft, "KEEP draft 文");
             app.dispatch(Intent::View(View::Changes));
@@ -574,8 +568,7 @@ fn metadata_and_included_configuration_force_complete_refreshes() {
         f.write("a", "included\n");
         until(&mut app, &ctx, |a| a.tabs[0].refresh_count > count && !a.busy());
         assert!(app.tabs[0].snapshot.as_ref().unwrap().remotes.iter().any(|r| r.name == b"after"));
-        // Full refreshes reuse the guard's config for remotes and need 10 reads.
-        assert!(last_auto_refresh_commands(&app) >= 10, "configuration changes require every section");
+        assert!(last_auto_refresh_commands(&app).len() >= snapshot::FULL.len(), "configuration changes require every section");
         f.run(&["branch", "external"]); f.run(&["pack-refs", "--all", "--prune"]);
         f.run(&["stash", "push", "-m", "synthetic stash"]);
         fs::write(f.repository.join(".git/MERGE_HEAD"), f.run(&["rev-parse", "HEAD"])).unwrap();
@@ -583,7 +576,7 @@ fn metadata_and_included_configuration_force_complete_refreshes() {
         until(&mut app, &ctx, |a| !a.busy() && a.tabs[0].snapshot.as_ref().is_some_and(|s|
             s.branches.iter().any(|b| b.reference == b"refs/heads/external") && s.stashes.len() == 1
             && s.state.as_ref().is_some_and(|s| s.merge_heads.len() == 1)));
-        assert!(last_auto_refresh_commands(&app) >= 10);
+        assert!(last_auto_refresh_commands(&app).len() >= snapshot::FULL.len());
         fs::remove_file(f.repository.join(".git/MERGE_HEAD")).unwrap();
         f.commit("external new HEAD");
         let expected = f.repo().head(&CancellationToken::new()).unwrap();
@@ -621,7 +614,7 @@ fn late_metadata_change_requires_full_refresh_before_reuse() {
         let mut app = Rocket::with_log_directory(&ctx, vec![f.repository.clone()], f.root.join("logs"));
         settled(&mut app, &ctx);
         app.tabs[0].draft = "KEEP late draft".into();
-        let initial_requests = auto_refresh_command_counts(&app).len();
+        let initial_requests = auto_refresh_commands(&app).len();
         f.write("a", "automatic read");
         until(&mut app, &ctx, |a| a.tabs[0].refresh.is_some());
         let watch = app.tabs[0].snapshot.as_ref().unwrap().watcher.as_ref().unwrap().clone();
@@ -634,8 +627,8 @@ fn late_metadata_change_requires_full_refresh_before_reuse() {
         }
         until(&mut app, &ctx, |a| !a.busy() && a.tabs[0].snapshot.as_ref().unwrap()
             .branches.iter().any(|b| b.reference == b"refs/heads/late-branch"));
-        let commands = auto_refresh_command_counts(&app);
-        assert!(commands[initial_requests..].iter().any(|count| *count >= 10),
+        let commands = auto_refresh_commands(&app);
+        assert!(commands[initial_requests..].iter().any(|ops| ops.len() >= snapshot::FULL.len()),
             "metadata requires a complete read; later coalesced worktree events may use the fast path: {commands:?}");
         assert_eq!(app.tabs[0].draft, "KEEP late draft");
         assert_eq!(fs::read(f.repository.join(".git/index")).unwrap(), index);

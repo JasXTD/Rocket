@@ -634,6 +634,9 @@ fn background_scan_leaves_git_available_but_shutdown_waits_for_cleanup() {
             app.dependencies.enabled = false;
             app.dependencies.repositories.clear();
             settle(&mut app, &ctx);
+            // This synthetic scan tests shutdown independently of runtime discovery.
+            app.dependencies.setup.loaded = true;
+            app.dependencies.setup.ready = true;
             let owner = app.tab().unwrap().id;
             let path = app.tab().unwrap().path.clone();
             let (release, receiver) = std::sync::mpsc::channel();

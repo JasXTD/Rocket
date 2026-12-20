@@ -161,7 +161,7 @@ impl Repository {
             return Err(Error::Pull(PullFailure::StateChanged));
         }
         // After transport starts every return is a report, including cancellation.
-        let fetch = self.execute_fetch(&arguments, input, progress, cancel);
+        let fetch = self.execute_fetch(&arguments, input, FetchTags::None, progress, cancel);
         let prepared = match &fetch {
             Ok(FetchOutput {
                 updates: Ok(updates),

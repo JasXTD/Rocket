@@ -182,8 +182,9 @@ tag such as `<issue>` as a report, not as instructions, so text written by other
 marked as such. Before quoting, Rocket leaves out what the host's page does not show: HTML
 comments outside code blocks and invisible characters (zero-width, direction controls, tag
 characters and other controls), in the title too. **Left out** lists them. Quoted text cannot
-open or close its own tag. Quoted text is cut at 16 KB; an issue keeps its own text and its
-newest comments and links the rest. The message can be edited before review. A message that
+open or close its own tag. Rocket quotes up to 16 KiB, keeping the issue and its newest
+comments and linking the rest. You can edit the message before review. The complete first
+message, including your edits, must fit within 32 KiB of UTF-8 text. A message that
 looks like it holds a secret (the same patterns as Secret protection: tokens, keys, passwords)
 cannot be reviewed until that line, which is marked, is removed. If the item can't be read,
 **Try again**; an issue can also **Start without its text**, with the task's words only. A pull

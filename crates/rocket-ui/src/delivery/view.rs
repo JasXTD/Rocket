@@ -105,9 +105,30 @@ fn row_when(r: &GitHubRelease, now: u64) -> String {
     }
 }
 
+/// An in-flight write still needs polling and a Stop button after disconnect.
+/// Keep the previous account's form and review out of the new account's view.
+fn disconnected_send(ui: &mut Ui, state: &mut State, widgets: &mut Widgets) -> bool {
+    if state.live || !state.sending() {
+        return false;
+    }
+    pages::busy_line(ui, tr("Sending the request"));
+    for panel in [&mut state.release, &mut state.workflow] {
+        if let Some(write) = &panel.write
+            && button(ui, widgets, "delivery-stop", tr("Stop"), false, !panel.stopping)
+        {
+            write.cancel();
+            panel.stopping = true;
+        }
+    }
+    true
+}
+
 /// Actions → Run workflow: its form in place of the runs, and its review dialog.
 pub(crate) fn workflow(ui: &mut Ui, tab: &mut Tab, open: bool, intents: &mut Vec<Intent>, widgets: &mut Widgets) -> bool {
     let state = &mut tab.delivery;
+    if disconnected_send(ui, state, widgets) {
+        return true;
+    }
     if !state.running_workflow() && !open {
         if let Some(text) = state.workflow.success.clone() {
             Frame::new().inner_margin(Margin { left: 24, right: 24, top: 0, bottom: 10 }).show(ui, |ui| {
@@ -160,12 +181,17 @@ pub(crate) fn workflow(ui: &mut Ui, tab: &mut Tab, open: bool, intents: &mut Vec
 /// The Run workflow review alone, for when Actions can't show its form: a review still
 /// open, or still sending, must stay on screen.
 pub(crate) fn workflow_review(ui: &mut Ui, tab: &mut Tab, widgets: &mut Widgets) {
-    review::show(ui.ctx(), &mut tab.delivery, false, &HashMap::new(), widgets);
+    if !disconnected_send(ui, &mut tab.delivery, widgets) {
+        review::show(ui.ctx(), &mut tab.delivery, false, &HashMap::new(), widgets);
+    }
 }
 
 /// The Releases page.
 pub(crate) fn releases(ui: &mut Ui, tab: &mut Tab, intents: &mut Vec<Intent>, widgets: &mut Widgets) {
     ui.set_clip_rect(ui.clip_rect().intersect(ui.available_rect_before_wrap()));
+    if disconnected_send(ui, &mut tab.delivery, widgets) {
+        return;
+    }
     let compact = ui.available_width() < COMPACT;
     let local = form::Local::read(tab);
     let state = &mut tab.delivery;
@@ -578,7 +604,12 @@ fn release_row(ui: &mut Ui, r: &GitHubRelease, selected: bool, latest: bool, com
 #[allow(clippy::too_many_arguments)]
 fn details_card(ui: &mut Ui, rect: Rect, state: &mut State, local: &form::Local, repo: &ForgeRepository, now: u64, intents: &mut Vec<Intent>, widgets: &mut Widgets) {
     ui.painter().rect(rect, 8.0, VIEW_BG(), Stroke::new(1.0, CARD_STROKE()), StrokeKind::Inside);
-    let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(18.0, 14.0))).layout(Layout::top_down(Align::Min)));
+    // Text edits also keep undo history in egui, outside the draft itself.
+    let login = state.scope.as_ref().map(|(_, session)| session.login());
+    let mut child = ui.new_child(UiBuilder::new()
+        .id_salt((repo.config().server(), repo.config().fixture_port(), repo.path(), login))
+        .max_rect(rect.shrink2(vec2(18.0, 14.0)))
+        .layout(Layout::top_down(Align::Min)));
     child.set_clip_rect(rect.shrink(1.0).intersect(ui.clip_rect()));
     let ui = &mut child;
     if state.drafting && state.draft.is_some() {

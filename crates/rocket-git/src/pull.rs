@@ -54,9 +54,9 @@ impl Repository {
             // removes every askpass route.
             let mut quiet_arguments = args(&["-c", "credential.interactive=never"]);
             quiet_arguments.extend(arguments);
-            self.execute_quiet_fetch(&quiet_arguments, input, cancel)
+            self.execute_quiet_fetch(&quiet_arguments, input, FetchTags::None, cancel)
         } else {
-            self.execute_fetch(&arguments, input, progress, cancel)
+            self.execute_fetch(&arguments, input, FetchTags::None, progress, cancel)
         };
         let update = match &fetch {
             Ok(FetchOutput {

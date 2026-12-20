@@ -40,6 +40,9 @@ pub(crate) struct State {
     /// The New draft form. It stays while other releases are looked at, until Cancel
     /// or Create draft.
     draft: Option<Draft>,
+    /// In-memory only, scoped to this tab, verified GitHub login and repository.
+    /// Never keep a session, preview or pending request here.
+    saved_drafts: Vec<(ForgeRepository, String, Draft)>,
     /// The details pane shows the New draft form.
     drafting: bool,
     /// Generate from changes was clicked; the read starts with the next poll.
@@ -87,6 +90,7 @@ pub(crate) struct State {
 struct Draft {
     tag: String,
     target: String,
+    initial_target: String,
     title: String,
     notes: String,
     prerelease: bool,
@@ -94,7 +98,8 @@ struct Draft {
 
 impl Draft {
     fn has_text(&self) -> bool {
-        !self.tag.is_empty() || !self.title.is_empty() || !self.notes.is_empty()
+        self.prerelease || self.target != self.initial_target
+            || !self.tag.is_empty() || !self.title.is_empty() || !self.notes.is_empty()
     }
     fn request(&self) -> GitHubRequest {
         GitHubRequest::Create {
@@ -356,7 +361,32 @@ impl State {
         self.release.write.is_some() || self.workflow.write.is_some()
     }
     pub(crate) fn has_draft(&self) -> bool {
-        self.release.write.is_none() && self.draft.as_ref().is_some_and(Draft::has_text)
+        !self.saved_drafts.is_empty()
+            || (self.release.write.is_none() && self.draft.as_ref().is_some_and(Draft::has_text))
+    }
+
+    fn leave_scope(&mut self, repo: ForgeRepository, login: &str) -> bool {
+        let draft = self.draft.take().filter(Draft::has_text);
+        let kept = draft.is_some();
+        if let Some(draft) = draft {
+            self.saved_drafts.push((repo, login.to_owned(), draft));
+        }
+        *self = Self {
+            reach: self.reach.take(),
+            saved_drafts: std::mem::take(&mut self.saved_drafts),
+            ..Self::default()
+        };
+        kept
+    }
+
+    fn resume_draft(&mut self, repo: &ForgeRepository, login: &str) {
+        if self.live && self.draft.is_none()
+            && let Some(index) = self.saved_drafts.iter().position(|(r, user, _)| r == repo && user == login)
+        {
+            self.draft = Some(self.saved_drafts.swap_remove(index).2);
+            self.drafting = true;
+            self.focused = true;
+        }
     }
     pub(crate) fn running_workflow(&self) -> bool {
         self.workflow.form.is_some()
@@ -395,8 +425,10 @@ impl State {
     /// Start or continue the New draft form.
     fn new_draft(&mut self, target: Option<String>) {
         if self.draft.is_none() {
+            let target = target.unwrap_or_default();
             self.draft = Some(Draft {
-                target: target.unwrap_or_default(),
+                initial_target: target.clone(),
+                target,
                 ..Default::default()
             });
             self.generate = None;
@@ -582,9 +614,10 @@ impl Rocket {
                     && r.config().provider() == ForgeProvider::GitHub
                     && r.config().fixture_port() == self.forge.fixture
             });
+            let live = scope.is_some_and(|(_, session)| self.forge.session.as_ref().is_some_and(|s| Arc::ptr_eq(s, session)));
             let same =
                 matches!((&state.scope, scope), (Some((old, a)), Some((new, b))) if old == new && Arc::ptr_eq(a, b));
-            if !same && state.scope.is_some() {
+            if (!same || (!live && (state.live || state.draft.is_some()))) && state.scope.is_some() {
                 // Never apply a late reply, file choice or preview to a new login or remote.
                 if state.sending() {
                     state.live = false;
@@ -599,28 +632,12 @@ impl Rocket {
                         }
                     }
                 }
-                let reach = state.reach.take();
-                *state = State {
-                    reach,
-                    ..State::default()
-                };
+                let (old_repo, old_session) = state.scope.take().expect("checked above");
+                if state.leave_scope(old_repo, old_session.login()) && self.notice.is_none() {
+                    self.notice = Some(tr("Release draft kept in this tab. Reconnect to the same account and repository to resume it.").into());
+                }
             }
             let Some((repo, session)) = scope else { continue };
-            let live = self.forge.session.as_ref().is_some_and(|s| Arc::ptr_eq(s, session));
-            if state.live && !live {
-                // Reviews belong to the connection that made them; a write running goes on.
-                state.workflow.close_review();
-                if state.release.write.is_none() {
-                    state.release.close_review();
-                    state.release.form = None;
-                }
-                state.workflow.preview = None;
-                state.release.preview = None;
-                state.workflow.read = None;
-                state.release.read = None;
-                state.generate = None;
-                state.upload_for = None;
-            }
             state.live = live;
             if !visible || i != self.active || !matches!(tab.view, View::Actions | View::Releases) || preview {
                 continue;
@@ -628,6 +645,7 @@ impl Rocket {
             let Some(backend) = self.backend.clone() else { continue };
             state.scope.get_or_insert_with(|| (repo.clone(), session.clone()));
             if tab.view == View::Releases {
+                state.resume_draft(repo, session.login());
                 // The first time the page shows, it reads the newest releases.
                 if state.reads == 0 && state.list.is_none() && state.list_error.is_none() && state.want.is_none() {
                     state.want = Some(1);
@@ -737,6 +755,46 @@ mod tests {
         let all = [listed(6, true), pre, listed(4, false)];
         let shown = |show: Show| all.iter().filter(|r| show.includes(r)).map(|r| r.id).collect::<Vec<_>>();
         assert_eq!((shown(Show::All), shown(Show::Drafts), shown(Show::Prereleases)), (vec![6, 5, 4], vec![6], vec![5]));
+    }
+
+    #[test]
+    fn release_drafts_survive_disconnect_but_reviews_and_other_logins_cannot_reuse_them() {
+        let config = ForgeConfig::new(ForgeProvider::GitHub, "https://github.com").unwrap();
+        let repo = ForgeRepository::new(config.clone(), "team/one").unwrap();
+        let other = ForgeRepository::new(config, "team/two").unwrap();
+        let mut state = State { live: true, ..Default::default() };
+        state.new_draft(Some("main".into()));
+        let draft = state.draft.as_mut().unwrap();
+        draft.notes = "unpublished notes".into();
+        draft.tag = "v1".into();
+        state.release.edit(draft.request());
+        state.release.ask(&Context::default(), Command::Preview);
+        assert!(state.leave_scope(repo.clone(), "author"));
+        assert!(state.has_draft() && !state.reviewing(View::Releases));
+        assert!(state.release.form.is_none() && state.release.next.is_none());
+        state.resume_draft(&repo, "author"); // remembered read-only account
+        assert!(state.draft.is_none());
+        state.live = true;
+        state.resume_draft(&other, "author");
+        state.resume_draft(&repo, "someone-else");
+        assert!(state.draft.is_none());
+        state.new_draft(None);
+        state.draft.as_mut().unwrap().notes = "other notes".into();
+        assert!(state.leave_scope(repo.clone(), "someone-else"));
+        state.live = true;
+        state.resume_draft(&repo, "author");
+        let draft = state.draft.as_ref().unwrap();
+        assert_eq!((&*draft.notes, &*draft.tag, &*draft.target), ("unpublished notes", "v1", "main"));
+        assert!(state.drafting && state.focused);
+        state.draft = None;
+        assert!(state.has_draft());
+        state.resume_draft(&repo, "someone-else");
+        assert_eq!(state.draft.take().unwrap().notes, "other notes");
+        assert!(!state.has_draft());
+        state.new_draft(Some("main".into()));
+        assert!(!state.has_draft());
+        state.draft.as_mut().unwrap().target = "release".into();
+        assert!(state.has_draft());
     }
 
     #[test]

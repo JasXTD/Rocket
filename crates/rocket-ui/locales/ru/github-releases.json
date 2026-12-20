@@ -1,4 +1,5 @@
 {
+  "Release draft kept in this tab. Reconnect to the same account and repository to resume it.": "Черновик релиза остался в этой вкладке. Чтобы продолжить, подключитесь к тому же аккаунту и репозиторию.",
   "Branch or tag": "Ветка или тег",
   "Choose a workflow": "Выберите рабочий процесс",
   "Choose a workflow with workflow_dispatch. Do not enter secrets.": "Выберите процесс с workflow_dispatch. Не вводите секреты.",

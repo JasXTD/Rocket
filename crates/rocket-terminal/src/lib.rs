@@ -14,6 +14,10 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 pub use screen::{Cell, Row, Screen};
+
+/// UTF-8 payload of a reviewed agent prompt. The queue item also holds up to
+/// twelve bracketed-paste bytes and one Enter. Ordinary input stays at 8 KiB.
+pub const MAX_PROMPT_BYTES: usize = 32 * 1024;
 #[cfg(any(windows, any(target_os = "linux", target_os = "macos")))]
 use std::time::Duration;
 use std::{
@@ -383,13 +387,33 @@ impl Session {
                 "Terminal input exceeds 8 KiB; paste a smaller block.",
             ));
         }
+        self.queue_input(bytes.to_vec())
+    }
+
+    /// Enqueue the complete prompt as one item. A full queue must never leave
+    /// half a paste (or its Enter) waiting for the next attempt.
+    pub fn submit_prompt(&self, screen: &Screen, text: &str) -> io::Result<()> {
+        if text.len() > MAX_PROMPT_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Agent prompt exceeds 32 KiB."));
+        }
+        if text.is_empty() || (!screen.bracketed_paste() && text.contains('\n'))
+            || text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid agent paste."));
+        }
+        let mut input = screen.paste_input(text);
+        input.push(b'\r');
+        self.queue_input(input)
+    }
+
+    fn queue_input(&self, bytes: Vec<u8>) -> io::Result<()> {
         if self.shared.stop.load(Ordering::Acquire) || self.status().closed {
             return Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "Terminal is closed.",
             ));
         }
-        self.input.try_send(bytes.to_vec()).map_err(|error| {
+        self.input.try_send(bytes).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::WouldBlock,
                 match error {
@@ -431,6 +455,41 @@ fn pack(columns: u16, rows: u16) -> u32 {
 }
 #[cfg(any(windows, any(target_os = "linux", target_os = "macos")))]
 const POLL: Duration = Duration::from_millis(30);
+
+#[cfg(test)]
+#[test]
+fn agent_prompts_queue_whole_with_framing_and_do_not_expand_ordinary_input() {
+    let (input, received) = mpsc::sync_channel(1);
+    let mut screen = Screen::new(80, 20);
+    let session = Session {
+        shared: Arc::new(Shared {
+            screen: Mutex::new(Screen::new(80, 20)),
+            status: Mutex::new(Status::default()),
+            stop: AtomicBool::new(false),
+            size: AtomicU32::new(pack(80, 20)),
+            wake: Arc::new(|| {}),
+        }),
+        input,
+    };
+    assert!(session.submit_prompt(&screen, "line\nanother").is_err());
+    session.submit_prompt(&screen, "single").unwrap();
+    assert_eq!(received.recv().unwrap(), b"single\r");
+    screen.feed(b"\x1b[?2004h");
+    assert!(session.submit_prompt(&screen, "x\x1b[201~").is_err());
+    assert!(session.input(&vec![b'x'; 8193]).is_err());
+    for text in ["a".repeat(8179), "b".repeat(8180), "Title and text. ".repeat(950),
+                 "é".repeat(MAX_PROMPT_BYTES / 2)] {
+        session.submit_prompt(&screen, &text).unwrap();
+        assert_eq!(session.submit_prompt(&screen, "busy").unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(received.recv().unwrap(), format!("\x1b[200~{text}\x1b[201~\r").as_bytes());
+        assert!(received.try_recv().is_err());
+    }
+    let over = "a".repeat(MAX_PROMPT_BYTES + 1);
+    assert_eq!(session.submit_prompt(&screen, &over).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    assert!(received.try_recv().is_err());
+    session.stop();
+    assert_eq!(session.submit_prompt(&screen, "closed").unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+}
 
 #[cfg(all(test, windows))]
 mod privilege_tests {

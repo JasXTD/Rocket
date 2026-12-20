@@ -116,6 +116,22 @@ fn bundled_jira_goes_from_the_list_through_its_review_to_the_sidebar() {
         assert!(app.frame_widgets.contains_key("int-server"));
 
         click(&ctx, &mut app, WIDE, "dialog-close");
+        // The extension is below the repository links. Scroll the list like a
+        // user before looking up the clickable part of the row.
+        let over = app.frame_widgets["view-branches"].rect.center();
+        frame(&ctx, &mut app, WIDE, vec![
+            Event::PointerMoved(over),
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(0.0, -1000.0),
+                modifiers: Modifiers::NONE,
+                phase: TouchPhase::Move,
+                source: MouseWheelSource::Unknown,
+            },
+        ]);
+        for _ in 0..60 {
+            frame(&ctx, &mut app, WIDE, vec![]);
+        }
         click(&ctx, &mut app, WIDE, "view-ext-jira");
         assert_eq!(app.page(), Some(crate::pages::Page::Integrations));
         assert!(app.frame_widgets.contains_key("int-add-connection"));
@@ -785,11 +801,15 @@ fn opening_an_extension_shows_its_sidebar_row() {
         }
         let row = app.frame_widgets.get("view-ext-jira").expect("the row is in view").rect;
         assert_eq!(row.height(), 28.0, "the whole row shows: {row:?}");
+        assert!(row.bottom() <= app.frame_widgets["sidebar-labels"].rect.top());
 
         click(&ctx, &mut app, LOW, "view-ext-jira");
         for _ in 0..60 {
             frame(&ctx, &mut app, LOW, vec![]);
         }
         assert_eq!(app.frame_widgets["view-ext-jira"].rect, row);
+        assert!(app.sidebar_labels);
+        click(&ctx, &mut app, LOW, "sidebar-labels");
+        assert!(!app.sidebar_labels);
     });
 }

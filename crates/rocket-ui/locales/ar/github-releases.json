@@ -1,4 +1,5 @@
 {
+  "Release draft kept in this tab. Reconnect to the same account and repository to resume it.": "بقيت مسودة الإصدار في علامة التبويب هذه. أعد الاتصال بالحساب والمستودع نفسيهما لمتابعتها.",
   "Branch or tag": "فرع أو وسم",
   "Choose a workflow": "اختر سير عمل",
   "Choose a workflow with workflow_dispatch. Do not enter secrets.": "اختر سير عمل يدعم workflow_dispatch. لا تدخل أي أسرار.",

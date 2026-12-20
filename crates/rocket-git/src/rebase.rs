@@ -1180,15 +1180,7 @@ impl Repository {
             .run(self.cwd(), &args(&["cat-file", "--batch"]), input, cancel)?
             .success("rebase message recovery")?;
         let commits = parse::commits(&bytes, &ids)?;
-        let cleaned = self
-            .runner
-            .run(
-                self.cwd(),
-                &args(&["stripspace"]),
-                message.as_bytes().to_vec(),
-                cancel,
-            )?
-            .success("rebase message recovery")?;
+        let cleaned = self.cleaned_commit_message(message, cancel)?;
         if commits[0].tree == commits[1].tree
             && commits[0].parents == commits[1].parents
             && commits[0].author == commits[1].author

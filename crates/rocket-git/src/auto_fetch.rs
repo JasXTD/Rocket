@@ -10,8 +10,7 @@ pub struct QuietFetchReport {
     pub skipped: Vec<Vec<u8>>,
 }
 impl QuietFetchReport {
-    /// Whether any remote-tracking branch changed. Porcelain output also lists
-    /// branches that were already up to date.
+    /// Whether any remote-tracking branch or fetched tag is known to have changed.
     pub fn changed(&self) -> bool {
         self.results.iter().any(|(_, result)| {
             result.as_ref().is_ok_and(|o| {
@@ -19,6 +18,20 @@ impl QuietFetchReport {
                     updates.iter().any(|u| u.kind != FetchUpdateKind::UpToDate)
                 })
             })
+        })
+    }
+
+    /// A successful fetch with unreadable output still needs reconciliation.
+    pub fn needs_refresh(&self) -> bool {
+        self.changed() || self.results.iter().any(|(_, r)| r.as_ref().is_ok_and(|f| f.updates.is_err()))
+    }
+
+    /// Show observation errors alongside transport errors, without retrying a
+    /// completed fetch or claiming that nothing changed.
+    pub fn errors(&self) -> impl Iterator<Item = (&[u8], &Error)> {
+        self.results.iter().filter_map(|(name, result)| {
+            let error = result.as_ref().and_then(|fetch| fetch.updates.as_ref()).err()?;
+            Some((name.as_slice(), error))
         })
     }
 }
@@ -55,6 +68,6 @@ impl Repository {
         // Git Credential Manager reads this; the runner removes every askpass route.
         let mut arguments = args(&["-c", "credential.interactive=never"]);
         arguments.extend(fetch);
-        self.execute_quiet_fetch(&arguments, input, cancel)
+        self.execute_quiet_fetch(&arguments, input, tags, cancel)
     }
 }

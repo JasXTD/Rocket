@@ -367,18 +367,20 @@ fn using_name(t: &[Token], mut i: usize, allow_type: bool) -> Option<(Vec<String
         if t.get(i) != Some(&Token::Punct('.')) { break; }
         i += 1;
     }
-    while allow_type {
-        match t.get(i) {
-            Some(Token::Punct('?' | '*')) => i += 1,
-            Some(Token::Punct('[')) => {
-                i += 1;
-                while t.get(i) == Some(&Token::Punct(',')) { i += 1; }
-                if t.get(i) != Some(&Token::Punct(']')) { return None; }
-                i += 1;
+    if allow_type {
+        loop {
+            match t.get(i) {
+                Some(Token::Punct('?' | '*')) => i += 1,
+                Some(Token::Punct('[')) => {
+                    i += 1;
+                    while t.get(i) == Some(&Token::Punct(',')) { i += 1; }
+                    if t.get(i) != Some(&Token::Punct(']')) { return None; }
+                    i += 1;
+                }
+                _ => break,
             }
-            _ => break,
+            type_only = true;
         }
-        type_only = true;
     }
     Some((path, key, type_only, i))
 }
@@ -882,6 +884,21 @@ mod tests {
             .iter()
             .map(|(n, o)| (n.join("."), o.kind, String::from_utf8(o.name.clone()).unwrap(), String::from_utf8(o.visibility.clone()).unwrap(), o.exported, o.functions))
             .collect()
+    }
+
+    #[test]
+    fn using_aliases_accept_chained_type_suffixes() {
+        let facts = read("using Cells = Grid.Cell?[,][]; using unsafe Ptr = Grid.Cell*; using Grid;");
+        let imports: Vec<_> = facts.usings.iter()
+            .map(|u| (u.alias.as_deref(), u.key.as_str(), u.type_only))
+            .collect();
+        assert_eq!(imports, [
+            (Some("Cells"), "Grid.Cell", true),
+            (Some("Ptr"), "Grid.Cell", true),
+            (None, "Grid", false),
+        ]);
+        assert!(read("using Grid.Cell[];").usings.is_empty());
+        assert!(read("using Broken = Grid.Cell[,;").usings.is_empty());
     }
 
     #[test]

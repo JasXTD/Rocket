@@ -183,6 +183,10 @@ push to the named destination. Unstaged and untracked files stay local. `data.co
 from a confirmed, rejected or unknown remote update. After a partial failure, inspect
 the result and retry **Push separately**, rather than making another commit.
 
+If a hook changes the message beyond Git's normal whitespace cleanup, the local
+commit is kept and the push stops with `commit_push_commit_changed`. Check the
+saved message in history before using Push separately.
+
 Save/switch/restore saves tracked changes, switches to an existing local branch and
 reapplies staging and working changes. Untracked files stay in place and can block
 the switch. The stash is retained even after success. JSON reports `phase`, the

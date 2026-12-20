@@ -276,6 +276,17 @@ pub fn wait(
     cancel: &CancellationToken,
     shared: &std::sync::atomic::AtomicBool,
 ) -> Result<String> {
+    wait_for_reply(profile, id, payload, cancel, shared, || {})
+}
+
+fn wait_for_reply(
+    profile: &Path,
+    id: &str,
+    payload: Value,
+    cancel: &CancellationToken,
+    shared: &std::sync::atomic::AtomicBool,
+    published: impl FnOnce(),
+) -> Result<String> {
     if !safe_id(id) || payload.to_string().len() > CONTEXT_LIMIT {
         return Err(invalid("ai_exchange_limit: Invalid or oversized context."));
     }
@@ -308,6 +319,7 @@ pub fn wait(
     plain.fill(0);
     publish(&root, &format!("{id}.request"), &encrypted?)?;
     shared.store(true, Ordering::Release);
+    published();
     let result = (|| {
         loop {
             cancel.check()?;
@@ -336,7 +348,7 @@ pub fn wait(
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::{sync::mpsc, thread};
     fn profile() -> PathBuf {
         let p = std::env::temp_dir().join(format!("rocket-ai-{}", request_id().unwrap()));
         fs::create_dir(&p).unwrap();
@@ -348,12 +360,29 @@ mod tests {
     fn proposal() -> String {
         json!({"resolutions":[{"id":0,"replacement":"one\ntwo\n","explanation":crate::i18n::tr("Both"),"confidence":"medium"}]}).to_string()
     }
-    fn ready(shared: &std::sync::atomic::AtomicBool) {
-        let start = std::time::Instant::now();
-        while !shared.load(Ordering::Acquire) {
-            assert!(start.elapsed() < Duration::from_secs(5));
-            std::thread::sleep(Duration::from_millis(5));
+    fn with_request(p: &Path, id: &str, respond: impl FnOnce(&CancellationToken)) -> Result<String> {
+        // An assertion in the responder must not leave the worker waiting for the full lease.
+        struct CancelOnDrop(CancellationToken);
+        impl Drop for CancelOnDrop {
+            fn drop(&mut self) {
+                self.0.cancel();
+            }
         }
+        let shared = &std::sync::atomic::AtomicBool::new(false);
+        thread::scope(|scope| {
+            let cancel = CancelOnDrop(CancellationToken::new());
+            let token = cancel.0.clone();
+            let (tx, rx) = mpsc::channel();
+            let worker = scope.spawn(move || {
+                wait_for_reply(p, id, context(), &token, shared, move || tx.send(()).unwrap())
+            });
+            // A failed publication drops the sender. Join to report the worker's actual error.
+            if rx.recv().is_ok() {
+                assert!(shared.load(Ordering::Acquire));
+                respond(&cancel.0);
+            }
+            worker.join().unwrap()
+        })
     }
     fn cleanup(p: &Path) {
         let root = p.join("ai-conflicts");
@@ -364,26 +393,26 @@ mod tests {
         fs::remove_dir(p).unwrap();
     }
     #[test]
+    fn a_failed_publication_returns_the_worker_error_without_notifying_the_responder() {
+        let p = profile();
+        let error = with_request(&p, "../bad", |_| panic!("invalid request published")).unwrap_err();
+        assert!(error.to_string().contains("ai_exchange_limit"));
+        fs::remove_dir(p).unwrap();
+    }
+    #[test]
     fn shared_snapshot_proposal_and_revocation() {
         let p = profile();
         let id = request_id().unwrap();
-        let cancel = CancellationToken::new();
-        let shared = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let task = {
-            let p = p.clone();
-            let id = id.clone();
-            let shared = shared.clone();
-            std::thread::spawn(move || wait(&p, &id, context(), &cancel, &shared))
-        };
-        ready(&shared);
-        assert_eq!(get(&p, &id).unwrap()["context"]["path"], "界.rs");
-        assert_eq!(list(&p).unwrap()["requests"].as_array().unwrap().len(), 1);
-        assert!(propose(&p, &id, "{}").is_err());
-        assert!(get(&p, "../bad").is_err());
-        let bytes = fs::read(p.join(format!("ai-conflicts/{id}.request"))).unwrap();
-        assert!(!String::from_utf8_lossy(&bytes).contains("before"));
-        assert_eq!(propose(&p, &id, &proposal()).unwrap()["applied"], false);
-        assert_eq!(task.join().unwrap().unwrap(), proposal());
+        let result = with_request(&p, &id, |_| {
+            assert_eq!(get(&p, &id).unwrap()["context"]["path"], "界.rs");
+            assert_eq!(list(&p).unwrap()["requests"].as_array().unwrap().len(), 1);
+            assert!(propose(&p, &id, "{}").is_err());
+            assert!(get(&p, "../bad").is_err());
+            let bytes = fs::read(p.join(format!("ai-conflicts/{id}.request"))).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("before"));
+            assert_eq!(propose(&p, &id, &proposal()).unwrap()["applied"], false);
+        });
+        assert_eq!(result.unwrap(), proposal());
         assert!(get(&p, &id).is_err());
         assert!(propose(&p, &id, &proposal()).is_err());
         cleanup(&p);
@@ -392,19 +421,8 @@ mod tests {
     fn cancellation_removes_shared_private_content() {
         let p = profile();
         let id = request_id().unwrap();
-        let cancel = CancellationToken::new();
-        let shared = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let task = {
-            let p = p.clone();
-            let id = id.clone();
-            let shared = shared.clone();
-            let cancel = cancel.clone();
-            std::thread::spawn(move || wait(&p, &id, context(), &cancel, &shared))
-        };
-        ready(&shared);
-        cancel.cancel();
         assert!(matches!(
-            task.join().unwrap(),
+            with_request(&p, &id, CancellationToken::cancel),
             Err(rocket_git::Error::Cancelled)
         ));
         assert!(!p.join(format!("ai-conflicts/{id}.request")).exists());
@@ -415,20 +433,11 @@ mod tests {
     fn cancellation_reports_cleanup_failure_and_preserves_foreign_entries() {
         let p = profile();
         let id = request_id().unwrap();
-        let cancel = CancellationToken::new();
-        let shared = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let task = {
-            let p = p.clone();
-            let id = id.clone();
-            let shared = shared.clone();
-            let cancel = cancel.clone();
-            std::thread::spawn(move || wait(&p, &id, context(), &cancel, &shared))
-        };
-        ready(&shared);
         let foreign = p.join(format!("ai-conflicts/{id}.closed"));
-        fs::create_dir(&foreign).unwrap();
-        cancel.cancel();
-        let error = task.join().unwrap().unwrap_err();
+        let error = with_request(&p, &id, |cancel| {
+            fs::create_dir(&foreign).unwrap();
+            cancel.cancel();
+        }).unwrap_err();
         assert!(error.to_string().contains("ai_exchange_cleanup"));
         assert!(foreign.is_dir());
         assert!(get(&p, &id).is_err());

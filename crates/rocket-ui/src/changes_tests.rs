@@ -1,6 +1,7 @@
 use crate::test_common as common;
 
 use crate::app::{Intent, Rocket, View};
+use crate::batch::flow_tests::wait_for_idle;
 use eframe::egui::*;
 use rocket_git::{Branch, BranchKind, Change, Commit, EntryKind, ObjectId, Remote, RepoPath, StatusEntry};
 use std::{
@@ -8,24 +9,26 @@ use std::{
     time::{Duration, Instant},
 };
 
+const LOAD_TIMEOUT: Duration = Duration::from_secs(40);
+
+fn opened(ctx: &Context, fixture: &common::Fixture) -> Rocket {
+    let mut app = Rocket::with_log_directory(
+        ctx,
+        vec![fixture.repository.clone()],
+        fixture.root.join("logs"),
+    );
+    wait_for_idle(ctx, &mut app, LOAD_TIMEOUT);
+    app.auto_refresh = false;
+    app
+}
+
 /// A small repository whose status and branch list are swapped for `files` unstaged
 /// files, `local` more local branches and `tracking` branches of a remote "origin", so
 /// long lists can be driven and timed without writing that many files or refs.
 fn large_lists(ctx: &Context, fixture: &common::Fixture, files: usize, local: usize, tracking: usize) -> Rocket {
     fixture.write("file.txt", "base\n");
     fixture.commit("base");
-    let mut app = Rocket::with_log_directory(
-        ctx,
-        vec![fixture.repository.clone()],
-        fixture.root.join("logs"),
-    );
-    let deadline = Instant::now() + Duration::from_secs(40);
-    while app.busy() {
-        app.poll(ctx);
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    }
-    app.auto_refresh = false;
+    let mut app = opened(ctx, fixture);
     let snapshot = app.tabs[0].snapshot.as_mut().unwrap();
     std::sync::Arc::make_mut(snapshot.status.as_mut().unwrap()).entries = (0..files)
         .map(|n| StatusEntry {
@@ -595,18 +598,7 @@ fn image_comparison_keeps_both_previews_visible_above_terminal() {
                 .save(&path)
                 .unwrap();
             let ctx = Context::default();
-            let mut app = Rocket::with_log_directory(
-                &ctx,
-                vec![fixture.repository.clone()],
-                fixture.root.join("logs"),
-            );
-            let deadline = Instant::now() + Duration::from_secs(40);
-            while app.busy() {
-                app.poll(&ctx);
-                assert!(Instant::now() < deadline);
-                thread::sleep(Duration::from_millis(10));
-            }
-            app.auto_refresh = false;
+            let mut app = opened(&ctx, &fixture);
             app.tabs[0].view = View::Changes;
             let entry = app.tabs[0]
                 .snapshot
@@ -630,6 +622,7 @@ fn image_comparison_keeps_both_previews_visible_above_terminal() {
                 );
                 output.textures_delta.clear();
             };
+            let deadline = Instant::now() + LOAD_TIMEOUT;
             while !app.tabs[0].image.loaded {
                 frame(&mut app, vec2(1480.0, 920.0));
                 assert!(
@@ -686,18 +679,7 @@ fn commit_message_opens_at_seven_lines_follows_the_text_and_keeps_a_dragged_heig
             fixture.commit("base");
             fixture.write("file.txt", "changed\n");
             let ctx = Context::default();
-            let mut app = Rocket::with_log_directory(
-                &ctx,
-                vec![fixture.repository.clone()],
-                fixture.root.join("logs"),
-            );
-            let deadline = Instant::now() + Duration::from_secs(40);
-            while app.busy() {
-                app.poll(&ctx);
-                assert!(Instant::now() < deadline);
-                thread::sleep(Duration::from_millis(10));
-            }
-            app.auto_refresh = false;
+            let mut app = opened(&ctx, &fixture);
             app.tabs[0].view = View::Changes;
             let message = |lines: usize| {
                 let body: Vec<String> = (1..=lines).map(|i| format!("line {i}")).collect();
@@ -763,18 +745,7 @@ fn changes_controls_stay_inside_short_repository_pane_with_long_drafts() {
                 "// baseline\nfn main() {\n    println!(\"working 中文\");\n}\n",
             );
             let ctx = Context::default();
-            let mut app = Rocket::with_log_directory(
-                &ctx,
-                vec![fixture.repository.clone()],
-                fixture.root.join("logs"),
-            );
-            let deadline = Instant::now() + Duration::from_secs(40);
-            while app.busy() {
-                app.poll(&ctx);
-                assert!(Instant::now() < deadline);
-                thread::sleep(Duration::from_millis(10));
-            }
-            app.auto_refresh = false;
+            let mut app = opened(&ctx, &fixture);
             app.tabs[0].view = View::Changes;
             let entry = app.tabs[0]
                 .snapshot
@@ -786,11 +757,7 @@ fn changes_controls_stay_inside_short_repository_pane_with_long_drafts() {
                 .entries[0]
                 .clone();
             app.dispatch(Intent::SelectChange(entry, false));
-            while app.busy() {
-                app.poll(&ctx);
-                assert!(Instant::now() < deadline);
-                thread::sleep(Duration::from_millis(10));
-            }
+            wait_for_idle(&ctx, &mut app, LOAD_TIMEOUT);
             app.tabs[0].draft = "A line of a long Unicode draft 中文 é\n".repeat(40);
             app.open_terminal();
             for size in [vec2(1480.0, 920.0), vec2(780.0, 620.0), vec2(900.0, 700.0)] {

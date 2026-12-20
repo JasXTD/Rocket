@@ -278,6 +278,23 @@ pub fn emit(kind: &str, value: &Value) -> io::Result<()> {
     Ok(())
 }
 
+fn receive(stream: &mut TcpStream, token: &str) -> io::Result<Option<Event>> {
+    // Windows accepts sockets in the listener's nonblocking mode. A frame
+    // can arrive in pieces, so let the read deadline govern each read.
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_millis(250)))?;
+    stream.set_write_timeout(Some(Duration::from_millis(250)))?;
+    let mut size = [0; 4];
+    stream.read_exact(&mut size)?;
+    let size = u32::from_be_bytes(size) as usize;
+    if size > LIMIT {
+        return Ok(None);
+    }
+    let mut bytes = vec![0; size];
+    stream.read_exact(&mut bytes)?;
+    Ok(decode(&bytes, token))
+}
+
 pub struct Bridge {
     rx: mpsc::Receiver<Event>,
     stop: Arc<AtomicBool>,
@@ -302,20 +319,7 @@ impl Bridge {
                 while !ending.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
-                            let received = (|| -> io::Result<Option<Event>> {
-                                stream.set_read_timeout(Some(Duration::from_millis(250)))?;
-                                stream.set_write_timeout(Some(Duration::from_millis(250)))?;
-                                let mut size = [0; 4];
-                                stream.read_exact(&mut size)?;
-                                let size = u32::from_be_bytes(size) as usize;
-                                if size > LIMIT {
-                                    return Ok(None);
-                                }
-                                let mut bytes = vec![0; size];
-                                stream.read_exact(&mut bytes)?;
-                                Ok(decode(&bytes, &token))
-                            })();
-                            if let Ok(Some(e)) = received {
+                            if let Ok(Some(e)) = receive(&mut stream, &token) {
                                 if tx.try_send(e).is_ok() {
                                     let _ = stream.write_all(&[1]);
                                 } else {
@@ -563,6 +567,18 @@ mod tests {
             Activity::Waiting
         );
     }
+    #[cfg(windows)]
+    #[test]
+    fn a_partial_event_waits_for_the_body_up_to_the_read_timeout() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        // Reproduce the mode inherited from the bridge's polling listener.
+        stream.set_nonblocking(true).unwrap();
+        client.write_all(&1u32.to_be_bytes()).unwrap();
+        assert_eq!(receive(&mut stream, "token").unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+
     #[test]
     fn loopback_events_are_isolated_acknowledged_bounded_and_closed() {
         let a = Bridge::new(Arc::new(|| {})).unwrap();

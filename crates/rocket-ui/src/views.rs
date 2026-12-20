@@ -3348,20 +3348,19 @@ fn change_row(
     // Row actions appear on hover or selection, painted over the row.
     let hot = response.hovered() || selected || response.has_focus();
     let mut actions: Vec<(Icon, &str, Action)> = Vec::new();
-    let mut paths = vec![entry.path.clone()];
-    if let Some(original) = &entry.original_path {
-        paths.push(original.clone());
-    }
     if conflict {
         actions.push((
             Icon::Check,
             tr("Mark resolved after editing the working file"),
             Action::MarkResolved(entry.path.clone()),
         ));
-    } else if staged {
-        actions.push((Icon::Chevron, tr("Unstage file"), Action::Unstage(paths)));
     } else {
-        actions.push((Icon::Plus, tr("Stage file"), Action::Stage(paths)));
+        let (icon, label) = if staged {
+            (Icon::Chevron, tr("Unstage file"))
+        } else {
+            (Icon::Plus, tr("Stage file"))
+        };
+        actions.push((icon, label, crate::change_drag::file_action(entry, staged)));
     }
     let actions_width = actions.len() as f32 * 26.0 + 4.0;
     style::row_background(
@@ -3471,10 +3470,6 @@ fn change_row(
         }
         ui.separator();
         if !conflict {
-            let mut paths = vec![entry.path.clone()];
-            if let Some(original) = &entry.original_path {
-                paths.push(original.clone());
-            }
             if ui
                 .add_enabled(
                     writable,
@@ -3482,14 +3477,7 @@ fn change_row(
                 )
                 .clicked()
             {
-                intents.push(Intent::Execute(
-                    tab.id,
-                    if staged {
-                        Action::Unstage(paths)
-                    } else {
-                        Action::Stage(paths)
-                    },
-                ));
+                intents.push(Intent::Execute(tab.id, crate::change_drag::file_action(entry, staged)));
                 ui.close();
             }
         }

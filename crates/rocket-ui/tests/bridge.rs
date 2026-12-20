@@ -1,5 +1,7 @@
 #[path = "../../rocket-git/tests/common/mod.rs"]
 mod common;
+#[path = "support/snapshot.rs"]
+pub mod snapshot;
 use common::Fixture;
 use rocket_git::*;
 use rocket_ui::{
@@ -64,7 +66,6 @@ fn diff_selection_reuses_repository_setup_but_reads_fresh_content() {
                 .entries[0]
                 .clone();
             let before = std::fs::read_to_string(logs.join("rocket.jsonl")).unwrap();
-            let mut expected_commands = 0;
             for (staged, text) in [
                 (true, "+staged"),
                 (false, "+first edit"),
@@ -82,7 +83,6 @@ fn diff_selection_reuses_repository_setup_but_reads_fresh_content() {
                 );
                 let patch = app.tab().unwrap().patch.as_ref().unwrap();
                 assert!(patch.files[0].lines.iter().any(|l| l.text == text));
-                expected_commands += 1;
             }
             app.dispatch(Intent::SelectCommit(commit));
             wait(&mut app, &ctx);
@@ -92,41 +92,15 @@ fn diff_selection_reuses_repository_setup_but_reads_fresh_content() {
                     .iter()
                     .any(|l| l.text == "+base")
             );
-            // The commit patch and exact file identities are separate reads.
-            // File actions bind to raw Git metadata, never parsed display labels.
-            expected_commands += 2;
             let after = std::fs::read_to_string(logs.join("rocket.jsonl")).unwrap();
             let diff_log = after.strip_prefix(&before).unwrap();
-            let commands: Vec<_> = diff_log
-                .lines()
-                .filter(|line| line.contains("\"event\":\"git_start\""))
-                .collect();
-            assert_eq!(
-                commands.len(),
-                expected_commands,
-                "diff selection must not rediscover Git/repository:\n{diff_log}"
-            );
-            assert_eq!(
-                commands
-                    .iter()
-                    .filter(|line| line.contains("\"operation\":\"diff\""))
-                    .count(),
-                3
-            );
-            assert_eq!(
-                commands
-                    .iter()
-                    .filter(|line| line.contains("\"operation\":\"show\""))
-                    .count(),
-                2
-            );
-            assert_eq!(
-                commands
-                    .iter()
-                    .filter(|line| line.contains("\"operation\":\"rev-parse\""))
-                    .count(),
-                0
-            );
+            // Each diff checks filter config and indexed gitlinks. The commit
+            // patch and exact file identities use separate show reads, each
+            // checking filters. No selection should rediscover the repository.
+            assert_eq!(snapshot::commands(snapshot::records(diff_log).iter()), [
+                "config", "config", "config", "config", "config",
+                "diff", "diff", "diff", "ls-files", "ls-files", "ls-files", "show", "show",
+            ]);
             assert!(!diff_log.contains("verify_git"));
             assert!(!diff_log.contains("repository_discovery"));
             assert_eq!(diff_log.matches("\"event\":\"request_start\"").count(), 4);

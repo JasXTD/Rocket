@@ -123,6 +123,51 @@ fn unstage_all_handles_unborn_and_existing_head_without_touching_files() {
 }
 
 #[test]
+fn stage_file_rows_do_not_recurse_into_replacement_directories() {
+    let f = Fixture::new();
+    f.write("[slot]", "base\n");
+    f.write("s", "base\n");
+    f.commit("base");
+    let repo = f.repo();
+    let selection = paths(&["[slot]"]);
+    fs::remove_file(f.repository.join("[slot]")).unwrap();
+    // The directory and its children appeared after the deletion was selected.
+    f.write("[slot]/one", "first\n");
+    f.write("[slot]/two", "second\n");
+    f.write("s", "unrelated\n");
+    success(repo.stage_files(&selection, &token()).unwrap());
+    assert_eq!(f.run(&["diff", "--cached", "--name-status"]), b"D\t[slot]\n");
+    assert_eq!(f.run(&["ls-files"]), b"s\n");
+    success(repo.unstage_all(&token()).unwrap());
+    success(repo.stage_files(&paths(&["[slot]", "[slot]/one"]), &token()).unwrap());
+    assert_eq!(f.run(&["ls-files"]), b"[slot]/one\ns\n");
+    success(repo.stage(&selection, &token()).unwrap());
+    assert_eq!(f.run(&["ls-files"]), b"[slot]/one\n[slot]/two\ns\n");
+    assert_eq!(f.run(&["show", ":s"]), b"base\n");
+}
+
+#[test]
+fn stage_file_rows_support_checked_out_submodules() {
+    let f = Fixture::new();
+    f.write("file", "base\n");
+    f.commit("base");
+    f.run(&["-c", "protocol.file.allow=always", "clone", ".", "sub"]);
+    f.run(&["add", "sub"]);
+    f.run(&["commit", "-m", "gitlink"]);
+    f.run(&["-C", "sub", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "--allow-empty", "-m", "new tip"]);
+    success(f.repo().stage_files(&paths(&["sub"]), &token()).unwrap());
+    assert_eq!(f.run(&["rev-parse", ":sub"]), f.run(&["-C", "sub", "rev-parse", "HEAD"]));
+    fs::rename(f.repository.join("sub"), f.root.join("moved-sub")).unwrap();
+    success(f.repo().stage_files(&paths(&["sub"]), &token()).unwrap());
+    assert!(f.run(&["ls-files", "--", "sub"]).is_empty());
+    f.run(&["restore", "--staged", "--", "sub"]);
+    f.write("sub/unselected", "leave this out");
+    success(f.repo().stage_files(&paths(&["sub"]), &token()).unwrap());
+    assert!(f.run(&["ls-files", "--", "sub/unselected"]).is_empty());
+}
+
+#[test]
 fn stage_and_unstage_are_literal_handle_renames_and_leave_other_staging_alone() {
     let fixture = Fixture::new();
     for name in [

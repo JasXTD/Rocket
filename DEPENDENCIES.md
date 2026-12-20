@@ -884,11 +884,12 @@ feature unification retains other existing framework codec dependencies; Rocket'
 viewer explicitly permits only PNG/JPEG/BMP decoding. The Git backend still has
 no third-party dependencies.
 
-The [audit record](work/diff-review-dependency-audit.json) and
-[reproduction script](work/audit-diff-deps.cjs) cover image, png 0.18.1,
-unicode-segmentation and both zune packages. Checks include current crates.io
-publisher/owner and non-yanked status, cached archive SHA-256 against registry
-checksums, and every packaged source file against its installed cache contents.
+The 0.18.0 review covered image, png 0.18.1, unicode-segmentation and both
+zune packages. It checked crates.io publishers, owners and yank status,
+compared cached archive SHA-256 values with registry checksums and verified
+the installed source files against the archives. The original local report
+and script were not included in the repository.
+
 The two zune packages contain no build script or procedural macro. Zune's
 optimized codec contains upstream unsafe SIMD code; Rocket's UI continues to
 forbid unsafe Rust in its own source. This is a bounded dependency review, not
@@ -901,6 +902,11 @@ at the recorded revision has two image advisories:
 [RUSTSEC-2020-0073](https://rustsec.org/advisories/RUSTSEC-2020-0073.html)
 (fixed in 0.23.12). Neither applies to 0.25.10; no listed advisory in that snapshot
 matches the other reviewed package names. This is not a new full-workspace audit.
+
+For current dependencies, see the [pinned versions and checksums](Cargo.lock).
+The [release audit script](tools/audit-lockfiles.cjs) verifies checksums and
+yank status against crates.io and scans the lockfiles against a selected
+RustSec advisory snapshot.
 
 Image input is untrusted. The integration uses the crate's documented
 [decoder limits](https://docs.rs/image/0.25.10/image/struct.Limits.html), plus

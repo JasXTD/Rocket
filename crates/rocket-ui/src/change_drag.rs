@@ -130,22 +130,27 @@ impl Payload {
                 tr("Repository changes were refreshed during the drag. Nothing was queued; select the files and drag again."),
             );
         }
-        Ok(literal_paths(&self.entries))
+        Ok(literal_paths(&self.entries, self.staged))
     }
 }
 
-fn literal_paths(entries: &[StatusEntry]) -> Vec<RepoPath> {
+/// A staged rename can have a separate worktree edit to its destination.
+/// Only the rename itself owns the source deletion. A copy never owns it.
+fn entry_paths(entry: &StatusEntry, staged: bool) -> impl Iterator<Item = &RepoPath> {
+    let change = if staged { entry.index } else { entry.worktree };
+    std::iter::once(&entry.path).chain(entry.original_path.iter().filter(move |_| change == Change::Renamed))
+}
+
+pub(crate) fn file_action(entry: &StatusEntry, staged: bool) -> Action {
+    let paths = entry_paths(entry, staged).cloned().collect();
+    if staged { Action::Unstage(paths) } else { Action::Stage(paths) }
+}
+
+fn literal_paths(entries: &[StatusEntry], staged: bool) -> Vec<RepoPath> {
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
     for entry in entries {
-        // A rename includes the old deletion. A copy leaves its original intact;
-        // including that path could also unstage unrelated edits in the original.
-        let original = if entry.index == Change::Renamed || entry.worktree == Change::Renamed {
-            entry.original_path.as_ref()
-        } else {
-            None
-        };
-        for path in std::iter::once(&entry.path).chain(original) {
+        for path in entry_paths(entry, staged) {
             if seen.insert(path) {
                 paths.push(path.clone());
             }
@@ -328,10 +333,14 @@ mod tests {
             submodule: None,
             similarity: Some(100),
         };
-        assert_eq!(literal_paths(&[entry.clone()]), vec![entry.path.clone()]);
+        assert_eq!(literal_paths(std::slice::from_ref(&entry), true), vec![entry.path.clone()]);
+        assert!(matches!(file_action(&entry, true), Action::Unstage(p) if p == [entry.path.clone()]));
         entry.index = Change::Renamed;
+        entry.worktree = Change::Modified;
+        assert!(matches!(file_action(&entry, false), Action::Stage(p) if p == [entry.path.clone()]));
+        assert_eq!(literal_paths(std::slice::from_ref(&entry), false), vec![entry.path.clone()]);
         assert_eq!(
-            literal_paths(&[entry.clone(), entry.clone()]),
+            literal_paths(&[entry.clone(), entry.clone()], true),
             vec![entry.path.clone(), entry.original_path.unwrap()]
         );
     }
@@ -482,6 +491,36 @@ mod tests {
                     std::fs::read(f.repository.join("新增 é.txt")).unwrap(),
                     b"untracked\n"
                 );
+            },
+        );
+    }
+
+    #[test]
+    fn staging_an_edited_rename_never_stages_a_reused_source_name() {
+        common::isolated(
+            "ROCKET_CHANGE_DRAG_CASE",
+            "change_drag::tests::staging_an_edited_rename_never_stages_a_reused_source_name",
+            || {
+                let f = common::Fixture::new();
+                f.write("before", "base\n");
+                f.commit("base");
+                f.run(&["mv", "before", "after"]);
+                f.write("after", "edited\n");
+                let ctx = Context::default();
+                let mut app = open(&ctx, &f);
+                changes(&ctx, &mut app);
+                let id = app.tabs[0].id;
+                let status = f.repo().status(&rocket_git::CancellationToken::new()).unwrap();
+                let row = status.entries.iter().find(|e| e.path.as_bytes() == b"after").unwrap();
+                assert_eq!((row.index, row.worktree), (Change::Renamed, Change::Modified));
+                // The source name can be reused after the row was drawn.
+                f.write("before", "unselected\n");
+                app.dispatch(Intent::Execute(id, file_action(row, false)));
+                wait(&ctx, &mut app);
+                assert!(app.activities.last().unwrap().outcome.command_succeeded);
+                assert_eq!(f.run(&["ls-files"]), b"after\n");
+                assert_eq!(f.run(&["show", ":after"]), b"edited\n");
+                assert_eq!(std::fs::read(f.repository.join("before")).unwrap(), b"unselected\n");
             },
         );
     }

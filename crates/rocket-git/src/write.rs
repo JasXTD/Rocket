@@ -13,6 +13,47 @@ impl Repository {
         self.stage_impl(Some(input), cancel)
     }
 
+    /// Stage file rows without implicitly selecting the contents of a directory
+    /// that replaced a file. Explicit directory staging still uses `stage`.
+    pub fn stage_files(&self, paths: &[RepoPath], cancel: &CancellationToken) -> Result<WriteReport> {
+        let capacity = validate_paths(paths)?;
+        self.require_worktree(cancel)?;
+        let _permit = self.acquire_write(cancel)?;
+        let mut selected: Vec<_> = paths.iter().map(RepoPath::as_bytes).collect();
+        selected.sort_unstable();
+        selected.dedup();
+        let mut specs = Vec::with_capacity(capacity);
+        for &name in &selected {
+            cancel.check()?;
+            let mut prefix = name.to_vec();
+            prefix.push(b'/');
+            // Adding an explicitly selected child already stages the old file's
+            // deletion. An exclusion on its parent would hide that child too.
+            let child = selected.partition_point(|&p| p < prefix.as_slice());
+            if selected.get(child).is_some_and(|p| p.starts_with(&prefix)) {
+                continue;
+            }
+            specs.extend_from_slice(b":(top,literal)");
+            specs.extend_from_slice(name);
+            specs.push(0);
+            // Only the final /** is a glob. Escape the first byte too so Git
+            // doesn't treat the prefix as a request to enter a submodule.
+            specs.extend_from_slice(b":(top,exclude,glob)");
+            for (i, &byte) in name.iter().enumerate() {
+                if i == 0 || matches!(byte, b'\\' | b'[' | b'*' | b'?') {
+                    specs.push(b'\\');
+                }
+                specs.push(byte);
+            }
+            specs.extend_from_slice(b"/**\0");
+            if specs.len() > MAX_PATH_BYTES {
+                return Err(Error::InvalidInput("selected file paths exceed 8 MiB".into()));
+            }
+        }
+        let (arguments, input) = selection(args(&["--no-literal-pathspecs", "add", "--all"]), Some(specs));
+        self.execute_write(WriteOperation::Stage, &arguments, input, cancel)
+    }
+
     /// Explicitly stage additions, modifications, and deletions across this worktree.
     pub fn stage_all(&self, cancel: &CancellationToken) -> Result<WriteReport> {
         self.stage_impl(None, cancel)
@@ -89,6 +130,14 @@ impl Repository {
             message.as_bytes().to_vec(),
             cancel,
         )
+    }
+
+    /// Use the same whitespace rules as `git commit --cleanup=whitespace`,
+    /// including blank-line folding and preservation of literal comment lines.
+    pub(crate) fn cleaned_commit_message(&self, message: &str, cancel: &CancellationToken) -> Result<Vec<u8>> {
+        self.runner
+            .run(self.cwd(), &args(&["stripspace"]), message.as_bytes().to_vec(), cancel)?
+            .success("clean commit message")
     }
 
     pub(crate) fn require_worktree(&self, cancel: &CancellationToken) -> Result<()> {
@@ -231,19 +280,27 @@ pub(crate) fn validate_commit_message(message: &str) -> Result<()> {
     Ok(())
 }
 
-fn path_input(paths: &[RepoPath]) -> Result<Vec<u8>> {
+fn validate_paths(paths: &[RepoPath]) -> Result<usize> {
     if paths.is_empty() {
         return Err(Error::InvalidInput(
             "select at least one path; use the explicit *_all method for every path".into(),
         ));
     }
-    let mut input = Vec::new();
+    let mut size = 0;
     for path in paths {
         // Match the platform's representability checks used by the read API as well.
         path.argument()?;
-        if path.as_bytes().len() >= MAX_PATH_BYTES.saturating_sub(input.len()) {
+        if path.as_bytes().len() >= MAX_PATH_BYTES.saturating_sub(size) {
             return Err(Error::InvalidInput("selected paths exceed 8 MiB".into()));
         }
+        size += path.as_bytes().len() + 1;
+    }
+    Ok(size)
+}
+
+fn path_input(paths: &[RepoPath]) -> Result<Vec<u8>> {
+    let mut input = Vec::with_capacity(validate_paths(paths)?);
+    for path in paths {
         input.extend_from_slice(path.as_bytes());
         input.push(0);
     }

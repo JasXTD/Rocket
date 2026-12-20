@@ -1,4 +1,5 @@
 {
+  "Release draft kept in this tab. Reconnect to the same account and repository to resume it.": "Utkastet till utgåvan finns kvar på den här fliken. Anslut till samma konto och arkiv igen för att fortsätta.",
   "Branch or tag": "Gren eller tagg",
   "Choose a workflow": "Välj arbetsflöde",
   "Choose a workflow with workflow_dispatch. Do not enter secrets.": "Välj ett arbetsflöde med workflow_dispatch. Ange inga hemligheter.",

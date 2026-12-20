@@ -140,6 +140,7 @@ impl Briefing {
     pub fn ready(&self) -> bool {
         let without = self.without && self.origin.kind == Kind::Issue;
         !self.reading() && (self.material.is_some() || without) && self.secret.is_none()
+            && self.message.len() <= rocket_terminal::MAX_PROMPT_BYTES
     }
     pub fn reviewed(&self) -> bool {
         self.message.trim().is_empty() || self.reviewed_message.as_deref() == Some(self.message.as_str())
@@ -692,6 +693,17 @@ mod tests {
             limited: false,
             is_pull: false,
         })
+    }
+
+    #[test]
+    fn review_checks_the_whole_utf8_prompt_including_user_edits() {
+        let mut b = Briefing::new(origin(Kind::Issue, "Report"), Some(issue("Report")));
+        b.message = "é".repeat(rocket_terminal::MAX_PROMPT_BYTES / 2);
+        b.scan();
+        assert!(b.ready());
+        b.acknowledge(true);
+        b.message.push('x');
+        assert!(!b.ready() && !b.reviewed());
     }
 
     #[test]

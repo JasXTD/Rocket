@@ -570,7 +570,7 @@ impl Status {
             let run = &mut batch.running[index];
             let finished = match &mut run.task {
                 RunTask::Fetch(task) => task.try_finish().map(|result| {
-                    let fetched = result.as_ref().ok().map(|report| report.results.iter().all(|(_, r)| r.is_ok()));
+                    let fetched = result.as_ref().ok().map(|report| report.errors().next().is_none());
                     (fetch_outcome(result), fetched)
                 }),
                 RunTask::Pull(task) => task.try_finish().map(|result| {
@@ -803,9 +803,8 @@ fn fetch_outcome(result: Result<QuietFetchReport>) -> Outcome {
         Ok(report) if report.results.is_empty() => Outcome::Skipped(tr("No remotes").into()),
         Ok(report) => {
             let failed: Vec<String> = report
-                .results
-                .iter()
-                .filter_map(|(name, r)| r.as_ref().err().map(|e| format!("{}: {}", display(name), fetch_reason(e))))
+                .errors()
+                .map(|(name, error)| format!("{}: {}", display(name), fetch_reason(error)))
                 .collect();
             if failed.is_empty() {
                 Outcome::Fetched { changed: report.changed() }
@@ -1178,6 +1177,13 @@ mod tests {
         assert_eq!(fetch_outcome(Ok(QuietFetchReport::default())), Outcome::Skipped("No remotes".into()));
         let report = QuietFetchReport { results: vec![(b"origin".to_vec(), Err(sign_in))], skipped: vec![] };
         assert_eq!(fetch_outcome(Ok(report)), Outcome::Failed("origin: Needs a sign-in".into()));
+        let unreadable = FetchOutput {
+            output: WriteOutput { stdout: vec![], stderr: vec![] },
+            updates: Err(Error::InvalidInput("unreadable report".into())),
+        };
+        let report = QuietFetchReport { results: vec![(b"origin".to_vec(), Ok(unreadable))], skipped: vec![] };
+        assert!(report.needs_refresh() && !report.changed());
+        assert!(matches!(fetch_outcome(Ok(report)), Outcome::Failed(_)));
         assert_eq!(fetch_outcome(Err(Error::Cancelled)), Outcome::Stopped);
     }
 

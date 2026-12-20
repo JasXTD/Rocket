@@ -193,6 +193,7 @@ impl Repository {
                 self.check_commit_push(p, c)
             })?;
         let tree = self.commit_push_read(&["write-tree"], c)?;
+        let expected_message = self.cleaned_commit_message(&p.message, c)?;
         let mut report = CommitPushReport {
             result: Ok(()),
             commit: None,
@@ -208,21 +209,32 @@ impl Repository {
             let head = self.head(&probe)?;
             if let Head::Branch { name, target } = &head
                 && name == &p.branch && head != p.head { report.commit = Some(target.clone()); }
-            if report.commit.is_none() {commit.result?;return Err(invalid("commit_push_unconfirmed: no new local commit was confirmed. Inspect history before retrying."));}
-            let id = report.commit.as_ref().ok_or_else(|| invalid("commit_push_unconfirmed: no new local commit was confirmed. Inspect history before retrying."))?;
+            let unconfirmed = "commit_push_unconfirmed: no new local commit was confirmed. Inspect history before retrying.";
+            let Some(id) = report.commit.as_ref() else {
+                commit.result?;
+                return Err(invalid(unconfirmed));
+            };
             let history = self.history(HistoryStart::Commit(id.clone()), 1, &probe)?;
-            let parents_ok = history.commits.first().is_some_and(|commit| match &p.head {
-                Head::Branch { target, .. } => commit.parents.as_slice() == [target.clone()],
-                Head::Unborn { .. } => commit.parents.is_empty(),
+            let Some(entry) = history.commits.first() else {
+                commit.result?;
+                return Err(invalid(unconfirmed));
+            };
+            let parents_ok = match &p.head {
+                Head::Branch { target, .. } => entry.parents.as_slice() == std::slice::from_ref(target),
+                Head::Unborn { .. } => entry.parents.is_empty(),
                 _ => false,
-            });
-            let tree_ok=self.commit_push_read(&["rev-parse", "HEAD^{tree}"], &probe)? == tree;
-            report.reviewed_commit_confirmed=parents_ok && tree_ok && history.commits.first().is_some_and(|entry|String::from_utf8_lossy(&entry.message).trim()==p.message.trim());
+            };
+            let tree_ok = tree.strip_suffix(b"\n") == Some(entry.tree.as_str().as_bytes());
+            let message_ok = entry.message == expected_message;
+            report.reviewed_commit_confirmed = parents_ok && tree_ok && message_ok;
             commit.result?;
             if !parents_ok || !tree_ok {
                 return Err(invalid("commit_push_commit_changed: the new commit differs from the reviewed staging or parent. Local history retained; push was not started."));
             }
             report.phase = "committed";
+            if !message_ok {
+                return Err(invalid("commit_push_commit_changed: the saved message differs from the review. Local commit retained. Inspect the message in history and review Push separately."));
+            }
             c.check()?;
             if self.head(c)? != head || self.commit_push_read(&["config", "--null", "--list"], c)? != p.config
                 || self.commit_push_url(&p.remote, c)? != p.url {

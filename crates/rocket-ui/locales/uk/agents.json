@@ -1,4 +1,5 @@
 {
+  "Shorten the first message to {limit} KiB or less.": "Скоротіть перше повідомлення до {limit} КіБ або менше.",
   "Only start an agent on code you trust. A pull request can supply project settings such as .claude/settings.json or .mcp.json that run programs with your account's access.": "Запускайте агента лише для коду, якому довіряєте. Запит на злиття може містити налаштування проєкту, як-от .claude/settings.json або .mcp.json, що запускають програми з правами вашого облікового запису.",
   "Agent executable": "Виконуваний файл агента",
   "Agents": "Агенти",

@@ -12,6 +12,17 @@ keep detailed test evidence in `VALIDATION.md`.
 
 ## Unreleased
 
+- Staging an edit to a renamed file leaves a new file at the old name alone.
+  Staging a deletion also leaves unselected files in a replacement directory alone.
+- Commit & Push keeps the commit local if a hook changes the reviewed message.
+- Unsent release notes stay in their tab across account and remote changes.
+  Reconnect to the same account and repository to continue.
+- Fetch recognizes new tags alongside branch updates and refreshes open tabs
+  after overlapping writes. Insights counts commits correctly even when a
+  filename starts with a control character.
+- Agent sessions can send longer reviewed messages in one paste. The sidebar
+  keeps scrolling rows clear of the labels button in short windows.
+
 ## 0.92.12 — Safer repository checks and GitHub releases
 
 - The Welcome screen puts Start and Recent side by side in wide windows.

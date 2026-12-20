@@ -1,4 +1,5 @@
 {
+  "Release draft kept in this tab. Reconnect to the same account and repository to resume it.": "リリースの下書きはこのタブに残ります。同じアカウントとリポジトリに再接続すると編集を再開できます。",
   "Branch or tag": "ブランチまたはタグ",
   "Choose a workflow": "ワークフローを選択",
   "Choose a workflow with workflow_dispatch. Do not enter secrets.": "workflow_dispatch に対応するワークフローを選択してください。シークレットは入力しないでください。",

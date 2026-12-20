@@ -1100,13 +1100,82 @@ pub(crate) mod flow_tests {
         frame(ctx, app, vec![button(end, false)]);
         frame(ctx, app, vec![]);
     }
-    pub(crate) fn wait(ctx: &Context, app: &mut Rocket) {
-        let deadline = Instant::now() + Duration::from_secs(60);
+    // Backend startup, completed writes and applied refreshes. Polls, repaints
+    // and pending tasks are not evidence that a job has finished.
+    type Completed = (bool, usize, u64);
+    fn completed(app: &Rocket) -> Completed {
+        (
+            app.backend.is_some(),
+            app.activities.len(),
+            app.tabs.iter().map(|tab| tab.refresh_count).sum(),
+        )
+    }
+
+    struct IdleWait {
+        started: Instant,
+        last_progress: Instant,
+        completed: Completed,
+        timeout: Duration,
+    }
+    impl IdleWait {
+        fn new(now: Instant, completed: Completed, timeout: Duration) -> Self {
+            Self { started: now, last_progress: now, completed, timeout }
+        }
+
+        fn expired(&mut self, now: Instant, completed: Completed) -> bool {
+            // A switch can chain a submodule write, a refresh and a diff.
+            // Bound the whole chain too, even if refreshes keep completing.
+            if now - self.started >= self.timeout * 4 || now - self.last_progress >= self.timeout {
+                return true;
+            }
+            if completed != self.completed {
+                self.completed = completed;
+                self.last_progress = now;
+            }
+            false
+        }
+    }
+
+    #[test]
+    fn idle_wait_tracks_completed_work_and_bounds_stalls_and_refresh_loops() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let timeout = Duration::from_secs(10);
+        let mut load = IdleWait::new(start, (false, 0, 0), timeout);
+        assert!(!load.expired(at(8), (true, 0, 0)));
+        assert!(!load.expired(at(16), (true, 0, 1)));
+        assert!(!load.expired(at(25), (true, 0, 1)));
+        assert!(load.expired(at(26), (true, 0, 1)));
+
+        let mut switch = IdleWait::new(start, (true, 0, 1), timeout);
+        assert!(!switch.expired(at(9), (true, 1, 1)));
+        assert!(!switch.expired(at(18), (true, 2, 1)));
+        assert!(!switch.expired(at(27), (true, 2, 2)));
+        assert!(!switch.expired(at(36), (true, 2, 3)));
+        assert!(switch.expired(at(40), (true, 2, 4)));
+    }
+
+    #[track_caller]
+    pub(crate) fn wait_for_idle(ctx: &Context, app: &mut Rocket, timeout: Duration) {
+        let mut wait = IdleWait::new(Instant::now(), completed(app), timeout);
         while app.busy() {
             app.poll(ctx);
-            assert!(Instant::now() < deadline, "work did not finish");
+            if !app.busy() {
+                break;
+            }
+            let now = Instant::now();
+            let current = completed(app);
+            assert!(
+                !wait.expired(now, current),
+                "still busy after {:?}, backend ready: {}, activities: {}, refreshes: {}, active write: {:?}",
+                now - wait.started, current.0, current.1, current.2, app.write.as_ref().map(|w| &w.label)
+            );
             thread::sleep(Duration::from_millis(10));
         }
+    }
+    #[track_caller]
+    pub(crate) fn wait(ctx: &Context, app: &mut Rocket) {
+        wait_for_idle(ctx, app, Duration::from_secs(60));
         frame(ctx, app, vec![]);
     }
     pub(crate) fn open(ctx: &Context, f: &common::Fixture) -> Rocket {

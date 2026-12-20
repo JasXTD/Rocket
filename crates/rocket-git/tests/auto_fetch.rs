@@ -35,12 +35,21 @@ fn an_automatic_fetch_brings_the_chosen_tags_and_never_replaces_one() {
         let c = token();
         assert!(repo.fetch_all_quietly(FetchTags::None, &c).unwrap().results[0].1.is_ok());
         assert!(repo.tags(100, &c).unwrap().entries.is_empty());
-        assert!(repo.fetch_all_quietly(FetchTags::All, &c).unwrap().results[0].1.is_ok());
+        let tags = repo.fetch_all_quietly(FetchTags::All, &c).unwrap();
+        assert!(tags.changed() && tags.needs_refresh());
+        let updates = tags.results[0].1.as_ref().unwrap().updates.as_ref().unwrap();
+        assert!(updates.iter().any(|u| u.reference == b"refs/tags/release" && u.kind == FetchUpdateKind::New));
+        assert!(!repo.fetch_all_quietly(FetchTags::All, &c).unwrap().needs_refresh());
         assert_eq!(repo.tags(100, &c).unwrap().entries.len(), 1);
-        // A tag that moved on the remote fails the fetch and stays as it is here.
-        let original = f.run(&["rev-parse", "refs/tags/release"]);
         source.write("a.txt", "2\n");
         source.commit("next");
+        source.run(&["tag", "next"]);
+        let mixed = repo.fetch_all_quietly(FetchTags::RemoteDefault, &c).unwrap();
+        let updates = mixed.results[0].1.as_ref().unwrap().updates.as_ref().unwrap();
+        assert!(updates.iter().any(|u| u.reference == b"refs/tags/next" && u.kind == FetchUpdateKind::New));
+        assert!(updates.iter().any(|u| u.reference == b"refs/remotes/origin/main" && u.kind == FetchUpdateKind::FastForward));
+        // A tag that moved on the remote fails the fetch and stays as it is here.
+        let original = f.run(&["rev-parse", "refs/tags/release"]);
         source.run(&["tag", "-f", "release"]);
         assert!(repo.fetch_all_quietly(FetchTags::All, &c).unwrap().results[0].1.is_err());
         assert_eq!(f.run(&["rev-parse", "refs/tags/release"]), original);

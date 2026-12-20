@@ -75,11 +75,12 @@ fn commit_push_success_preserves_working_changes_and_supports_first_commit() {
                 staged(&f);
                 let repo = f.repo();
                 let p = repo
-                    .preview_commit_push("Synthetic 文", b"origin", b"topic", &c())
+                    .preview_commit_push("\nSynthetic 文  \r\n\n\n# keep\t\n", b"origin", b"topic", &c())
                     .unwrap();
                 assert_eq!(p.staged_files(), 1);
                 let r = repo.apply_commit_push(&p, &c()).unwrap();
                 r.result.unwrap();
+                assert!(r.reviewed_commit_confirmed);
                 assert_eq!(r.commit.as_ref().unwrap().as_str(), id(&f, "HEAD"));
                 let push = r.push.unwrap();
                 push.result.unwrap();
@@ -205,6 +206,26 @@ fn commit_push_hook_changed_commit_is_retained_without_push() {
             assert_eq!(f.run(&["show", "HEAD:hook.txt"]), b"hook change\n");
         },
     )
+}
+#[test]
+fn commit_push_keeps_a_hook_rewrite_local_for_review() {
+    case("commit_push_keeps_a_hook_rewrite_local_for_review", || {
+        let f = base();
+        let remote = remote(&f);
+        f.run(&["push", "origin", "main"]);
+        let before = f.run_at(&remote, &["rev-parse", "refs/heads/main"]);
+        staged(&f);
+        hook(&f, "commit-msg", r#"printf 'Rewritten after review\n' > "$1""#);
+        let repo = f.repo();
+        let preview = repo.preview_commit_push("Reviewed", b"origin", b"main", &c()).unwrap();
+        let result = repo.apply_commit_push(&preview, &c()).unwrap();
+        assert!(result.result.unwrap_err().to_string().contains("commit_push_commit_changed"));
+        assert_eq!(result.phase, "committed");
+        assert!(!result.reviewed_commit_confirmed && result.push.is_none());
+        assert_eq!(result.commit.unwrap().as_str(), id(&f, "HEAD"));
+        assert_eq!(f.run(&["log", "-1", "--format=%s"]), b"Rewritten after review\n");
+        assert_eq!(before, f.run_at(&remote, &["rev-parse", "refs/heads/main"]));
+    })
 }
 #[test]
 fn commit_push_cancel_after_local_commit_keeps_it_without_push() {

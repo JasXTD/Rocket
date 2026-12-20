@@ -1,4 +1,5 @@
 {
+  "Release draft kept in this tab. Reconnect to the same account and repository to resume it.": "Le brouillon de version reste dans cet onglet. Reconnectez-vous au même compte et au même dépôt pour le reprendre.",
   "Branch or tag": "Branche ou étiquette",
   "Choose a workflow": "Choisir un workflow",
   "Choose a workflow with workflow_dispatch. Do not enter secrets.": "Choisissez un workflow avec workflow_dispatch. Ne saisissez aucun secret.",

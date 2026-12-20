@@ -1429,7 +1429,8 @@ impl Rocket {
         // The current branch's newest run, on the Actions entry: red failed, amber running.
         let dot = crate::ci_checks::head_dot(tab);
         let agent_attention = self.agents.sessions.iter().filter(|s|s.attention).count();
-        let mut nav = |ui: &mut Ui, widgets: &mut std::collections::HashMap<String, UiControl>| {
+        let header = |ui: &mut Ui, widgets: &mut std::collections::HashMap<String, UiControl>,
+                      intents: &mut Vec<Intent>, filter: &mut String| {
             Frame::new()
                 .inner_margin(Margin::symmetric(8, 8))
                 .show(ui, |ui| {
@@ -1468,31 +1469,44 @@ impl Rocket {
                             }),
                             None => response,
                         };
-                        widgets.insert(key.into(), (&response).into());
+                        insert_visible(widgets, key, &response, ui.clip_rect());
                         if response.clicked() {
                             intents.push(Intent::View(view));
                         }
                     }
                 });
+            if rail {
+                let line = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover()).0;
+                ui.painter().hline(line.shrink2(vec2(10.0, 0.0)).x_range(), line.center().y, Stroke::new(1.0, HAIRLINE()));
+                ui.add_space(6.0);
+            } else {
+                Frame::new()
+                    .inner_margin(Margin { left: 8, right: 8, top: 0, bottom: 4 })
+                    .show(ui, |ui| {
+                        let r = search_field(ui, filter, tr("Filter branches…"), ui.available_width());
+                        insert_visible(widgets, "sidebar-branch-filter", &r, ui.clip_rect());
+                    });
+            }
         };
         let toggle_label = if rail { tr("Show labels") } else { tr("Hide labels") };
-        if rail {
-            nav(ui, &mut self.frame_widgets);
-            let line = ui
-                .allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover())
-                .0;
-            ui.painter().hline(
-                line.shrink2(vec2(10.0, 0.0)).x_range(),
-                line.center().y,
-                Stroke::new(1.0, HAIRLINE()),
-            );
-            ui.add_space(6.0);
-            // Short sidebars (terminal open) scroll the rail above the pinned labels toggle.
-            ScrollArea::vertical()
-                .id_salt("sidebar-rail-scroll")
-                .auto_shrink([false, false])
-                .max_height((ui.available_height() - 46.0).max(40.0))
-                .show(ui, |ui| {
+        // Reserve the footer first. When the ten navigation rows, filter and a
+        // full list row cannot fit, scroll them together above the fixed toggle.
+        let bottom = ui.max_rect().bottom();
+        let list_bottom = bottom - 46.0;
+        let scroll_header = list_bottom - ui.cursor().top() < 10.0 * 33.0 + 16.0 + 44.0 + 40.0;
+        if !scroll_header {
+            header(ui, &mut self.frame_widgets, intents, &mut tab.branch_filter);
+        }
+        ScrollArea::vertical()
+            .id_salt(("sidebar-scroll", rail, scroll_header))
+            .auto_shrink([false, false])
+            .min_scrolled_height(0.0)
+            .max_height((list_bottom - ui.cursor().top()).max(0.0))
+            .show(ui, |ui| {
+                if scroll_header {
+                    header(ui, &mut self.frame_widgets, intents, &mut tab.branch_filter);
+                }
+                if rail {
                     ui.vertical_centered(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         let branches = icon_button(
@@ -1617,28 +1631,8 @@ impl Rocket {
                             }
                         }
                     });
-                });
-        } else {
-            nav(ui, &mut self.frame_widgets);
-            Frame::new()
-                .inner_margin(Margin {
-                    left: 8,
-                    right: 8,
-                    top: 0,
-                    bottom: 4,
-                })
-                .show(ui, |ui| {
-                    let width = ui.available_width();
-                    let r = search_field(ui, &mut tab.branch_filter, tr("Filter branches…"), width);
-                    self.frame_widgets.insert("sidebar-branch-filter".into(), (&r).into());
-                });
-            let filter = tab.branch_filter.to_lowercase();
-            let footer = 46.0;
-            ScrollArea::vertical()
-                .id_salt("sidebar-scroll")
-                .auto_shrink([false, false])
-                .max_height((ui.available_height() - footer).max(60.0))
-                .show(ui, |ui| {
+                } else {
+                    let filter = tab.branch_filter.to_lowercase();
                     Frame::new().inner_margin(Margin { left: 8, right: 8, top: 2, bottom: 10 }).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         let Some(snapshot) = &tab.snapshot else { return };
@@ -1844,10 +1838,9 @@ impl Rocket {
                             }
                         }
                     });
-                });
-        }
+                }
+            });
         // Labels toggle, pinned to the bottom of the sidebar.
-        let bottom = ui.max_rect().bottom();
         let rect = Rect::from_min_max(
             pos2(ui.max_rect().left(), bottom - 44.0),
             pos2(ui.max_rect().right(), bottom),

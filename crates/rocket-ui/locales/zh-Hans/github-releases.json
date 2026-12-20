@@ -1,4 +1,5 @@
 {
+  "Release draft kept in this tab. Reconnect to the same account and repository to resume it.": "发布草稿已保留在此标签页。重新连接同一账号和仓库即可继续编辑。",
   "Branch or tag": "分支或标签",
   "Choose a workflow": "选择工作流",
   "Choose a workflow with workflow_dispatch. Do not enter secrets.": "请选择支持 workflow_dispatch 的工作流。请勿输入机密信息。",

@@ -108,9 +108,11 @@ fn the_notice_opens_the_dialog_and_its_close_hides_it_for_that_repository() {
         let fixture = common::Fixture::new();
         let ctx = Context::default();
         let mut app = opened(&ctx, &fixture, 3);
-        // Three commits order in milliseconds: nothing is offered.
+        // The first load cannot show the notice, even on a busy machine.
         let snapshot = app.tabs[0].snapshot.as_ref().unwrap();
-        assert!(snapshot.ordering.is_some_and(|took| took < SLOW) && !snapshot.history_notice);
+        let took = snapshot.ordering.expect("the first history page was ordered");
+        assert_eq!(snapshot.history_notice, took >= SLOW);
+        assert_eq!(snapshot.slow_loads, u8::from(snapshot.history_notice));
         frames(&ctx, &mut app);
         hidden(&app, &["history-speed-notice", "history-speed-open", "history-speed-hide"]);
 

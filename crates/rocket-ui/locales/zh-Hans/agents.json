@@ -1,4 +1,5 @@
 {
+  "Shorten the first message to {limit} KiB or less.": "请将第一条消息缩短至 {limit} KiB 以内。",
   "Only start an agent on code you trust. A pull request can supply project settings such as .claude/settings.json or .mcp.json that run programs with your account's access.": "请仅对可信代码启动智能体。拉取请求可能包含 .claude/settings.json 或 .mcp.json 等项目配置，能以你的账户权限运行程序。",
   "Agent executable": "智能体可执行文件",
   "Agents": "智能体",

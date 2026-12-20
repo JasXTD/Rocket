@@ -102,7 +102,7 @@ impl Repository {
                     self.prepare_fetch(name, &prefix, remote_argument, cancel)
                 })?;
         tags.apply(&mut arguments);
-        let result = self.execute_fetch(&arguments, input, progress, cancel);
+        let result = self.execute_fetch(&arguments, input, tags, progress, cancel);
         Ok((result, refresh(self)))
     }
 
@@ -136,6 +136,7 @@ impl Repository {
         &self,
         arguments: &[OsString],
         input: Vec<u8>,
+        tags: FetchTags,
         progress: Option<&SyncSender<FetchProgress>>,
         cancel: &CancellationToken,
     ) -> Result<FetchOutput> {
@@ -143,7 +144,7 @@ impl Repository {
             let output = self
                 .runner
                 .fetch(self.cwd(), arguments, input, cancel, progress)?;
-            self.fetch_output(output)
+            self.fetch_output(output, tags)
         })?;
         self.index_fetched_commits(&fetched, cancel);
         Ok(fetched)
@@ -165,19 +166,20 @@ impl Repository {
         &self,
         arguments: &[OsString],
         input: Vec<u8>,
+        tags: FetchTags,
         cancel: &CancellationToken,
     ) -> Result<FetchOutput> {
         let fetched = self.runner.observe("write_result", "fetch", || {
             let output = self
                 .runner
                 .quiet_fetch(self.cwd(), arguments, input, cancel)?;
-            self.fetch_output(output)
+            self.fetch_output(output, tags)
         })?;
         self.index_fetched_commits(&fetched, cancel);
         Ok(fetched)
     }
 
-    fn fetch_output(&self, output: crate::runner::Output) -> Result<FetchOutput> {
+    fn fetch_output(&self, output: crate::runner::Output, tags: FetchTags) -> Result<FetchOutput> {
         if !output.status.success() {
             return Err(Error::Git {
                 operation: "fetch",
@@ -188,7 +190,7 @@ impl Repository {
         }
         Ok(FetchOutput {
             updates: self.runner.observe("parse", "fetch", || {
-                parse_updates(&output.stdout, self.info().object_format)
+                parse_updates(&output.stdout, self.info().object_format, tags)
             }),
             output: WriteOutput {
                 stdout: output.stdout,
@@ -433,7 +435,7 @@ pub(crate) fn branch_refspec<'a>(
     Ok((source, Some(destination)))
 }
 
-fn parse_updates(bytes: &[u8], format: ObjectFormat) -> Result<Vec<FetchUpdate>> {
+fn parse_updates(bytes: &[u8], format: ObjectFormat, tags: FetchTags) -> Result<Vec<FetchUpdate>> {
     let invalid = || Error::parse("fetch", "invalid porcelain ref update");
     if bytes.is_empty() {
         return Ok(Vec::new());
@@ -464,8 +466,10 @@ fn parse_updates(bytes: &[u8], format: ObjectFormat) -> Result<Vec<FetchUpdate>>
             let old = fields.next().ok_or_else(invalid)?;
             let new = fields.next().ok_or_else(invalid)?;
             let reference = fields.next().ok_or_else(invalid)?;
+            let remote = reference.strip_prefix(b"refs/remotes/").is_some_and(|name| !name.is_empty());
+            let tag = tags != FetchTags::None && reference.strip_prefix(b"refs/tags/").is_some_and(|name| !name.is_empty());
             if fields.next().is_some()
-                || !reference.starts_with(b"refs/remotes/")
+                || !(remote || tag)
                 || reference.iter().any(|b| *b == 0 || b.is_ascii_whitespace())
             {
                 return Err(invalid());
@@ -520,6 +524,7 @@ mod tests {
         let parsed = parse_updates(
             format!("  {old} {new} refs/remotes/origin/main\n").as_bytes(),
             ObjectFormat::Sha1,
+            FetchTags::None,
         )
         .unwrap();
         assert_eq!(parsed[0].kind, FetchUpdateKind::FastForward);
@@ -531,14 +536,22 @@ mod tests {
             format!("  {old} {new} refs/heads/main\n"),
             format!("  {old} {new} refs/remotes/origin/bad ref\n"),
         ] {
-            assert!(parse_updates(bad.as_bytes(), ObjectFormat::Sha1).is_err());
+            assert!(parse_updates(bad.as_bytes(), ObjectFormat::Sha1, FetchTags::All).is_err());
         }
         assert!(
             parse_updates(
                 format!("  {old} {new} refs/remotes/origin/main\n").as_bytes(),
-                ObjectFormat::Sha256
+                ObjectFormat::Sha256,
+                FetchTags::None,
             )
             .is_err()
         );
+        let mixed = format!("  {old} {new} refs/remotes/origin/main\n* {} {new} refs/tags/v1\n", "0".repeat(40));
+        assert!(parse_updates(mixed.as_bytes(), ObjectFormat::Sha1, FetchTags::None).is_err());
+        for mode in [FetchTags::All, FetchTags::RemoteDefault] {
+            let updates = parse_updates(mixed.as_bytes(), ObjectFormat::Sha1, mode).unwrap();
+            assert_eq!(updates.len(), 2);
+            assert_eq!(updates[1].reference, b"refs/tags/v1");
+        }
     }
 }

@@ -1,4 +1,5 @@
 {
+  "Release draft kept in this tab. Reconnect to the same account and repository to resume it.": "Чернетка випуску залишилася на цій вкладці. Щоб продовжити, знову підключіться до того самого облікового запису та репозиторію.",
   "Branch or tag": "Гілка або тег",
   "Choose a workflow": "Виберіть робочий процес",
   "Choose a workflow with workflow_dispatch. Do not enter secrets.": "Виберіть процес із workflow_dispatch. Не вводьте секрети.",

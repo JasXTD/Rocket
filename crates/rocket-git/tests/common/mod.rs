@@ -109,6 +109,11 @@ pub struct Fixture {
     pub repository: PathBuf,
     pub git: GitClient,
 }
+impl Default for Fixture {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Fixture {
     pub fn new() -> Self {
         Self::with_format("sha1")

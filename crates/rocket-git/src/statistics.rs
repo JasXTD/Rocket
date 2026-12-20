@@ -159,7 +159,7 @@ impl Repository {
                 "--no-merges",
                 "--no-renames",
                 "--name-only",
-                "--format=%x01",
+                "--format=%x00",
             ]
             .into_iter()
             .map(OsString::from)
@@ -336,7 +336,7 @@ fn parse_listing(output: &[u8]) -> Result<Vec<(Vec<u8>, u64)>> {
     Ok(files)
 }
 
-/// Change counts from `git log -z --name-only --format=%x01`: for each file path and for
+/// Change counts from `git log -z --name-only --format=%x00`: for each file path and for
 /// each folder (with a trailing `/`; the root is empty), how many commits changed it.
 /// Only the first `limit` commits count. Also returns how many commits were listed.
 fn count_changes(output: &[u8], limit: usize) -> (HashMap<Vec<u8>, usize>, usize) {
@@ -349,8 +349,14 @@ fn count_changes(output: &[u8], limit: usize) -> (HashMap<Vec<u8>, usize>, usize
             *counts.entry(key).or_default() += 1;
         }
     };
-    for token in output.split(|b| *b == 0) {
-        if token.first() == Some(&1) {
+    // The format NUL and -z terminator produce two empty fields per commit.
+    // A filename can contain any non-NUL byte, but can never be empty.
+    let mut fields = output.split(|b| *b == 0);
+    while let Some(token) = fields.next() {
+        if token.is_empty() {
+            if fields.next().is_none() {
+                break; // trailing separator or empty log
+            }
             flush(&mut touched, &mut counts);
             commits += 1;
             first = true;
@@ -525,7 +531,7 @@ mod tests {
     }
     #[test]
     fn change_counts_cover_files_and_folders_once_per_commit() {
-        let output = b"\x01\0\nsrc/a.rs\0src/b.rs\0\x01\0\nsrc/a.rs\0docs/x.md\0\x01\0\nold.txt\0";
+        let output = b"\0\0\nsrc/a.rs\0src/b.rs\0\0\0\nsrc/a.rs\0docs/x.md\0\0\0\nold.txt\0";
         let (counts, commits) = count_changes(output, 10);
         assert_eq!(commits, 3);
         let count = |k: &str| counts.get(k.as_bytes()).copied().unwrap_or(0);
@@ -541,6 +547,16 @@ mod tests {
             (3, Some(1))
         );
         assert_eq!(counts.get(&b"docs/x.md"[..]), None);
+    }
+    #[test]
+    fn control_bytes_in_names_cannot_be_commit_boundaries() {
+        let (counts, commits) = count_changes(b"\0\0\n\x01\0\x01second\0normal\0\0\0\0\0\n\nname\0", 10);
+        assert_eq!(commits, 3); // the middle commit is empty
+        assert_eq!(counts[&b""[..]], 2);
+        for name in [b"\x01".as_slice(), b"\x01second", b"normal", b"\nname"] {
+            assert_eq!(counts[name], 1);
+        }
+        assert_eq!(count_changes(b"", 10).1, 0);
     }
     #[test]
     fn listings_build_a_sized_tree_largest_first() {

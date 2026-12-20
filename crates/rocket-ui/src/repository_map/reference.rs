@@ -473,7 +473,8 @@ fn site_row(
 fn reference_content(file: rocket_git::SearchFileContent, site: &AssetReference, cancel: &CancellationToken) -> rocket_git::Result<Content> {
     let line = u64::from(site.line);
     let (from, to) = site.columns;
-    let columns = HashMap::from([(line, vec![from as usize..to as usize])]);
+    let occurrence = from as usize..to as usize;
+    let columns = HashMap::from([(line, vec![occurrence])]);
     let mut content = crate::tree::prepare_search(file, line, &columns, cancel)?;
     let embed = matches!(site.kind, "include_str!" | "include_bytes!");
     let web_asset = matches!(site.kind, "stylesheet" | "script" | "image" | "font" | "srcset" | "@import" | "url()");

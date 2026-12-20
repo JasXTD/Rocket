@@ -1,16 +1,16 @@
 #![cfg(windows)]
 #[path = "../../rocket-git/tests/common/mod.rs"]
 mod common;
+#[path = "support/snapshot.rs"]
+mod snapshot;
 use common::Fixture;
 use rocket_git::*;
 use rocket_ui::backend::Backend;
 use std::{fs, sync::Arc};
 
-fn commands_since(logs: &std::path::Path, before: usize) -> usize {
-    fs::read_to_string(logs.join("rocket.jsonl")).unwrap()[before..]
-        .lines()
-        .filter(|line| line.contains("\"event\":\"git_start\""))
-        .count()
+fn commands_since(logs: &std::path::Path, before: usize) -> Vec<String> {
+    let log = fs::read_to_string(logs.join("rocket.jsonl")).unwrap();
+    snapshot::commands(snapshot::records(&log[before..]).iter())
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn watched_loading_reuses_config_and_retains_every_snapshot_section() {
             assert!(snap.watcher.is_some());
             assert_eq!(
                 commands_since(&logs, before),
-                10,
+                snapshot::FULL,
                 "the guard and remote list should share one config read"
             );
             assert_eq!(snap.remotes, expected);
@@ -137,7 +137,7 @@ fn welcome_heads_reuse_git_discovery_but_read_current_state() {
             );
             assert_eq!(
                 commands_since(&logs, before),
-                2,
+                ["rev-parse", "rev-parse"],
                 "one repository discovery and one HEAD read"
             );
             f.run(&["switch", "-c", "fresh"]);

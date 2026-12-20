@@ -660,6 +660,10 @@ fn message(ui: &mut Ui, w: &mut Widgets, b: &mut Briefing, action: &mut Option<A
         };
         parts::strip(ui, AMBER(), Icon::Warning, &text, None);
     }
+    if b.message.len() > rocket_terminal::MAX_PROMPT_BYTES {
+        let warning = trf!("Shorten the first message to {limit} KiB or less.", limit = rocket_terminal::MAX_PROMPT_BYTES / 1024);
+        parts::strip(ui, RED(), Icon::Warning, &warning, None);
+    }
     if let Some((kind, line)) = b.secret {
         parts::strip(ui, RED(), Icon::Warning, &brief::secret_strip(kind, line), None);
     }

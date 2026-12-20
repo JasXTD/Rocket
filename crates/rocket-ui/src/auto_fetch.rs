@@ -15,6 +15,8 @@ pub struct TabFetch {
     next: Option<Instant>,
     interval: Duration,
     task: Option<ReadTask<QuietFetchReport>>,
+    /// A completed fetch still needs a read, even if the watcher is off.
+    refresh_due: bool,
     /// When the last fetch finished, and each remote that failed with the reason.
     pub last: Option<(Instant, Vec<String>)>,
 }
@@ -106,11 +108,10 @@ pub(crate) fn preferences(
 
 impl Rocket {
     pub(crate) fn poll_auto_fetch(&mut self) {
-        let Some(interval) = self.auto_fetch.interval() else {
-            // Dropping a task cancels its fetch.
-            self.auto_fetch.tabs.clear();
+        let interval = self.auto_fetch.interval();
+        if interval.is_none() && self.auto_fetch.tabs.is_empty() {
             return;
-        };
+        }
         let now = Instant::now();
         let open: Vec<(u64, std::path::PathBuf, bool)> = self
             .tabs
@@ -124,34 +125,41 @@ impl Rocket {
         let mut changed = Vec::new();
         for (id, path, loading) in open {
             let state = self.auto_fetch.tabs.entry(id).or_default();
-            if state.interval != interval {
+            if let Some(interval) = interval && state.interval != interval {
                 state.interval = interval;
                 state.next = None;
             }
             if let Some(result) = state.task.as_mut().and_then(ReadTask::try_finish) {
                 state.task = None;
-                state.next = Some(now + interval);
+                state.next = interval.map(|duration| now + duration);
                 let failures = match result {
                     Ok(report) => {
-                        if report.changed() {
-                            changed.push(id);
-                        }
+                        state.refresh_due |= report.needs_refresh();
                         report
-                            .results
-                            .iter()
-                            .filter_map(|(name, r)| {
-                                r.as_ref()
-                                    .err()
-                                    .map(|e| format!("{}: {}", display(name), user_error(e)))
-                            })
+                            .errors()
+                            .map(|(name, error)| format!("{}: {}", display(name), user_error(error)))
                             .collect()
                     }
                     Err(e) => vec![user_error(&e)],
                 };
                 state.last = Some((now, failures));
             }
+            let refresh = state.refresh_due && idle && !loading && self.backend.is_some();
+            if refresh {
+                changed.push(id);
+                state.refresh_due = false;
+            }
+            let Some(interval) = interval else {
+                // Turning off future fetches cancels workers, but a completed
+                // update still belongs to the tab until it can be refreshed.
+                state.task = None;
+                if !state.refresh_due {
+                    self.auto_fetch.tabs.remove(&id);
+                }
+                continue;
+            };
             let next = *state.next.get_or_insert(now + interval);
-            if state.task.is_none() && now >= next && idle && !loading {
+            if !refresh && state.task.is_none() && now >= next && idle && !loading {
                 let Some(backend) = self.backend.clone() else {
                     continue;
                 };
@@ -175,9 +183,7 @@ impl Rocket {
             }
         }
         for id in changed {
-            if self.write.is_none() {
-                self.refresh(id);
-            }
+            self.refresh(id);
         }
     }
 
@@ -270,6 +276,61 @@ mod flow_tests {
         thread,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn fetch_completion_waits_for_another_tabs_write_without_a_watcher() {
+        common::isolated(
+            "ROCKET_AUTO_FETCH_UI_CASE",
+            "auto_fetch::flow_tests::fetch_completion_waits_for_another_tabs_write_without_a_watcher",
+            || {
+                use super::*;
+                let f = common::Fixture::new();
+                let ctx = Context::default();
+                let mut app = open(&ctx, &f);
+                app.tabs.push(Tab::new(f.root.join("other"), None));
+                app.auto_refresh = false;
+                app.auto_fetch.minutes = 5;
+                let id = app.tabs[0].id;
+                let writer = app.tabs[1].id;
+                let task = WriteTask::spawn(|_| Ok(Default::default())).unwrap();
+                app.write = Some(ActiveWrite::without_progress(Some(writer), "stage", task));
+                let task = ReadTask::spawn(|_| Ok(QuietFetchReport {
+                    results: vec![(b"origin".to_vec(), Ok(FetchOutput {
+                        output: WriteOutput { stdout: vec![], stderr: vec![] },
+                        updates: Ok(vec![FetchUpdate {
+                            kind: FetchUpdateKind::New, old: None,
+                            new: ObjectId::parse(&"a".repeat(40)).unwrap(),
+                            reference: b"refs/remotes/origin/topic".to_vec(),
+                        }]),
+                    }))],
+                    skipped: vec![],
+                })).unwrap();
+                app.auto_fetch.tabs.insert(id, TabFetch { task: Some(task), ..Default::default() });
+                let until = Instant::now() + Duration::from_secs(10);
+                while app.auto_fetch.tabs[&id].last.is_none() {
+                    app.poll_auto_fetch();
+                    assert!(Instant::now() < until);
+                    thread::yield_now();
+                }
+                assert!(app.tabs[0].refresh.is_none());
+                app.write.take().unwrap().task.wait().unwrap();
+                app.poll_auto_fetch();
+                assert!(app.tabs[0].refresh.is_some());
+                assert!(!app.auto_fetch.tabs[&id].refresh_due);
+                app.auto_fetch.tabs.get_mut(&writer).unwrap().refresh_due = true;
+                app.tabs.pop();
+                app.poll_auto_fetch();
+                assert!(!app.auto_fetch.tabs.contains_key(&writer));
+                app.auto_fetch.tabs.get_mut(&id).unwrap().refresh_due = true;
+                app.auto_fetch.minutes = 0;
+                app.poll_auto_fetch();
+                assert!(app.auto_fetch.tabs[&id].refresh_due); // the earlier read is still loading
+                app.tabs[0].refresh = None;
+                app.poll_auto_fetch();
+                assert!(app.tabs[0].refresh.is_some() && app.auto_fetch.tabs.is_empty());
+            },
+        );
+    }
 
     #[test]
     fn idle_window_requests_a_wake_for_the_next_auto_fetch() {

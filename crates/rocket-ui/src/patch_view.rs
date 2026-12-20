@@ -1064,7 +1064,7 @@ mod performance_tests {
         let at = text.find("MATCH").unwrap();
         tools.hits.push(crate::diff_tools::Hit { line: 1, start: at, end: at + 5 });
         for (column, expected) in [(0, "+BEGIN"), (at - 2, "MATCH"), (text.len() - 14, "END")] {
-            let output = ctx.run_ui(RawInput::default(), |ui| {
+            let mut output = ctx.run_ui(RawInput::default(), |ui| {
                 let job = tools.cached_layout(file, 1, GREEN());
                 let full = ui.fonts_mut(|f| f.layout_job((*job).clone()));
                 let left = 20.0 - full.rows[0].glyphs[column].pos.x;
@@ -1083,6 +1083,7 @@ mod performance_tests {
                 assert!(shown.sections.iter().any(|s| s.format.background == MATCH()
                     && &shown.text[s.byte_range.start.0..s.byte_range.end.0] == "MATCH"));
             }
+            output.textures_delta.clear();
         }
         assert_eq!(line.text, text);
     }

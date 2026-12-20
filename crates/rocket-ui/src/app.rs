@@ -653,6 +653,26 @@ fn keep_stage(progress: &CloneProgress) -> usize {
 }
 
 impl ActiveWrite {
+    /// A write with no live progress channels, such as repository initialization.
+    pub fn without_progress(owner: Option<u64>, label: &str, task: WriteTask<Outcome>) -> Self {
+        Self {
+            owner,
+            label: label.into(),
+            title: crate::operation_names::running(label),
+            task,
+            fetch_progress: mpsc::channel().1,
+            clone_progress: mpsc::channel().1,
+            force_push_progress: mpsc::channel().1,
+            force_push_phase: None,
+            keep_stage: 0,
+            progress: String::new(),
+            fraction: None,
+            cancelling: false,
+            started: Instant::now(),
+            submitted_draft: None,
+        }
+    }
+
     pub fn checking_remote(&self) -> bool {
         matches!(
             self.force_push_phase,
@@ -1614,28 +1634,13 @@ impl Rocket {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        let (_, fetch_rx) = mpsc::sync_channel(1);
-        let (_, clone_rx) = mpsc::sync_channel(1);
-        let (_, force_push_rx) = mpsc::sync_channel(1);
         match WriteTask::spawn(move |cancel| {
             backend.init_repository(&destination, &branch, &cancel)
         }) {
             Ok(task) => {
                 self.write = Some(ActiveWrite {
-                    owner: None,
-                    label: "init".into(),
-                    title: crate::operation_names::running("init"),
-                    task,
-                    fetch_progress: fetch_rx,
-                    clone_progress: clone_rx,
-                    force_push_progress: force_push_rx,
-                    force_push_phase: None,
-                    keep_stage: 0,
                     progress: tr("Preparing repository…").into(),
-                    fraction: None,
-                    cancelling: false,
-                    started: Instant::now(),
-                    submitted_draft: None,
+                    ..ActiveWrite::without_progress(None, "init", task)
                 })
             }
             Err(error) => self.notice = Some(user_error(&error)),

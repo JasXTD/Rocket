@@ -2533,7 +2533,7 @@ impl Backend {
                     return Err(Error::Bisect(BisectFailure::ActiveOperation));
                 }
                 match action {
-                    Action::Stage(paths) => out.write(repo.stage(paths, cancel)?),
+                    Action::Stage(paths) => out.write(repo.stage_files(paths, cancel)?),
                     Action::StageAll => out.write(repo.stage_all(cancel)?),
                     Action::Unstage(paths) => out.write(repo.unstage(paths, cancel)?),
                     Action::UnstageAll => out.write(repo.unstage_all(cancel)?),
