@@ -1,5 +1,5 @@
 use crate::{runner::args, *};
-use std::ffi::OsString;
+use std::{collections::HashSet, ffi::OsString};
 
 const MAX_PATH_BYTES: usize = 8 * 1024 * 1024;
 /// Largest UTF-8 commit message accepted by Rocket's commit writer and composer.
@@ -13,24 +13,20 @@ impl Repository {
         self.stage_impl(Some(input), cancel)
     }
 
-    /// Stage file rows without implicitly selecting the contents of a directory
-    /// that replaced a file. Explicit directory staging still uses `stage`.
+    /// Stage only selected file rows, refusing to displace an unselected
+    /// parent or child. Explicit directory staging still uses [`Self::stage`].
     pub fn stage_files(&self, paths: &[RepoPath], cancel: &CancellationToken) -> Result<WriteReport> {
         let capacity = validate_paths(paths)?;
         self.require_worktree(cancel)?;
         let _permit = self.acquire_write(cancel)?;
-        let mut selected: Vec<_> = paths.iter().map(RepoPath::as_bytes).collect();
-        selected.sort_unstable();
-        selected.dedup();
+        let selected = sorted_paths(paths);
+        let replaced = self.check_file_rows(&selected, None, cancel)?;
         let mut specs = Vec::with_capacity(capacity);
         for &name in &selected {
             cancel.check()?;
-            let mut prefix = name.to_vec();
-            prefix.push(b'/');
-            // Adding an explicitly selected child already stages the old file's
-            // deletion. An exclusion on its parent would hide that child too.
-            let child = selected.partition_point(|&p| p < prefix.as_slice());
-            if selected.get(child).is_some_and(|p| p.starts_with(&prefix)) {
+            // Adding the child removes the old indexed file. Excluding its
+            // descendants here would also hide the selected child.
+            if replaced.contains(name) {
                 continue;
             }
             specs.extend_from_slice(b":(top,literal)");
@@ -54,6 +50,66 @@ impl Repository {
         self.execute_write(WriteOperation::Stage, &arguments, input, cancel)
     }
 
+    // A Git tree cannot contain both a file and its children. Even literal
+    // pathspecs can evict an unselected index entry in either direction.
+    // Check under the write permit, before sending any part of the selection.
+    fn check_file_rows<'a>(
+        &self,
+        selected: &[&'a [u8]],
+        restore: Option<&ObjectId>,
+        cancel: &CancellationToken,
+    ) -> Result<HashSet<&'a [u8]>> {
+        let mut parents: HashSet<_> = selected.iter().flat_map(|p| ancestors(p)).collect();
+        let mut replaced = HashSet::new();
+        let mut command = if let Some(target) = restore {
+            // A deleted parent exists only in HEAD. Unstaging a child alone
+            // does not touch that parent, but restoring the parent is recursive.
+            args(&[
+                "diff", "--cached", "--name-status", "-z", "--no-renames",
+                "--no-color", "--no-relative", "--no-ext-diff", "--no-textconv",
+                "--ignore-submodules=none", target.as_str(),
+            ])
+        } else {
+            args(&["ls-files", "--cached", "-z"])
+        };
+        command.push("--".into());
+        // Limit the read to the affected top-level entries when they fit
+        // comfortably on the command line. Keep the actual write on stdin.
+        let mut roots: Vec<_> = selected.iter()
+            .map(|p| p.split(|&b| b == b'/').next().unwrap())
+            .collect();
+        roots.dedup();
+        if roots.iter().map(|p| p.len() + 3).sum::<usize>() <= 8192 {
+            for root in roots {
+                command.push(crate::model::bytes_to_os(root)?);
+            }
+        }
+        let bytes = self.read_diff("check file selection", &command, cancel)?;
+        let mut fields = bytes.split(|&b| b == 0).filter(|field| !field.is_empty());
+        while let Some(field) = fields.next() {
+            cancel.check()?;
+            let (name, indexed) = if restore.is_some() {
+                let path = fields.next()
+                    .ok_or_else(|| Error::parse("check file selection", "missing path"))?;
+                (path, field != b"D")
+            } else {
+                (field, true)
+            };
+            if selected.binary_search(&name).is_ok() {
+                if indexed && let Some(parent) = parents.take(name) {
+                    replaced.insert(parent);
+                }
+            } else if (indexed && parents.contains(name))
+                || ancestors(name).any(|p| selected.binary_search(&p).is_ok())
+            {
+                return Err(Error::InvalidInput(
+                    "A file and directory replace each other. Select all affected paths together.".into(),
+                ));
+            }
+        }
+        Ok(replaced)
+    }
+
     /// Explicitly stage additions, modifications, and deletions across this worktree.
     pub fn stage_all(&self, cancel: &CancellationToken) -> Result<WriteReport> {
         self.stage_impl(None, cancel)
@@ -71,24 +127,50 @@ impl Repository {
     }
 
     /// Reset these index paths to HEAD without changing working files.
+    /// Directories include their descendants. For file rows use [`Self::unstage_files`].
     /// For a rename, pass both the old and new paths to unstage the entire rename.
     pub fn unstage(&self, paths: &[RepoPath], cancel: &CancellationToken) -> Result<WriteReport> {
         let input = path_input(paths)?;
-        self.unstage_impl(Some(input), cancel)
+        self.unstage_impl(Some(input), &[], cancel)
+    }
+
+    /// Unstage file rows, refusing to reset other rows in a file/directory replacement.
+    /// Use [`Self::unstage`] for explicit directory selections.
+    pub fn unstage_files(&self, paths: &[RepoPath], cancel: &CancellationToken) -> Result<WriteReport> {
+        let mut input = Vec::with_capacity(validate_paths(paths)?);
+        let selected = sorted_paths(paths);
+        // Restore matches a selected parent recursively. Listing a child as
+        // well can fail when the parent becomes a file in the restored tree.
+        for &name in &selected {
+            if !ancestors(name).any(|p| selected.binary_search(&p).is_ok()) {
+                input.extend_from_slice(name);
+                input.push(0);
+            }
+        }
+        self.unstage_impl(Some(input), &selected, cancel)
     }
 
     pub fn unstage_all(&self, cancel: &CancellationToken) -> Result<WriteReport> {
-        self.unstage_impl(None, cancel)
+        self.unstage_impl(None, &[], cancel)
     }
 
     fn unstage_impl(
         &self,
         paths: Option<Vec<u8>>,
+        file_rows: &[&[u8]],
         cancel: &CancellationToken,
     ) -> Result<WriteReport> {
         self.require_worktree(cancel)?;
         let _permit = self.acquire_write(cancel)?;
-        let arguments = match self.head(cancel)? {
+        let head = self.head(cancel)?;
+        if !file_rows.is_empty() {
+            let target = match &head {
+                Head::Unborn { .. } => None,
+                Head::Branch { target, .. } | Head::Detached { target } => Some(target),
+            };
+            self.check_file_rows(file_rows, target, cancel)?;
+        }
+        let arguments = match head {
             Head::Unborn { .. } => {
                 // There is no HEAD tree to restore. Remove only index entries, even
                 // if the staged bytes differ from disk. Never remove working files.
@@ -296,6 +378,17 @@ fn validate_paths(paths: &[RepoPath]) -> Result<usize> {
         size += path.as_bytes().len() + 1;
     }
     Ok(size)
+}
+
+fn sorted_paths(paths: &[RepoPath]) -> Vec<&[u8]> {
+    let mut selected: Vec<_> = paths.iter().map(RepoPath::as_bytes).collect();
+    selected.sort_unstable();
+    selected.dedup();
+    selected
+}
+
+fn ancestors(path: &[u8]) -> impl Iterator<Item = &[u8]> {
+    path.iter().enumerate().filter_map(|(i, &b)| (b == b'/').then_some(&path[..i]))
 }
 
 fn path_input(paths: &[RepoPath]) -> Result<Vec<u8>> {

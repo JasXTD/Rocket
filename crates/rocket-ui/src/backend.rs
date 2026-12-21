@@ -2520,7 +2520,7 @@ impl Backend {
                 match action {
                     Action::Stage(paths) => out.write(repo.stage_files(paths, cancel)?),
                     Action::StageAll => out.write(repo.stage_all(cancel)?),
-                    Action::Unstage(paths) => out.write(repo.unstage(paths, cancel)?),
+                    Action::Unstage(paths) => out.write(repo.unstage_files(paths, cancel)?),
                     Action::UnstageAll => out.write(repo.unstage_all(cancel)?),
                     Action::ApplyReview(review, lines) => out.write(repo.apply_review(review, lines, cancel)?),
                     Action::MarkResolved(path) => out.write(repo.mark_resolved(path, cancel)?),

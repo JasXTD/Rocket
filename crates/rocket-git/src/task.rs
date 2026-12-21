@@ -50,9 +50,20 @@ impl<T: Send + 'static> WriteTask<T> {
     pub fn spawn(
         write: impl FnOnce(CancellationToken) -> Result<T> + Send + 'static,
     ) -> Result<Self> {
+        Self::spawn_with_wake(write, || {})
+    }
+    /// Wake the consumer only after the write's final report is available.
+    pub fn spawn_with_wake(
+        write: impl FnOnce(CancellationToken) -> Result<T> + Send + 'static,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Result<Self> {
         Ok(Self {
-            task: Task::spawn("rocket-git-write", false, write, || {})?,
+            task: Task::spawn("rocket-git-write", false, write, wake)?,
         })
+    }
+    /// Cancellation has been requested. Poll until the worker finishes before refreshing.
+    pub fn is_cancelled(&self) -> bool {
+        self.task.cancel.is_cancelled()
     }
     pub fn cancel(&self) {
         self.task.cancel.cancel();
@@ -281,9 +292,12 @@ mod tests {
 
     #[test]
     fn write_completion_survives_cancellation_after_result_is_queued() {
-        let mut task = WriteTask::spawn(|_| Ok(42)).unwrap();
-        task.task.worker.take().unwrap().join().unwrap();
+        let (sent, ready) = mpsc::channel();
+        let mut task = WriteTask::spawn_with_wake(|_| Ok(42), move || sent.send(()).unwrap()).unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!task.is_cancelled());
         task.cancel();
+        assert!(task.is_cancelled());
         assert_eq!(task.try_finish().unwrap().unwrap(), 42);
         assert!(task.try_finish().is_none());
     }

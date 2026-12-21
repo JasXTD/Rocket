@@ -14,7 +14,7 @@ use std::{
 pub struct TabFetch {
     next: Option<Instant>,
     interval: Duration,
-    task: Option<ReadTask<QuietFetchReport>>,
+    task: Option<WriteTask<QuietFetchReport>>,
     /// A completed fetch still needs a read, even if the watcher is off.
     refresh_due: bool,
     /// When the last fetch finished, and each remote that failed with the reason.
@@ -22,7 +22,42 @@ pub struct TabFetch {
 }
 impl TabFetch {
     pub fn running(&self) -> bool {
-        self.task.is_some()
+        self.task.as_ref().is_some_and(|task| !task.is_cancelled())
+    }
+    fn stop(&mut self) {
+        if let Some(task) = &self.task {
+            // Keep the receiver until Git has finished updating refs.
+            task.cancel();
+            self.next = None;
+        }
+    }
+    fn poll(&mut self, now: Instant, interval: Option<Duration>) {
+        let Some(task) = &mut self.task else { return };
+        let Some(result) = task.try_finish() else {
+            if interval.is_none() {
+                self.stop();
+            }
+            return;
+        };
+        let stopped = task.is_cancelled();
+        self.task = None;
+        self.next = interval.map(|duration| now + duration);
+        if stopped {
+            // Earlier remotes can commit refs even when the last command
+            // stops without a report. Reconcile once the worker has exited.
+            self.refresh_due = true;
+            return;
+        }
+        let failures = match result {
+            Ok(report) => {
+                self.refresh_due |= report.needs_refresh();
+                report.errors()
+                    .map(|(name, error)| format!("{}: {}", display(name), user_error(error)))
+                    .collect()
+            }
+            Err(e) => vec![user_error(&e)],
+        };
+        self.last = Some((now, failures));
     }
     /// Time until the next attempt.
     pub fn due_in(&self) -> Option<Duration> {
@@ -51,11 +86,13 @@ impl AutoFetch {
     /// Stop a running fetch of this repository, for example because a write is
     /// starting; the next attempt is a full interval later.
     pub fn stand_aside(&mut self, tab: u64) {
-        if let Some(state) = self.tabs.get_mut(&tab)
-            && state.task.take().is_some()
-        {
-            state.next = None;
+        if let Some(state) = self.tabs.get_mut(&tab) {
+            state.stop();
         }
+    }
+    /// Fetch All can finish while this tab is still writing or loading.
+    pub(crate) fn request_refresh(&mut self, tab: u64) {
+        self.tabs.entry(tab).or_default().refresh_due = true;
     }
 }
 
@@ -116,6 +153,8 @@ impl Rocket {
         let open: Vec<(u64, std::path::PathBuf, bool)> = self
             .tabs
             .iter()
+            // A preview is a bare, on-demand clone without branch refspecs.
+            .filter(|t| !t.is_preview())
             .map(|t| (t.id, t.path.clone(), t.loading()))
             .collect();
         self.auto_fetch
@@ -129,20 +168,10 @@ impl Rocket {
                 state.interval = interval;
                 state.next = None;
             }
-            if let Some(result) = state.task.as_mut().and_then(ReadTask::try_finish) {
-                state.task = None;
-                state.next = interval.map(|duration| now + duration);
-                let failures = match result {
-                    Ok(report) => {
-                        state.refresh_due |= report.needs_refresh();
-                        report
-                            .errors()
-                            .map(|(name, error)| format!("{}: {}", display(name), user_error(error)))
-                            .collect()
-                    }
-                    Err(e) => vec![user_error(&e)],
-                };
-                state.last = Some((now, failures));
+            state.poll(now, interval);
+            if state.task.is_some() {
+                self.context.request_repaint_after(Duration::from_secs(1));
+                continue;
             }
             let refresh = state.refresh_due && idle && !loading && self.backend.is_some();
             if refresh {
@@ -150,23 +179,23 @@ impl Rocket {
                 state.refresh_due = false;
             }
             let Some(interval) = interval else {
-                // Turning off future fetches cancels workers, but a completed
-                // update still belongs to the tab until it can be refreshed.
-                state.task = None;
                 if !state.refresh_due {
                     self.auto_fetch.tabs.remove(&id);
                 }
                 continue;
             };
             let next = *state.next.get_or_insert(now + interval);
-            if !refresh && state.task.is_none() && now >= next && idle && !loading {
+            if !refresh && now >= next && idle && !loading {
                 let Some(backend) = self.backend.clone() else {
                     continue;
                 };
                 let tags = self.general.fetch_tags;
-                match crate::read_task::spawn(&self.context, move |cancel| {
-                    backend.fetch_all_quietly(&path, tags, &cancel)
-                }) {
+                let context = self.context.clone();
+                let viewport = context.viewport_id();
+                match WriteTask::spawn_with_wake(
+                    move |cancel| backend.fetch_all_quietly(&path, tags, &cancel),
+                    move || context.request_repaint_of(viewport),
+                ) {
                     Ok(task) => state.task = Some(task),
                     Err(e) => {
                         state.next = Some(now + interval);
@@ -240,7 +269,7 @@ mod tests {
 
     #[test]
     fn a_running_fetch_steps_aside_for_a_write() {
-        let task = ReadTask::spawn(|cancel: CancellationToken| -> Result<QuietFetchReport> {
+        let task = WriteTask::spawn(|cancel: CancellationToken| -> Result<QuietFetchReport> {
             while !cancel.is_cancelled() {
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -269,13 +298,114 @@ mod tests {
 }
 
 #[cfg(test)]
-mod flow_tests {
+pub(crate) mod flow_tests {
     use crate::{batch::flow_tests::open, test_common as common};
     use eframe::egui::{Context, RawInput, ViewportId};
+    use rocket_git::{FetchTags, QuietFetchReport, WriteTask};
     use std::{
+        sync::mpsc,
         thread,
         time::{Duration, Instant},
     };
+
+    // Hold the worker after a real remote-tracking ref has moved, before
+    // publishing its report. Stop can now land in that window deterministically.
+    pub(crate) fn paused_fetch(f: &common::Fixture) -> (WriteTask<QuietFetchReport>, mpsc::Sender<()>) {
+        f.run(&["remote", "add", "origin", f.repository.to_str().unwrap()]);
+        let repo = f.repo();
+        let (changed, ready) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let timeout = Duration::from_secs(60);
+        let task = WriteTask::spawn(move |cancel| {
+            let report = repo.fetch_all_quietly(FetchTags::None, &cancel)?;
+            assert!(report.changed());
+            changed.send(()).unwrap();
+            gate.recv_timeout(timeout).unwrap();
+            assert!(cancel.is_cancelled());
+            Ok(report)
+        }).unwrap();
+        ready.recv_timeout(timeout).unwrap();
+        (task, release)
+    }
+
+    #[test]
+    fn stopped_fetch_refreshes_only_after_the_worker_finishes() {
+        common::isolated(
+            "ROCKET_AUTO_FETCH_UI_CASE",
+            "auto_fetch::flow_tests::stopped_fetch_refreshes_only_after_the_worker_finishes",
+            || {
+                for disable in [false, true] {
+                    let f = common::Fixture::new();
+                    f.write("a", "base");
+                    f.commit("base");
+                    let ctx = Context::default();
+                    let mut app = open(&ctx, &f);
+                    let id = app.tabs[0].id;
+                    app.auto_fetch.minutes = 5;
+                    let (task, release) = paused_fetch(&f);
+                    app.auto_fetch.tabs.insert(id, super::TabFetch { task: Some(task), ..Default::default() });
+                    if disable {
+                        app.auto_fetch.minutes = 0;
+                    } else {
+                        app.auto_fetch.stand_aside(id);
+                    }
+                    app.poll_auto_fetch();
+                    assert!(app.tabs[0].refresh.is_none());
+                    assert!(app.auto_fetch.tabs[&id].task.as_ref().unwrap().is_cancelled());
+                    release.send(()).unwrap();
+                    let until = Instant::now() + Duration::from_secs(10);
+                    while app.tabs[0].refresh.is_none() {
+                        app.poll_auto_fetch();
+                        assert!(Instant::now() < until);
+                        thread::yield_now();
+                    }
+                    crate::batch::flow_tests::wait(&ctx, &mut app);
+                    assert!(app.tabs[0].snapshot.as_ref().unwrap().branches.iter()
+                        .any(|b| b.reference == b"refs/remotes/origin/main"));
+                    assert_eq!(app.auto_fetch.tabs.is_empty(), disable);
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn auto_fetch_skips_opening_and_ready_previews() {
+        common::isolated(
+            "ROCKET_AUTO_FETCH_UI_CASE",
+            "auto_fetch::flow_tests::auto_fetch_skips_opening_and_ready_previews",
+            || {
+                use crate::preview_tab::PreviewRequest;
+                use rocket_git::{CloneSource, PreviewCache};
+                let f = common::Fixture::new();
+                f.write("a", "base");
+                f.commit("base");
+                f.run(&["config", "uploadpack.allowFilter", "true"]);
+                let ctx = Context::default();
+                let mut app = open(&ctx, &f);
+                app.preview_cache = Some(PreviewCache::open(f.root.join("previews")).unwrap());
+                app.start_preview(PreviewRequest {
+                    source: CloneSource::Local(f.repository.clone()),
+                    url: f.repository.display().to_string(),
+                    name: "fixture".into(), host: "local".into(), web: None,
+                    site: "GitHub", size_kb: None, branch: None,
+                }, false);
+                let id = app.tabs[app.active].id;
+                assert!(app.tabs[app.active].is_preview());
+                app.auto_fetch.minutes = 5;
+                app.poll_auto_fetch();
+                assert!(!app.auto_fetch.tabs.contains_key(&id));
+                let until = Instant::now() + Duration::from_secs(60);
+                while app.tabs[app.active].snapshot.is_none() {
+                    app.poll(&ctx);
+                    assert!(Instant::now() < until, "preview did not open");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                app.poll_auto_fetch();
+                assert!(!app.auto_fetch.tabs.contains_key(&id));
+                assert!(app.auto_fetch.tabs.contains_key(&app.tabs[0].id));
+            },
+        );
+    }
 
     #[test]
     fn fetch_completion_waits_for_another_tabs_write_without_a_watcher() {
@@ -294,7 +424,7 @@ mod flow_tests {
                 let writer = app.tabs[1].id;
                 let task = WriteTask::spawn(|_| Ok(Default::default())).unwrap();
                 app.write = Some(ActiveWrite::without_progress(Some(writer), "stage", task));
-                let task = ReadTask::spawn(|_| Ok(QuietFetchReport {
+                let task = WriteTask::spawn(|_| Ok(QuietFetchReport {
                     results: vec![(b"origin".to_vec(), Ok(FetchOutput {
                         output: WriteOutput { stdout: vec![], stderr: vec![] },
                         updates: Ok(vec![FetchUpdate {

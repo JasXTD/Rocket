@@ -14,12 +14,18 @@ keep detailed test evidence in `VALIDATION.md`.
 
 - Staging an edit to a renamed file leaves a new file at the old name alone.
   Staging a deletion also leaves unselected files in a replacement directory alone.
+  Changes refuses to stage or unstage a file if doing so would alter an
+  unselected parent or child in the index.
 - Commit & Push keeps the commit local if a hook changes the reviewed message.
 - Unsent release notes stay in their tab across account and remote changes.
-  Reconnect to the same account and repository to continue.
+  After reconnecting, generating notes again replaces untouched suggestions
+  and preserves manual edits.
 - Fetch recognizes new tags alongside branch updates and refreshes open tabs
-  after overlapping writes. Insights counts commits correctly even when a
-  filename starts with a control character.
+  after overlapping writes or a stopped fetch. Automatic fetch skips previews.
+- Insights counts commits correctly when a filename starts with a control
+  character or the treemap cutoff is near the Unix epoch.
+- Resizing the terminal preserves edits in the space before a wrapped wide
+  character.
 - Agent sessions can send longer reviewed messages in one paste. The sidebar
   keeps scrolling rows clear of the labels button in short windows.
 

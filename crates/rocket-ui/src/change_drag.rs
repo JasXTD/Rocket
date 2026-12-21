@@ -496,6 +496,37 @@ mod tests {
     }
 
     #[test]
+    fn unstaging_a_single_replaced_file_keeps_staged_children() {
+        common::isolated(
+            "ROCKET_CHANGE_DRAG_CASE",
+            "change_drag::tests::unstaging_a_single_replaced_file_keeps_staged_children",
+            || {
+                let f = common::Fixture::new();
+                f.write("slot", "original\n");
+                f.commit("base");
+                std::fs::remove_file(f.repository.join("slot")).unwrap();
+                f.write("slot/a", "staged only\n");
+                f.write("slot/b", "second\n");
+                f.run(&["add", "-A"]);
+                f.write("slot/a", "newer edit\n");
+                let before = f.run(&["ls-files", "--stage"]);
+                let ctx = Context::default();
+                let mut app = open(&ctx, &f);
+                changes(&ctx, &mut app);
+                let tab = &app.tabs[0];
+                let status = tab.snapshot.as_ref().unwrap().status.as_ref().unwrap();
+                let row = status.entries.iter().find(|e| e.path.as_bytes() == b"slot").unwrap();
+                assert!(belongs(row, true));
+                app.dispatch(Intent::Execute(tab.id, file_action(row, true)));
+                wait(&ctx, &mut app);
+                assert!(!app.activities.last().unwrap().outcome.command_succeeded);
+                assert_eq!(f.run(&["ls-files", "--stage"]), before);
+                assert_eq!(std::fs::read(f.repository.join("slot/a")).unwrap(), b"newer edit\n");
+            },
+        );
+    }
+
+    #[test]
     fn staging_an_edited_rename_never_stages_a_reused_source_name() {
         common::isolated(
             "ROCKET_CHANGE_DRAG_CASE",

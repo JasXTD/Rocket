@@ -318,7 +318,6 @@ pub(super) fn draft(ui: &mut Ui, state: &mut State, local: &Local, intents: &mut
         state.generate = None;
         state.generate_want = false;
         state.generate_error = None;
-        state.generated = None;
         state.focused = false;
     }
     if review && let Some(draft) = &state.draft {

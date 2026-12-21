@@ -50,8 +50,6 @@ pub(crate) struct State {
     /// The notes being generated, for this tag and target.
     generate: Option<(String, String, ReadTask<GitHubGeneratedNotes>)>,
     generate_error: Option<String>,
-    /// The notes GitHub wrote last, while the form still holds them unchanged.
-    generated: Option<String>,
     /// The notes show formatted instead of as typed.
     notes_preview: bool,
     releases: Vec<GitHubRelease>,
@@ -93,6 +91,8 @@ struct Draft {
     initial_target: String,
     title: String,
     notes: String,
+    /// Keep the last untouched generated text with the draft across reconnects.
+    generated: Option<String>,
     prerelease: bool,
 }
 
@@ -433,7 +433,6 @@ impl State {
             });
             self.generate = None;
             self.generate_error = None;
-            self.generated = None;
             self.notes_preview = false;
         }
         self.drafting = true;
@@ -515,13 +514,13 @@ impl State {
                         }
                         // Notes written by hand stay, GitHub's follow them; notes GitHub
                         // wrote before and nobody changed are replaced.
-                        let untouched = draft.notes.trim().is_empty() || self.generated.as_deref() == Some(draft.notes.as_str());
+                        let untouched = draft.notes.trim().is_empty() || draft.generated.as_deref() == Some(draft.notes.as_str());
                         if untouched {
                             draft.notes = generated.notes.clone();
                         } else {
                             draft.notes = format!("{}\n\n{}", draft.notes.trim_end(), generated.notes);
                         }
-                        self.generated = untouched.then_some(generated.notes);
+                        draft.generated = untouched.then_some(generated.notes);
                     }
                 }
                 Err(Error::Cancelled) => {}
@@ -550,7 +549,6 @@ impl State {
                         self.release.success = Some(format!("{} · {tag}", tr("Draft created")));
                     }
                     self.draft = None;
-                    self.generated = None;
                     self.select(release_id);
                     self.focused = true;
                 }
@@ -936,5 +934,18 @@ mod tests {
         // Notes asked for another tag are dropped.
         finish(&mut s, "v1", "Old tag.");
         assert_eq!(s.draft.as_ref().unwrap().notes, "GitHub two.");
+        let config = ForgeConfig::new(ForgeProvider::GitHub, "https://github.com").unwrap();
+        let repo = ForgeRepository::new(config, "team/one").unwrap();
+        assert!(s.leave_scope(repo.clone(), "author"));
+        s.live = true;
+        s.resume_draft(&repo, "author");
+        finish(&mut s, "v2", "GitHub three.");
+        assert_eq!(s.draft.as_ref().unwrap().notes, "GitHub three.");
+        s.draft.as_mut().unwrap().notes.push_str(" Edited.");
+        assert!(s.leave_scope(repo.clone(), "author"));
+        s.live = true;
+        s.resume_draft(&repo, "author");
+        finish(&mut s, "v2", "GitHub four.");
+        assert_eq!(s.draft.as_ref().unwrap().notes, "GitHub three. Edited.\n\nGitHub four.");
     }
 }

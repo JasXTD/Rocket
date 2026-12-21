@@ -39,7 +39,9 @@ impl Screen {
             .zip(self.history_wrapped.iter().chain(self.wrapped.iter()))
             .enumerate()
         {
-            let mut end = wrap.unwrap_or_else(|| used(row));
+            // A wide glyph can wrap before the last column. Later cursor edits
+            // or insertions can fill that gap without changing the soft break.
+            let mut end = wrap.unwrap_or(0).max(used(row));
             if y == cursor_row {
                 end = end.max(cursor_col);
                 position = Some(logical.len() + cursor_col);

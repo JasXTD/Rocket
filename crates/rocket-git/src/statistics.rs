@@ -165,10 +165,12 @@ impl Repository {
             .map(OsString::from)
             .collect();
             arguments.push(format!("--max-count={}", TREEMAP_COMMITS + 1).into());
-            if let Some(since) = since {
+            if let Some(since) = since.filter(|&seconds| seconds > 0) {
                 // A backdated commit can have newer ancestors. Filter the
                 // visited commits without cutting the walk at that boundary.
-                arguments.push(format!("--since-as-filter={since}").into());
+                // Bare small integers are calendar expressions to Git. Use its
+                // raw date syntax, including a timezone, for Unix timestamps.
+                arguments.push(format!("--since-as-filter=@{since} +0000").into());
             }
             arguments.extend([commit.as_str(), "--"].map(OsString::from));
             self.runner

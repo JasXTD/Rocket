@@ -163,6 +163,20 @@ fn commit_activity_counts_authors_times_and_branches() {
 }
 
 #[test]
+fn treemap_uses_inclusive_unix_seconds_near_the_epoch() {
+    let f = Fixture::new();
+    f.write("early", "first");
+    commit_as(&f, ALICE, "@1 +0000", "first");
+    f.write("later", "second");
+    commit_as(&f, ALICE, "@2 +0000", "second");
+    let repo = f.repo();
+    for (since, expected) in [(-1, 2), (0, 2), (1, 2), (2, 1), (3, 0)] {
+        let map = repo.activity_treemap(Some(since), &token()).unwrap();
+        assert_eq!((map.commits, map.root.changes), (expected, expected), "{since}");
+    }
+}
+
+#[test]
 fn treemap_keeps_recent_ancestors_behind_an_old_committer_date() {
     isolated(
         "ROCKET_STATISTICS_CASE",

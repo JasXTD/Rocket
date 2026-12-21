@@ -653,7 +653,9 @@ for older releases or **Open in browser** to see the release on GitHub.
   **Create draft** saves the draft on GitHub. Rocket never moves an existing tag.
   If you disconnect or change remotes before creating the draft, unsent text
   stays in memory in the open tab. Reconnect to the same GitHub account and
-  repository, open **Releases** and review the draft again.
+  repository, open **Releases** and review the draft again. Generating notes
+  again replaces untouched suggestions, even after reconnecting. If you edited
+  the notes, Rocket appends the suggestions below your text.
 - On a draft, choose **Add file** and pick one file. The review shows its name,
   size and SHA-256. Choose **Upload** to start the transfer. Track progress in
   the file row or choose **Stop** to cancel. Rocket refuses duplicate names

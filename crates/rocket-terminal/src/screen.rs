@@ -734,6 +734,25 @@ mod tests {
         }
     }
     #[test]
+    fn resizing_keeps_edits_in_the_gap_before_a_wide_wrap() {
+        for (edit, expected) in [
+            ("", "1234567890123456789中"),
+            ("\x1b[1;20HX", "1234567890123456789X中"),
+            ("\x1b[1;1H\x1b[@", " 1234567890123456789中"),
+            ("\x1b[1;19H界", "123456789012345678界中"),
+        ] {
+            let mut s = Screen::new(20, 4);
+            s.feed("1234567890123456789中".as_bytes());
+            s.feed(edit.as_bytes());
+            s.feed(b"\x1b[2;3H");
+            s.resize(35, 4);
+            assert_eq!(s.text().trim_end(), expected);
+            assert_eq!(s.cursor, (expected.width(), 0));
+            assert_grid(&s);
+        }
+    }
+
+    #[test]
     fn delayed_wrap_and_late_width_changes_keep_complete_clusters() {
         let mut s = Screen::new(20, 4);
         s.feed(b"1234567890123456789");

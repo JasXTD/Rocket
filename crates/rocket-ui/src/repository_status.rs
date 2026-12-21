@@ -111,7 +111,7 @@ impl Outcome {
 }
 
 enum RunTask {
-    Fetch(ReadTask<QuietFetchReport>),
+    Fetch(WriteTask<QuietFetchReport>),
     Pull(WriteTask<(PullReport, Option<u64>)>),
 }
 struct Run {
@@ -570,6 +570,9 @@ impl Status {
             let run = &mut batch.running[index];
             let finished = match &mut run.task {
                 RunTask::Fetch(task) => task.try_finish().map(|result| {
+                    if task.is_cancelled() {
+                        return (Outcome::Stopped, None);
+                    }
                     let fetched = result.as_ref().ok().map(|report| report.errors().next().is_none());
                     (fetch_outcome(result), fetched)
                 }),
@@ -596,7 +599,8 @@ impl Status {
                 }
                 _ => {}
             }
-            if fetched.is_some() {
+            // Stopping a fetch does not roll back refs written by earlier remotes.
+            if fetched.is_some() || matches!(run.task, RunTask::Fetch(_)) {
                 refresh.push(run.path.clone());
             }
             self.enqueue(run.id, run.path, true);
@@ -629,7 +633,7 @@ impl Status {
             }
             let (worker, target, wake) = (backend.clone(), path.clone(), ctx.clone());
             let task = match batch.kind {
-                BatchKind::Fetch => ReadTask::spawn_with_wake(
+                BatchKind::Fetch => WriteTask::spawn_with_wake(
                     move |cancel| worker.fetch_all_listed(&target, tags, &cancel),
                     move || wake.request_repaint(),
                 )
@@ -1031,14 +1035,10 @@ impl Rocket {
             .map(|b| b.running.iter().map(|r| r.id).collect())
             .unwrap_or_default();
         self.manager.status.pump(&backend, &busy, ctx);
-        let tabs: Vec<u64> = self
-            .tabs
-            .iter()
-            .filter(|t| refresh.iter().any(|p| same_path(p, &t.path)))
-            .map(|t| t.id)
-            .collect();
-        for id in tabs {
-            self.refresh(id);
+        for tab in &self.tabs {
+            if refresh.iter().any(|p| same_path(p, &tab.path)) {
+                self.auto_fetch.request_refresh(tab.id);
+            }
         }
         if finished && let Some(d) = &mut self.dialog {
             d.flag = false;
@@ -1052,6 +1052,42 @@ impl Rocket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopping_fetch_all_reconciles_an_open_tab_without_the_watcher() {
+        crate::test_common::isolated(
+            "ROCKET_BATCH_FETCH_UI_CASE",
+            "repository_status::tests::stopping_fetch_all_reconciles_an_open_tab_without_the_watcher",
+            || {
+                let f = crate::test_common::Fixture::new();
+                f.write("a", "base");
+                f.commit("base");
+                let ctx = Context::default();
+                let mut app = crate::batch::flow_tests::open(&ctx, &f);
+                let (task, release) = crate::auto_fetch::flow_tests::paused_fetch(&f);
+                app.manager.status.batch = Some(Batch {
+                    kind: BatchKind::Fetch, selection: Selection::All, scope: String::new(),
+                    total: 1, order: vec![1], pending: VecDeque::new(), outcomes: vec![],
+                    running: vec![Run { id: 1, path: f.repository.clone(), task: RunTask::Fetch(task) }],
+                    started: Instant::now(), stopping: false,
+                });
+                app.stop_batch();
+                app.poll(&ctx);
+                assert!(app.tabs[0].refresh.is_none());
+                release.send(()).unwrap();
+                let until = Instant::now() + Duration::from_secs(10);
+                while app.manager.status.batch.is_some() {
+                    app.poll(&ctx);
+                    assert!(Instant::now() < until);
+                    std::thread::yield_now();
+                }
+                assert_eq!(app.manager.status.result.as_ref().unwrap().outcomes, [(1, Outcome::Stopped)]);
+                crate::batch::flow_tests::wait(&ctx, &mut app);
+                assert!(app.tabs[0].snapshot.as_ref().unwrap().branches.iter()
+                    .any(|b| b.reference == b"refs/remotes/origin/main"));
+            },
+        );
+    }
 
     fn summary(ahead_behind: Option<(u64, u64)>, changes: SummaryChanges) -> RepositorySummary {
         RepositorySummary {

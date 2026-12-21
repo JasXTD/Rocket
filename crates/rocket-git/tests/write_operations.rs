@@ -147,6 +147,71 @@ fn stage_file_rows_do_not_recurse_into_replacement_directories() {
 }
 
 #[test]
+fn file_rows_protect_the_staged_parent_and_unselected_children() {
+    let f = Fixture::new();
+    f.write("slot", "original\n");
+    f.commit("base");
+    let repo = f.repo();
+    f.write("slot", "staged parent\n");
+    f.run(&["add", "slot"]);
+    fs::remove_file(f.repository.join("slot")).unwrap();
+    f.write("slot/a", "first\n");
+    f.write("slot/b", "second\n");
+    f.write("unrelated", "other edit\n");
+    let before = f.run(&["ls-files", "--stage"]);
+    assert!(matches!(
+        repo.stage_files(&paths(&["unrelated", "slot/a"]), &token()),
+        Err(Error::InvalidInput(_))
+    ));
+    assert_eq!(f.run(&["ls-files", "--stage"]), before);
+
+    let all = paths(&["slot", "slot/a", "slot/b"]);
+    success(repo.stage_files(&all, &token()).unwrap());
+    f.write("slot/a", "newer working text\n");
+    let before = f.run(&["ls-files", "--stage"]);
+    for rows in [paths(&["slot"]), paths(&["slot", "slot/b"])] {
+        assert!(matches!(repo.unstage_files(&rows, &token()), Err(Error::InvalidInput(_))));
+        assert_eq!(f.run(&["ls-files", "--stage"]), before);
+    }
+    // Removing just one addition doesn't restore its deleted parent.
+    success(repo.unstage_files(&paths(&["slot/b"]), &token()).unwrap());
+    assert_eq!(tracked(&f, ":slot/a"), b"first\n");
+    success(repo.unstage_files(&paths(&["slot", "slot/a"]), &token()).unwrap());
+    assert_eq!(tracked(&f, ":slot"), b"original\n");
+    assert_eq!(fs::read(f.repository.join("slot/a")).unwrap(), b"newer working text\n");
+}
+
+#[test]
+fn file_rows_protect_a_directory_replaced_by_a_file() {
+    let f = Fixture::new();
+    f.write("slot/a", "one\n");
+    f.write("slot/b", "two\n");
+    f.write("slot-other", "unrelated\n");
+    f.commit("base");
+    let repo = f.repo();
+    f.write("slot/a", "staged only\n");
+    f.run(&["add", "slot/a"]);
+    fs::rename(f.repository.join("slot"), f.root.join("old")).unwrap();
+    f.write("slot", "replacement\n");
+    let before = f.run(&["ls-files", "--stage"]);
+    for rows in [paths(&["slot"]), paths(&["slot", "slot/b"])] {
+        assert!(matches!(repo.stage_files(&rows, &token()), Err(Error::InvalidInput(_))));
+        assert_eq!(f.run(&["ls-files", "--stage"]), before);
+    }
+    let all = paths(&["slot", "slot/a", "slot/b"]);
+    success(repo.stage_files(&all, &token()).unwrap());
+    assert_eq!(tracked(&f, ":slot"), b"replacement\n");
+    f.write("slot", "newer working text\n");
+    for rows in [paths(&["slot"]), paths(&["slot/a"])] {
+        assert!(matches!(repo.unstage_files(&rows, &token()), Err(Error::InvalidInput(_))));
+        assert_eq!(tracked(&f, ":slot"), b"replacement\n");
+    }
+    success(repo.unstage_files(&all, &token()).unwrap());
+    assert!(f.run(&["diff", "--cached", "--name-only"]).is_empty());
+    assert_eq!(fs::read(f.repository.join("slot")).unwrap(), b"newer working text\n");
+}
+
+#[test]
 fn stage_file_rows_support_checked_out_submodules() {
     let f = Fixture::new();
     f.write("file", "base\n");
