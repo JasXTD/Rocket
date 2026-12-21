@@ -8,9 +8,6 @@ const root=path.resolve('work/mcp-fixtures/psreadline-'+crypto.randomUUID().repl
 const repo=path.join(root,'client'),profile=path.join(root,'http-profile');
 const branch='rocket-ui-test/psreadline';
 const version=fs.readFileSync('Cargo.toml','utf8').match(/\[workspace\.package\][\s\S]*?version\s*=\s*"([^"]+)"/)[1];
-const basic='[Console]::Clear(); [Console]::Write("ASCII |abcd    |END`r`nCJK   |中文    |END`r`nJPN   |日本語  |END`r`nKOR   |한국어  |END`r`nEMOJI |🚀🎉    |END`r`nMARKS |éö      |END"); Start-Sleep -Seconds 30';
-const emoji='[Console]::Clear(); [Console]::Write("ZWJ   |👩🏽‍💻      |END`r`nFAMILY|👨‍👩‍👧‍👦      |END`r`nFLAG  |🇲🇾      |END`r`nKEYCAP|1️⃣      |END`r`nHEART |❤️      |END`r`nTEXT  |☺︎       |END"); Start-Sleep -Seconds 30';
-const margin="[Console]::Clear(); [Console]::Write((' ' * ([Console]::WindowWidth - 1)) + '中|END'); Start-Sleep -Seconds 30";
 const report={passed:false,version,root,cases:[],timings_ms:{}};
 let client,service,state;
 fs.mkdirSync(repo,{recursive:true});
@@ -41,20 +38,6 @@ async function command(text){await client.tool('rocket_type',{target:'terminal-c
 async function capture(name){const result=await client.request('tools/call',{name:'rocket_capture',arguments:{}});assert(!result.isError);const image=result.content.find(c=>c.type==='image');assert(image);fs.writeFileSync(path.join(root,name+'.png'),Buffer.from(image.data,'base64'));fs.writeFileSync(path.join(root,name+'.json'),JSON.stringify(state.terminal,null,2));}
 async function resize(width,height){await client.tool('rocket_resize',{width,height});await until(s=>s.viewport[0]===width&&s.viewport[1]===height&&!s.input_pending);await settle();}
 async function interrupt(){await click('terminal-interrupt');await until(s=>s.terminal?.tail.trimEnd().endsWith('>'),'PowerShell prompt after interrupt');}
-function printedLabel(label){const grid=state.terminal?.grid||[];return grid.some(first=>first.column===0&&label.split('').every((char,column)=>grid.some(c=>c.row===first.row&&c.column===column&&c.text===char)));}
-function table(labels,clusters){
-  assert.equal(state.terminal.grid_truncated,false);
-  const grid=state.terminal.grid;
-  for(const label of labels){
-    const rowNumber=[...new Set(grid.map(c=>c.row))].find(row=>grid.filter(c=>c.row===row&&c.column<6).map(c=>c.text).join('')===label);
-    assert.notEqual(rowNumber,undefined,'Missing row '+label);
-    const cells=grid.filter(c=>c.row===rowNumber);
-    assert.deepEqual(cells.filter(c=>c.text==='|').map(c=>c.column),[6,15],label+' separators');
-    assert.equal(cells.filter(c=>c.column>=16).map(c=>c.text).join(''),'END',label+' end marker');
-  }
-  for(const [text,width]of clusters)assert(grid.some(c=>c.text===text&&c.width===width),`Missing intact ${text} width ${width}`);
-  assert.equal(state.terminal.cursor[0],19);
-}
 async function closeWindow(){
   await client.tool('rocket_close');let confirmed=false;
   for(let i=0;i<200;i++){state=await client.tool('rocket_state');if(['closed','not_started'].includes(state.window))return;if(!confirmed&&!state.input_pending&&state.dialog?.kind==='quit'){assert.equal(state.state_error,null);await client.tool('rocket_click',{target:'dialog-submit',expected_tab:state.active_tab});confirmed=true;}await delay(40);}throw Error('Window did not close');

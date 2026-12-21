@@ -184,7 +184,6 @@ impl ForgeCiRun {
 #[derive(Clone, Debug)]
 pub struct ForgeRunList {
     repository: ForgeRepository,
-    session: u64,
     pub runs: Vec<ForgeCiRun>,
     /// The last page included in this result, from 1.
     pub page: usize,
@@ -194,15 +193,6 @@ pub struct ForgeRunList {
     pub hidden: bool,
     /// The permission the refusal named, in the page's words ("Actions: Read").
     pub missing: Option<String>,
-}
-impl ForgeRunList {
-    pub fn repository(&self) -> &ForgeRepository {
-        &self.repository
-    }
-    /// Whether this list came from that session.
-    pub fn from_session(&self, session: &ForgeSession) -> bool {
-        self.session == session.id
-    }
 }
 /// One run as the host reports it now, with its jobs.
 #[derive(Clone, Debug)]
@@ -300,9 +290,6 @@ pub struct ForgeRerunPreview {
     from_run: bool,
 }
 impl ForgeRerunPreview {
-    pub fn repository(&self) -> &ForgeRepository {
-        &self.repository
-    }
     pub fn commit(&self) -> &str {
         &self.commit
     }
@@ -427,7 +414,7 @@ impl ForgeSession {
             if let Some(branch) = branch {
                 validate_branch(branch)?;
             }
-            let mut list = ForgeRunList { repository: repo.clone(), session: self.id, runs: Vec::new(), page, more: false, hidden: false, missing: None };
+            let mut list = ForgeRunList { repository: repo.clone(), runs: Vec::new(), page, more: false, hidden: false, missing: None };
             if self.config.provider() == ForgeProvider::BitbucketServer {
                 return fail(ForgeFailure::Unsupported);
             }

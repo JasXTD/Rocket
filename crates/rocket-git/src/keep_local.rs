@@ -391,9 +391,6 @@ impl StashSnapshotPreview {
     pub fn files(&self) -> &[FileEditPreview] {
         &self.files
     }
-    pub fn message(&self) -> &str {
-        &self.message
-    }
     pub fn include_untracked(&self) -> bool {
         self.untracked
     }

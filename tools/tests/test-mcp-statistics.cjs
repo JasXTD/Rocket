@@ -16,7 +16,6 @@ const env = { ...process.env }; for (const key of Object.keys(env)) if (/^(GIT_|
 Object.assign(env, { GIT_CONFIG_GLOBAL: path.join(root, 'empty.config'), GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0', GIT_TEMPLATE_DIR: path.join(root, 'empty-template') });
 const relay = gitRelay(root, env, 'tools/helpers/file-history-preview/git-relay.rs'), { gate, marker } = relay;
 const hash = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-const run = (file, args) => cp.execFileSync(file, args, { env, windowsHide: true, encoding: 'utf8' }).trimEnd();
 const people = { alice: ['PRIVATE_Alice', 'alice@example.invalid'], bob: ['PRIVATE_Bob 文', 'bob@example.invalid'], carol: ['PRIVATE_Carol', 'carol@example.invalid'], dave: ['PRIVATE_Dave', 'dave@example.invalid'] };
 const pad = n => String(n).padStart(2, '0');
 // A local time `daysAgo` days before today at `hour`, in a zone `offset` minutes east of UTC.

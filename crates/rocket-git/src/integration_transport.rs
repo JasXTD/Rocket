@@ -78,9 +78,6 @@ impl IntegrationConnection {
             fixture,
         })
     }
-    pub fn origin(&self) -> &str {
-        &self.origin
-    }
 }
 pub struct IntegrationHttpResponse {
     pub status: u16,

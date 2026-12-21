@@ -46,7 +46,6 @@ const library=()=>state.repository_manager;
 async function manager(){if(!library()?.visible){await click('menu-file');await click('repository-manager');}await settle();assert(library().visible);}
 async function add(repo,name){await click('manager-add');await type('manager-path',repo.repo);await type('manager-name',name);await click('manager-save');assert(!library().form,JSON.stringify(library().form));return library().repositories.find(r=>r.name===name)?.id;}
 async function select(id){await click('manager-all');await click('manager-repo-'+id);}
-async function startClick(id){await stable();assert(control(id)?.enabled,id);await client.tool('rocket_click',{target:id,expected_tab:state.active_tab});}
 async function run(){
 try{
  const exe=path.resolve(process.env.ROCKET_MANAGER_EXE||'target/release/rocket-mcp.exe');report.executable_sha256=hash(exe);

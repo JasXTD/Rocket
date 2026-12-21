@@ -64,11 +64,6 @@ impl Patch {
         for file in &mut self.files { file.command_path=unique.contains(&file.label).then(||paths.get(&file.label).cloned().flatten()).flatten(); }
         self.command_commit=Some(commit);
     }
-    pub fn load_submodules(&mut self, repo: &rocket_git::Repository, options: &rocket_git::DiffOptions, cancel: &rocket_git::CancellationToken) -> rocket_git::Result<()> {
-        if !self.needs_submodules() { return Ok(()); }
-        self.bind_submodules(repo.submodule_diffs(options, cancel)?);
-        Ok(())
-    }
     pub(crate) fn needs_submodules(&self) -> bool {
         self.files.iter().any(|f| f.lines.iter().any(|l| l.text.contains("Subproject commit ")))
     }

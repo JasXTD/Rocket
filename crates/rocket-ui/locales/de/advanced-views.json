@@ -197,7 +197,6 @@
   "Commits that changed lines {first}–{last} as of this commit, newest first.": "Commits, die bis zu diesem Commit Zeilen {first}–{last} änderten, neueste zuerst.",
   "Changes from {from} to {to}, the older version first.": "Änderungen von {from} bis {to}, ältere Version zuerst.",
   "Full refresh": "Vollständig aktualisieren",
-  "History · first 200": "Verlauf · erste 200",
   "Commit diff": "Commit-Diff",
   "first 200 commits": "erste 200 Commits",
   "Repository benchmark": "Repository-Benchmark",

@@ -42,7 +42,6 @@ async function until(predicate, label = 'UI state') {
     await delay(80);
   }
 }
-const tab = () => state?.tabs?.find(t => t.id === state.active_tab);
 async function settle() { return until(s => !s.busy && !s.input_pending && !(s.tabs || []).some(t => t.loading || t.search.running), 'Settled'); }
 function control(id) { return state.controls.find(c => c.id === id); }
 async function stable() { let last = '', count = 0; await until(s => { const now = JSON.stringify(s.controls); count = now === last ? count + 1 : 0; last = now; return count >= 3; }, 'Stable widget geometry'); }

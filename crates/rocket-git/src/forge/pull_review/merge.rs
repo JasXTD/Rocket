@@ -17,13 +17,6 @@ impl ForgeMergeMethod {
             Self::Rebase => "rebase",
         }
     }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Merge => "Merge commit",
-            Self::Squash => "Squash and merge",
-            Self::Rebase => "Rebase and merge",
-        }
-    }
     fn allowed_field(self) -> &'static str {
         match self {
             Self::Merge => "allow_merge_commit",

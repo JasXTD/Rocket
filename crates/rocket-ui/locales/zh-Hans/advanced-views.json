@@ -197,7 +197,6 @@
   "Commits that changed lines {first}–{last} as of this commit, newest first.": "截至此提交更改过第 {first}–{last} 行的提交，最新优先。",
   "Changes from {from} to {to}, the older version first.": "从 {from} 到 {to} 的更改，较早版本优先。",
   "Full refresh": "完整刷新",
-  "History · first 200": "历史 · 前 200 个",
   "Commit diff": "提交差异",
   "first 200 commits": "前 200 个提交",
   "Repository benchmark": "仓库性能测试",

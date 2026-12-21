@@ -53,13 +53,6 @@ impl ForgeThreadAction {
             Self::Unresolve => "unresolve",
         }
     }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Reply => "Reply to thread",
-            Self::Resolve => "Resolve thread",
-            Self::Unresolve => "Reopen thread",
-        }
-    }
 }
 pub struct ForgeThreadPreview {
     snapshot: ForgePullThreads,

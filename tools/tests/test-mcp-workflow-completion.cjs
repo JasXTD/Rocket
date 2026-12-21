@@ -25,7 +25,7 @@ const api=http.createServer(async(req,res)=>{for await(const _ of req){}apiReque
  if(req.url==='/github/rocket/browser-sign-in'){assert.equal(req.headers.authorization,'Bearer rocket-disposable-fixture');if(apiMode==='slow')return;if(apiMode==='reject')return send(403,{message:token+' PRIVATE_BODY'});return send(200,{access_token:token});}
  if(req.url==='/github/user'){assert.equal(req.headers.authorization,'Bearer '+token);return send(200,{login:'fixture-browser'});}send(404,{message:'synthetic'});
 });
-const control=id=>state.controls?.find(c=>c.id===id),workflow=()=>state.dialog?.workflow,tab=()=>state.tabs?.find(t=>t.id===state.active_tab),latest=()=>tab()?.activity?.at(-1)?.outcome;
+const control=id=>state.controls?.find(c=>c.id===id),workflow=()=>state.dialog?.workflow;
 function pass(message){report.cases.push(message);console.log('PASS '+message);fs.writeFileSync(path.join(root,'result.json'),JSON.stringify(report,null,2));}
 async function until(test,label='state',timeout=90000){const start=performance.now();for(;;){state=await client.tool('rocket_state');if(test(state))return;assert(performance.now()-start<timeout,label+' timeout '+JSON.stringify({busy:state.busy,dialog:state.dialog,hosting:state.hosting}));await delay(60)}}
 async function settle(){await until(s=>!s.busy&&!s.input_pending&&!s.hosting?.busy&&!(s.tabs||[]).some(t=>t.loading),'settled')}

@@ -13,7 +13,7 @@ pub mod runtime;
 pub mod storage;
 pub mod profiles;
 pub use catalog::{
-    ApprovedCopy, Discovery, Package, PackageIssue, bundled, discover, example_names, install_example,
+    ApprovedCopy, Discovery, Package, PackageIssue, bundled, discover, install_example,
     install_package, read_package_file, remove_package,
 };
 pub use compare::{CommandChange, CommandLine, Line, LineKind, SourceChange, compare_commands, compare_source};

@@ -28,12 +28,9 @@ function setup(name){
  return{repo,hooks,bare,git,remote,write,commit,base,old,source,dirty};
 }
 function remoteTip(f){return f.remote(['rev-parse','refs/heads/'+branch])}
-function setRemote(f,id){f.remote(['update-ref','refs/heads/'+branch,id])}
-function hook(f,server,name,body){const dir=server?path.join(f.bare,'hooks'):f.hooks;fs.mkdirSync(dir,{recursive:true});if(server)f.remote(['config','core.hooksPath',dir]);const file=path.join(dir,name);fs.writeFileSync(file,'#!/bin/sh\n'+body+'\n');return file}
-function touchScript(marker){return 'printf ready > "'+marker.replaceAll('\\','/')+'"\n'}
 function snapshot(f){return{head:f.git(['rev-parse','HEAD']),index:hash(path.join(f.repo,'.git/index')),config:hash(path.join(f.repo,'.git/config')),files:Object.fromEntries(f.git(['ls-files','--cached','--others','--exclude-standard','-z']).split('\0').filter(Boolean).map(n=>[n,fs.existsSync(path.join(f.repo,n))?hash(path.join(f.repo,n)):null]))};}
 let service,client,state;const delay=ms=>new Promise(r=>setTimeout(r,ms));
-const control=id=>state.controls?.find(c=>c.id===id),tab=()=>state.tabs.find(t=>t.id===state.active_tab),lease=()=>state.dialog?.force_push,latest=()=>state.activities.at(-1);
+const control=id=>state.controls?.find(c=>c.id===id),lease=()=>state.dialog?.force_push,latest=()=>state.activities.at(-1);
 async function until(test,label='state',timeout=120000){const start=performance.now();for(;;){state=await client.tool('rocket_state');if(test(state))return;assert(performance.now()-start<timeout,label+' timeout '+JSON.stringify({dialog:state.dialog,write:state.write}));await delay(90)}}
 async function settle(){await until(s=>!s.busy&&!s.input_pending&&!s.tabs?.some(t=>t.loading||t.search?.running),'post-action settle',300000);}
 async function stable(){let last='',n=0;await until(s=>{const v=JSON.stringify(s.controls);n=v===last?n+1:0;last=v;return n>=2})}

@@ -163,12 +163,6 @@ pub enum DraftStyle {
     Conventional,
 }
 impl DraftStyle {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Plain => "Plain summary and body",
-            Self::Conventional => "Conventional Commits",
-        }
-    }
     fn instructions(self) -> &'static str {
         match self {
             Self::Plain => {
@@ -347,16 +341,6 @@ fn refused<T>(provider: DraftProvider, failure: DraftFailure) -> Result<T> {
 /// Claude Code in its standard installation directories.
 pub fn default_claude_path() -> Option<PathBuf> {
     DraftProvider::Claude.default_program()
-}
-
-/// Claude Code's executable; see [`DraftProvider::executable`].
-pub fn claude_executable(configured: Option<&Path>) -> Result<PathBuf> {
-    DraftProvider::Claude.executable(configured)
-}
-
-/// The first installed Codex program when the settings name none.
-pub fn default_codex_path() -> Option<PathBuf> {
-    DraftProvider::Codex.default_program()
 }
 
 #[cfg(unix)]

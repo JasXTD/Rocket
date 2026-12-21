@@ -312,9 +312,6 @@ pub fn discover(root: &Path, cancel: &CancellationToken) -> Result<Discovery> {
     issues.sort_by(|a, b| a.folder.cmp(&b.folder));
     Ok(Discovery { packages, issues })
 }
-pub fn example_names() -> [&'static str; 3] {
-    ["jira", "playground", "repository"]
-}
 fn example_files(name: &str) -> Option<(&'static str, &'static str)> {
     Some(match name {
         "jira" => (

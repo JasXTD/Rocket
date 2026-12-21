@@ -197,7 +197,6 @@
   "Commits that changed lines {first}–{last} as of this commit, newest first.": "이 커밋까지 {first}–{last}행을 변경한 커밋을 최신순으로 표시합니다.",
   "Changes from {from} to {to}, the older version first.": "{from}에서 {to}까지의 변경 사항을 이전 버전부터 표시합니다.",
   "Full refresh": "전체 새로 고침",
-  "History · first 200": "기록 · 처음 200개",
   "Commit diff": "커밋 차이",
   "first 200 commits": "처음 200개 커밋",
   "Repository benchmark": "저장소 벤치마크",

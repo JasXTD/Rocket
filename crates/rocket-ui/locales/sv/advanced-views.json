@@ -197,7 +197,6 @@
   "Commits that changed lines {first}–{last} as of this commit, newest first.": "Commits som ändrade raderna {first}–{last} fram till denna commit, nyaste först.",
   "Changes from {from} to {to}, the older version first.": "Ändringar från {from} till {to}, äldre versionen först.",
   "Full refresh": "Full uppdatering",
-  "History · first 200": "Historik · första 200",
   "Commit diff": "Commit-diff",
   "first 200 commits": "första 200 commits",
   "Repository benchmark": "Mät arkivet",

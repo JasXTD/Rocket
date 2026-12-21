@@ -52,7 +52,6 @@ async function until(predicate, label = 'UI state') {
 }
 async function settle() { return until(s => !s.busy && !s.input_pending && !(s.tabs || []).some(t => t.loading || t.search.running), 'Settled'); }
 const control = id => state.controls.find(c => c.id === id);
-const latest = () => state.activities.at(-1);
 async function stable() { let last = '', count = 0; await until(s => { const now = JSON.stringify(s.controls); count = now === last ? count + 1 : 0; last = now; return count >= 3; }, 'Stable widget geometry'); }
 async function click(target) { await stable(); assert(control(target)?.enabled, 'Missing/disabled ' + target); await client.tool('rocket_click', { target, expected_tab: state.active_tab }); await settle(); }
 async function drop(paths) { await stable(); await client.tool('rocket_drop_files', { paths, expected_tab: state.active_tab }); await settle(); }

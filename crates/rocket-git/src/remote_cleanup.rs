@@ -52,9 +52,6 @@ impl RemoteBranchDeletePreview {
     pub fn expected(&self) -> &ObjectId {
         &self.expected
     }
-    pub fn destination(&self) -> &[u8] {
-        &self.destination
-    }
 }
 #[derive(Debug)]
 pub struct RemoteCleanupReport {

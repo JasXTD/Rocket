@@ -146,13 +146,6 @@ pub enum ForgeReviewAction {
     RequestChanges,
 }
 impl ForgeReviewAction {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Comment => "Comment",
-            Self::Approve => "Approve",
-            Self::RequestChanges => "Request changes",
-        }
-    }
     pub fn event(self) -> &'static str {
         match self {
             Self::Comment => "COMMENT",

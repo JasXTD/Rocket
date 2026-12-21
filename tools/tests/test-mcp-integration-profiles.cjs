@@ -49,7 +49,6 @@ async function capture(name){await stable();const r=await client.request('tools/
 async function resize(w,h){await stable();await client.tool('rocket_resize',{width:w,height:h});await until(s=>s.viewport[0]===w&&s.viewport[1]===h&&!s.input_pending);await settled();}
 async function openPanel(){await click('menu-view');await click('view-goto');await click('goto-integrations');await settled();}
 async function config(){if(control('int-configure'))await click('int-configure');await settled();}
-async function clearChangedDraft(){if(state.integrations.draft_blocked){assert(state.integrations.draft_saved);await click('int-clear-draft');await click('int-clear-confirm');assert(!state.integrations.draft_blocked);assert(!state.integrations.draft_saved);}}
 async function panel(){const id=state.integrations.selected;await click('dialog-close');await click('view-ext-'+id);await settled();}
 // The list, from anywhere in Preferences → Extensions.
 async function list(){await stable();if(state.integrations.details)await click('int-back');}

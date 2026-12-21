@@ -197,7 +197,6 @@
   "Commits that changed lines {first}–{last} as of this commit, newest first.": "Коміти, що змінювали рядки {first}–{last} до цього коміту, спочатку нові.",
   "Changes from {from} to {to}, the older version first.": "Зміни від {from} до {to}, спочатку давніша версія.",
   "Full refresh": "Повне оновлення",
-  "History · first 200": "Історія · перші 200",
   "Commit diff": "Відмінності коміту",
   "first 200 commits": "перші 200 комітів",
   "Repository benchmark": "Тест репозиторію",

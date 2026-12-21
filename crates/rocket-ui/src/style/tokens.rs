@@ -40,10 +40,6 @@ macro_rules! palette {
             fn store(&self) {
                 $(ACTIVE[Slot::$name as usize].store(pack(self.$field), Relaxed);)*
             }
-            /// The palette that is showing.
-            pub fn active() -> Self {
-                Self { $($field: $name(),)* }
-            }
         }
         #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
         #[derive(Clone, Copy)]

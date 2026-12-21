@@ -236,9 +236,6 @@ impl HistoryOrder {
     pub fn key(self) -> &'static str { match self {
         Self::Topological => "topo", Self::CommitDate => "commit-date", Self::AuthorDate => "author-date",
     }}
-    pub fn label(self) -> &'static str { match self {
-        Self::Topological => "Topological", Self::CommitDate => "Commit date", Self::AuthorDate => "Author date",
-    }}
     pub fn parse(value: &str) -> Option<Self> { match value {
         "topo" => Some(Self::Topological), "commit-date" => Some(Self::CommitDate),
         "author-date" => Some(Self::AuthorDate), _ => None,

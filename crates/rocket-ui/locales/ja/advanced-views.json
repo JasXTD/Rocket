@@ -197,7 +197,6 @@
   "Commits that changed lines {first}–{last} as of this commit, newest first.": "このコミットまでに {first}–{last} 行を変更したコミットを新しい順に表示します。",
   "Changes from {from} to {to}, the older version first.": "{from} から {to} への変更。古いバージョンを先に表示します。",
   "Full refresh": "完全更新",
-  "History · first 200": "履歴 · 先頭 200 件",
   "Commit diff": "コミットの差分",
   "first 200 commits": "先頭 200 コミット",
   "Repository benchmark": "リポジトリの性能測定",

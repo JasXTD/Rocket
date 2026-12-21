@@ -110,24 +110,14 @@ impl GitFlowFinishPreview {
     pub fn kind(&self) -> GitFlowKind {
         self.kind
     }
-    /// The name after the prefix: a feature name or a version.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
     pub fn branch(&self) -> &str {
         &self.branch
     }
     pub fn tip(&self) -> &ObjectId {
         &self.tip
     }
-    pub fn options(&self) -> &GitFlowFinishOptions {
-        &self.options
-    }
     pub fn config(&self) -> &GitFlowConfig {
         &self.config
-    }
-    pub fn head(&self) -> &Head {
-        &self.head
     }
     pub fn steps(&self) -> &[GitFlowStep] {
         &self.steps

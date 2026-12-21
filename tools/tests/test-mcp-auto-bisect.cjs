@@ -24,7 +24,7 @@ async function until(predicate,label='UI state'){
  const start=performance.now();for(;;){state=await client.tool('rocket_state');if(predicate(state))return state;assert(performance.now()-start<90000,label+' timed out; '+JSON.stringify({dialog:state.dialog,write:state.write,notice:state.notice}));await delay(100);}
 }
 async function settle(){return until(s=>!s.busy&&!s.input_pending&&!s.write&&!s.dialog?.bisect?.loading&&!s.dialog?.bisect?.applying&&!(s.tabs||[]).some(t=>t.loading||t.search.running));}
-const active=()=>state.tabs.find(t=>t.id===state.active_tab),control=id=>state.controls.find(c=>c.id===id),latest=()=>state.activities.at(-1),session=()=>state.dialog?.bisect?.session;
+const control=id=>state.controls.find(c=>c.id===id),latest=()=>state.activities.at(-1),session=()=>state.dialog?.bisect?.session;
 async function stable(){let last='',n=0;await until(s=>{let next=JSON.stringify(s.controls);n=next===last?n+1:0;last=next;return n>=3},'Stable controls');}
 async function scroll(target,direction='down',pixels=500){await client.tool('rocket_scroll',{target,direction,pixels,expected_tab:state.active_tab});await settle();await stable();}
 async function visible(id){
@@ -38,7 +38,6 @@ async function capture(name){await stable();const r=await client.request('tools/
 async function resize(width,height){await client.tool('rocket_resize',{width,height});await until(s=>s.viewport[0]===width&&s.viewport[1]===height&&!s.input_pending);await settle();await stable();}
 async function menu(){await click('menu-repository');await scroll('repository-menu-scroll','up',2000);await click('repository-history-menu');await stable();for(let n=0;n<8;n++){const c=control('repository-bisect');if(c?.enabled&&c.rect[3]-c.rect[1]>=28)break;await stable();}await click('repository-bisect');assert.equal(state.dialog.kind,'bisect');}
 async function open(f){if(state?.dialog)await click('dialog-cancel');console.error('OPEN '+path.basename(f.repo));await client.tool('rocket_open',{path:f.repo});await settle();await resize(1480,920);if(control('console-close'))await click('console-close');await menu();}
-async function reviewRange(f,good=f.ids[0],bad=f.ids.at(-1)){await type('dialog-bisect-good-input',good);await type('dialog-bisect-bad-input',bad);await click('dialog-preview-refresh');assert(state.dialog.bisect.preview,JSON.stringify(state.dialog));}
 async function apply(){await click('dialog-submit');}
 async function step(action){await click('dialog-bisect-'+action);assert.equal(state.dialog.bisect.preview?.action,'bisect-'+action);await apply();}
 async function restore(){await step('restore');assert(latest().command_succeeded,JSON.stringify(latest()));assert.equal(session(),null);}

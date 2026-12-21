@@ -19,13 +19,6 @@ pub struct GitFlowStartPreview {
     config: GitFlowConfig,
 }
 impl GitFlowStartPreview {
-    pub fn kind(&self) -> GitFlowKind {
-        self.kind
-    }
-    /// The name after the prefix: a feature name or a version.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
     /// The new local branch, for example `feature/login`.
     pub fn branch(&self) -> &str {
         &self.branch
@@ -41,9 +34,6 @@ impl GitFlowStartPreview {
     pub fn tag(&self) -> Option<&str> {
         self.tag.as_deref()
     }
-    pub fn head(&self) -> &Head {
-        &self.head
-    }
     /// Tracked changes that come along to a new feature branch.
     pub fn carried(&self) -> usize {
         self.carried
@@ -51,9 +41,6 @@ impl GitFlowStartPreview {
     /// Commits on the base that `origin/<base>` lacks, when that branch exists.
     pub fn unpushed(&self) -> Option<u64> {
         self.unpushed
-    }
-    pub fn config(&self) -> &GitFlowConfig {
-        &self.config
     }
 }
 

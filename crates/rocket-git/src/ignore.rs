@@ -76,9 +76,6 @@ impl IgnoreSnapshot {
     pub fn exists(&self) -> bool {
         self.before.is_some()
     }
-    pub fn bytes(&self) -> Option<&[u8]> {
-        self.before.as_deref()
-    }
     pub fn text(&self) -> &str {
         std::str::from_utf8(self.before.as_deref().unwrap_or_default())
             .unwrap_or_default()

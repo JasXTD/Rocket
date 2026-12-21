@@ -2,8 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto'),net=require('node:net'),assert=require('node:assert/strict');
 const {RocketHttpClient}=require('../mcp/mcp-http-client.cjs');
 const {gitRelay}=require('./git-relay.cjs');
-const {SUBMENU}=require('./menu-paths.cjs');
-const root=path.resolve('work/mcp-fixtures/submodule-stash-'+crypto.randomUUID().replaceAll('-','')),profile=path.join(root,'http-profile'),branch='rocket-ui-test/submodule-stash',base=branch+'-base';
+const root=path.resolve('work/mcp-fixtures/submodule-stash-'+crypto.randomUUID().replaceAll('-','')),profile=path.join(root,'http-profile'),branch='rocket-ui-test/submodule-stash';
 const exe=path.resolve('target/release/rocket-mcp.exe'),report={passed:false,root,cases:[],timings:{}};
 const only=process.argv.find(a=>a.startsWith('--only='))?.slice(7).split(',');
 fs.mkdirSync(root,{recursive:true});fs.mkdirSync(path.join(root,'empty-template'));fs.writeFileSync(path.join(root,'empty.config'),'');
@@ -14,11 +13,9 @@ const relay=gitRelay(root,env,'tools/helpers/patch-series/git-relay.rs'),{gate,m
 const hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'),delay=ms=>new Promise(r=>setTimeout(r,ms));
 const raw=(p,args)=>cp.execFileSync(realGit,['-C',p,...args],{env,windowsHide:true,encoding:'utf8',stdio:['pipe','pipe','pipe']}).trimEnd();
 function fixture(name){const repo=path.join(root,name);fs.mkdirSync(repo);const git=a=>raw(repo,a),write=(p,b)=>{const file=path.join(repo,p);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,b)},commit=m=>{git(['add','-A']);git(['commit','-m',m]);return git(['rev-parse','HEAD'])};git(['init','--initial-branch='+branch]);for(const[k,v]of[['user.name','Synthetic Fixture'],['user.email','fixture@example.invalid'],['core.autocrlf','false'],['commit.gpgsign','false'],['core.hooksPath',path.join(root,'empty-template')]])git(['config',k,v]);write('.git/rocket-ui-fixture',branch);write('文件 é.txt','base\n');commit('PRIVATE_BASE');return{repo,git,write,commit};}
-function remote(f){const server=path.join(root,path.basename(f.repo)+'-remote.git');fs.mkdirSync(server);raw(server,['init','--bare','--initial-branch='+branch]);f.git(['remote','add','origin',server]);f.git(['config','remote.origin.fetch','+refs/heads/'+branch+':refs/remotes/origin/'+branch]);f.git(['push','-u','origin',branch]);return server;}
-function topic(f,conflict=false){f.git(['branch',base]);f.write('文件 é.txt','feature\n');f.tip=f.commit('PRIVATE_FEATURE');f.git(['switch',base]);f.write(conflict?'文件 é.txt':'base-only.txt','base advanced\n');f.base=f.commit('PRIVATE_BASE_ADVANCED');f.git(['switch',branch]);}
 function snap(f){return{head:f.git(['rev-parse','HEAD']),index:hash(path.join(f.repo,'.git/index')),config:hash(path.join(f.repo,'.git/config')),file:fs.readFileSync(path.join(f.repo,'文件 é.txt'),'utf8')};}
 let client,service,state;
-const control=id=>state?.controls?.find(c=>c.id===id),tab=()=>state.tabs?.find(t=>t.id===state.active_tab),latest=()=>state.activities.at(-1),wf=()=>state.dialog?.workflow;
+const control=id=>state?.controls?.find(c=>c.id===id),latest=()=>state.activities.at(-1),wf=()=>state.dialog?.workflow;
 function pass(message){report.cases.push(message);console.log('PASS '+message);fs.writeFileSync(path.join(root,'result.json'),JSON.stringify(report,null,2));}
 async function until(test,label='state',timeout=120000){const start=performance.now();for(;;){state=await client.tool('rocket_state');if(test(state))return;assert(performance.now()-start<timeout,label+' timeout '+JSON.stringify({busy:state.busy,dialog:state.dialog,notice:state.notice}));await delay(70)}}
 async function settle(){await until(s=>!s.busy&&!s.input_pending&&!s.dialog?.command_editor?.transferring&&!(s.tabs||[]).some(t=>t.loading||t.search?.running),'settled')}
@@ -31,10 +28,6 @@ async function resize(w,h){await client.tool('rocket_resize',{width:w,height:h})
 async function capture(name){await stable();const r=await client.request('tools/call',{name:'rocket_capture',arguments:{}});assert(!r.isError);fs.writeFileSync(path.join(root,name+'.png'),Buffer.from(r.content.find(c=>c.type==='image').data,'base64'));fs.writeFileSync(path.join(root,name+'.json'),JSON.stringify(state,null,2))}
 async function closeDialog(){if(state?.dialog)await click('dialog-cancel');if(control('console-close'))await click('console-close')}
 async function open(f){await closeDialog();const deadline=performance.now()+120000;for(;;){await settle();await stable();try{await client.tool('rocket_open',{path:f.repo});break}catch(e){if(!String(e).includes('Wait for the current UI operation and dismiss its dialog first')||state.dialog||performance.now()>deadline)throw e;report.runner_refresh_retries=(report.runner_refresh_retries||0)+1;}}await settle();relay.check(state);await resize(1480,920);if(control('console-close'))await click('console-close')}
-async function menu(id){await click('menu-repository');if(SUBMENU[id]){await click(SUBMENU[id]);await stable();}await click(id)}
-async function commandMenu(id){await menu('repository-custom-commands');await click(id)}
-async function work(mode,text){await menu('repository-workflows');await click('workflow-mode-'+mode);if(text!==undefined)await type('dialog-first',text)}
-async function review(){await click('workflow-review');assert(wf()?.preview,state.dialog?.error);assert(!state.dialog.error)}
 async function closeWindow(){await closeDialog();await client.tool('rocket_close');await until(s=>['closed','not_started'].includes(s.window)||s.dialog?.kind==='quit');if(state.dialog?.kind==='quit'){assert.equal(state.state_error,null);await click('dialog-submit',false);await until(s=>s.window==='closed')}}
 async function cancelAt(start,command,stop,label){await reveal(start);fs.rmSync(marker,{force:true});fs.writeFileSync(gate,command);await click(start,false);await until(s=>fs.existsSync(marker)&&!s.input_pending,'gate '+command);const pids=fs.readFileSync(marker,'utf8').trim().split('\n').map(Number);const began=performance.now();await click(stop,false);await until(s=>!s.input_pending);report.timings[label+'_feedback_ms']=Math.round(performance.now()-began);await until(()=>pids.every(p=>{try{process.kill(p,0);return false}catch{return true}}),'owned process stopped');report.timings[label+'_stop_ms']=Math.round(performance.now()-began);fs.rmSync(gate,{force:true});await settle();report.timings[label+'_settled_ms']=Math.round(performance.now()-began)}
 const sub=()=>state.dialog?.submodules;

@@ -204,12 +204,6 @@ impl BisectPreview {
     pub fn candidates(&self) -> usize {
         self.candidates
     }
-    pub fn good_input(&self) -> &str {
-        &self.good_input
-    }
-    pub fn bad_input(&self) -> &str {
-        &self.bad_input
-    }
 }
 #[derive(Debug)]
 #[must_use]

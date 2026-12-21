@@ -11,16 +11,6 @@ pub enum LostCommitProgress {
     ReadingCommits(usize),
     Complete(usize),
 }
-impl LostCommitProgress {
-    pub fn label(&self) -> String {
-        match self {
-            Self::Inspecting => "Checking repository history…".into(),
-            Self::Scanning => "Scanning objects not reached by refs or reflogs…".into(),
-            Self::ReadingCommits(n) => format!("Reading {n} commit records…"),
-            Self::Complete(n) => format!("Scan complete · {n} lost commits"),
-        }
-    }
-}
 
 /// A completed, bounded scan. Pagination never silently repeats the expensive scan.
 #[derive(Clone, Debug)]

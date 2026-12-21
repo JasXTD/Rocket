@@ -110,9 +110,6 @@ impl MailImportPreview {
     pub fn original(&self) -> &ObjectId {
         &self.original
     }
-    pub fn branch(&self) -> &[u8] {
-        &self.branch
-    }
     pub fn branch_display(&self) -> &str {
         &self.branch_display.text
     }

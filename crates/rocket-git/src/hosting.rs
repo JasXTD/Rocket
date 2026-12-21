@@ -606,9 +606,6 @@ impl GitHubSession {
     pub fn account(&self) -> &GitHubAccount {
         &self.account
     }
-    pub fn endpoint(&self) -> GitHubEndpoint {
-        self.endpoint
-    }
     /// Record later requests under a new diagnostic request context.
     pub fn with_log(&self, log: DiagnosticLog) -> Self {
         let mut session = self.clone();

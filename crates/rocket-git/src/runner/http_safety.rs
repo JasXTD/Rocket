@@ -3,7 +3,6 @@ use std::process::Command;
 
 pub(crate) const WINDOWS_MINIMUM: &str = "2.56.1.windows.1";
 pub(crate) const UNIX_MINIMUM: &str = "2.50.2";
-pub(crate) const WARNING: &str = "HTTP(S) Git transport is disabled for an unverified Git runtime.";
 
 /// Return the required version for an unsupported installation's maintenance series.
 pub(crate) fn check_version(output: &str, windows: bool) -> Result<(), &'static str> {

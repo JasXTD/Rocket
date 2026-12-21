@@ -63,9 +63,6 @@ impl GitHubRemote {
     pub fn branch_url(&self, branch: &str) -> String {
         format!("{}/tree/{}", self.web_url(), encode(branch, true))
     }
-    pub fn commit_url(&self, id: &crate::ObjectId) -> String {
-        format!("{}/commit/{}", self.web_url(), id.as_str())
-    }
     /// GitHub's "Open a pull request" page comparing `head` with `base`. A head in
     /// another repository is written `owner:branch`.
     pub fn compare_url(&self, base: &str, head_owner: Option<&str>, head: &str) -> String {

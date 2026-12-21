@@ -48,9 +48,6 @@ impl StashSelectionPreview {
     pub fn selected_count(&self) -> usize {
         self.selected.len()
     }
-    pub fn message(&self) -> &str {
-        &self.message
-    }
 }
 pub struct StashSelectionReport {
     pub result: Result<()>,

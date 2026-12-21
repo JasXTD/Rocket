@@ -190,10 +190,11 @@ fn commit_browser_links_cover_hosts_encoding_ambiguity_and_no_mutation() {
                 let parsed =
                     ForgeRepository::from_remote(config.clone(), remote.as_bytes()).unwrap();
                 assert_eq!(parsed.commit_url(&id), format!("{server}/{suffix}{id}"));
+                // Here github.com is the username. The host is other.example.test.
                 assert!(
                     ForgeRepository::from_remote(
                         config,
-                        b"https://user:secret@github.com/sample/demo.git"
+                        b"https://github.com@other.example.test/sample/demo.git"
                     )
                     .is_none()
                 );
@@ -202,7 +203,7 @@ fn commit_browser_links_cover_hosts_encoding_ambiguity_and_no_mutation() {
                 "remote",
                 "add",
                 "origin",
-                "https://github.com/sample/demo.git",
+                "https://user:secret@github.com/sample/demo.git",
             ]);
             f.run(&[
                 "remote",
@@ -217,12 +218,17 @@ fn commit_browser_links_cover_hosts_encoding_ambiguity_and_no_mutation() {
                     .len(),
                 2
             );
-            assert_eq!(
-                repo.commit_browser_links(&id, Some(b"origin"), None, &c)
-                    .unwrap()
-                    .len(),
-                1
-            );
+            let github = ForgeConfig::new(ForgeProvider::GitHub, "https://github.com").unwrap();
+            for server in [None, Some(github)] {
+                let links = repo
+                    .commit_browser_links(&id, Some(b"origin"), server, &c)
+                    .unwrap();
+                assert_eq!(links.len(), 1);
+                assert_eq!(
+                    links[0].url,
+                    format!("https://github.com/sample/demo/commit/{id}")
+                );
+            }
             assert!(
                 repo.commit_browser_links(&id, Some(b"missing"), None, &c)
                     .is_err()

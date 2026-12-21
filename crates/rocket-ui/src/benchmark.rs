@@ -31,13 +31,6 @@ impl Operation {
             Self::Diff => "diff",
         }
     }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Refresh => crate::i18n::tr("Full refresh"),
-            Self::History => crate::i18n::tr("History · first 200"),
-            Self::Diff => crate::i18n::tr("Commit diff"),
-        }
-    }
     /// The operation's name in the timings table and the running status.
     fn title(self) -> &'static str {
         match self {

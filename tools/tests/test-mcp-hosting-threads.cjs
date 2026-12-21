@@ -14,7 +14,7 @@ git(['init','--initial-branch='+branch]);git(['config','user.name','Hosting Fixt
 fs.writeFileSync(path.join(repo,'資料.txt'),'committed\n');git(['add','--all']);git(['commit','-m','Synthetic']);fs.appendFileSync(path.join(repo,'資料.txt'),'staged\n');git(['add','--all']);fs.appendFileSync(path.join(repo,'資料.txt'),'unstaged\n');fs.writeFileSync(path.join(repo,'.git/rocket-ui-fixture'),branch);
 const local=()=>({head:git(['rev-parse','HEAD']),index:hash(path.join(repo,'.git/index')),config:hash(path.join(repo,'.git/config')),file:hash(path.join(repo,'資料.txt'))}),before=local();
 const fixture=create(provider,token),api=fixture.state,threads=fixture.threads,report={passed:false,root,provider,binary:hash(exe),cases:[],cancel:[]};
-let client,service,state;const delay=ms=>new Promise(r=>setTimeout(r,ms)),control=id=>state.controls?.find(c=>c.id===id),posts=()=>api.requests.filter(r=>r.method==='POST').length,pass=s=>{report.cases.push(s);console.log('PASS '+s);};
+let client,service,state;const delay=ms=>new Promise(r=>setTimeout(r,ms)),control=id=>state.controls?.find(c=>c.id===id),pass=s=>{report.cases.push(s);console.log('PASS '+s);};
 async function until(fn,label='state'){const at=performance.now();for(;;){assert(!api.error,api.error);state=await client.tool('rocket_state');if(fn(state))return;assert(performance.now()-at<60000,label+' timeout '+JSON.stringify({hosting:state.hosting,dialog:state.dialog?.kind}));await delay(65);}}
 async function settle(){await until(s=>!s.busy&&!s.input_pending&&!s.hosting?.busy&&!(s.tabs||[]).some(t=>t.loading),'settled');}
 async function stable(){let last='',n=0;await until(s=>{const now=JSON.stringify(s.controls);n=now===last?n+1:0;last=now;return n>=2;},'stable');}

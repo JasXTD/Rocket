@@ -20,7 +20,6 @@ fs.writeFileSync(path.join(repo,'資料.txt'),'staged\n');git(['add','-A']);fs.a
 fs.writeFileSync(path.join(repo,'untracked'),'preserve');fs.writeFileSync(path.join(repo,'.git/rocket-ui-fixture'),branch);
 const cfg=path.join(repo,'.git/config'),originalConfig=fs.readFileSync(cfg);
 const before={head:git(['rev-parse','HEAD']),index:hash(path.join(repo,'.git/index')),file:hash(path.join(repo,'資料.txt')),untracked:hash(path.join(repo,'untracked')),sshConfig:hash(oldConfig)};
-const secret='Rocket fixture '+crypto.randomBytes(12).toString('hex')+'!',wrong='Wrong disposable passphrase!';
 const report={passed:false,root,cases:[],cancellation:[]};let service,client,state,port,generated=[];
 const delay=ms=>new Promise(r=>setTimeout(r,ms)),pass=s=>{report.cases.push(s);console.error('PASS '+s)};
 async function until(fn,label='state'){const start=performance.now();for(;;){state=await client.tool('rocket_state');if(fn(state))return;assert(performance.now()-start<45000,label+' timeout '+JSON.stringify({ssh:state.ssh,dialog:state.dialog?.kind,busy:state.busy}));await delay(60)}}
@@ -38,15 +37,6 @@ async function capture(name){await stable();const r=await client.request('tools/
 async function openPage(){await click('menu-edit');await click('preferences');await click('pref-page-ssh');
  await until(s=>s.preferences?.page==='ssh'&&s.ssh.loaded&&!s.ssh.busy);await settled()}
 async function newForm(alias){await click('ssh-new');await type('ssh-alias',alias);await type('ssh-host','github.com');await type('ssh-user','git');await type('ssh-port','22')}
-async function send(text=secret){await type('ssh-passphrase',text);await click('ssh-send',false)}
-async function generate(alias,rsa=false){
- await newForm(alias);if(rsa)await click('ssh-rsa');await click('ssh-create',false);
- await until(s=>s.ssh.prompt==='New'||s.ssh.error,'new key prompt');assert.equal(state.ssh.prompt,'New',state.ssh.error);
- await send();await until(s=>s.ssh.prompt==='Confirm'||s.ssh.error,'confirmation');assert.equal(state.ssh.prompt,'Confirm',state.ssh.error);
- await send();await settled();assert(!state.ssh.error,state.ssh.error);
- const p=state.ssh.profiles.find(x=>x.alias===alias);assert(p?.encrypted);generated.push(path.join(root,'ssh-home/rocket-keys',alias,rsa?'id_rsa':'id_ed25519'));
- return p;
-}
 async function cancel(label){await reveal('ssh-cancel');const at=performance.now();await client.tool('rocket_click',{target:'ssh-cancel',expected_tab:state.active_tab});await until(s=>s.ssh.stopping||!s.ssh.busy);const ack=performance.now()-at;await settled();report.cancellation.push({label,feedback_ms:Math.round(ack),settled_ms:Math.round(performance.now()-at)});}
 async function close(){if(state?.ssh?.busy)await cancel('cleanup');if(state?.dialog)await click('dialog-cancel');await client.tool('rocket_close');await until(s=>['closed','not_started'].includes(s.window)||s.dialog?.kind==='quit');
  if(state.dialog?.kind==='quit'){await client.tool('rocket_click',{target:'dialog-submit',expected_tab:state.active_tab});await until(s=>['closed','not_started'].includes(s.window))}}

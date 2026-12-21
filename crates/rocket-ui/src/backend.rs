@@ -1347,11 +1347,6 @@ impl Backend {
                 .preview_signed_tag(name, target, message, cancel)
         })
     }
-    pub fn tags(&self, path: &Path, limit: usize, cancel: &CancellationToken) -> Result<TagPage> {
-        self.request("tags", false, |git| {
-            git.open(path, cancel)?.tags(limit, cancel)
-        })
-    }
     pub fn tags_ordered(
         &self,
         path: &Path,
@@ -1538,16 +1533,6 @@ impl Backend {
     }
     pub fn patch_series_preview(&self, root: &Path, first: &str, last: &str, destination: &Path, cancel: &CancellationToken) -> Result<PatchSeriesPreview> {
         self.request("patch-series-preview", false, |git| git.open(root, cancel)?.preview_patch_series_between(first, last, destination, cancel))
-    }
-    pub fn reflog(
-        &self,
-        path: &Path,
-        limit: usize,
-        cancel: &CancellationToken,
-    ) -> Result<ReflogPage> {
-        self.request("reflog", false, |git| {
-            git.open(path, cancel)?.reflog(limit, cancel)
-        })
     }
     pub fn reflog_scoped(
         &self,

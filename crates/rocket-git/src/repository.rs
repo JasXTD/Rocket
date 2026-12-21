@@ -176,15 +176,8 @@ impl GitClient {
     pub fn version(&self) -> &str {
         &self.version
     }
-    /// Transport warning for a restricted runner. Discovery rejects unsupported Git builds.
-    pub fn http_transport_warning(&self) -> Option<&'static str> {
-        (!self.runner.git_http_allowed).then_some(crate::runner::http_safety::WARNING)
-    }
     pub fn executable(&self) -> &Path {
         &self.runner.executable
-    }
-    pub fn is_managed(&self) -> bool {
-        self.runner.managed_git.is_some()
     }
 
     /// Reuse the verified executable and limits with a fresh diagnostic context.

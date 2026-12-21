@@ -138,10 +138,6 @@ impl Preview {
             PreviewState::Failed(failure) => failure.code(),
         }
     }
-    /// "fuzzyfind" from "acme/fuzzyfind".
-    pub fn short_name(&self) -> &str {
-        self.request.name.rsplit('/').next().unwrap_or(&self.request.name)
-    }
 }
 
 /// Repository size on GitHub, from its kilobytes.

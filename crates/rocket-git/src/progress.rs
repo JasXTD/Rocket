@@ -13,21 +13,6 @@ pub enum FetchPhase {
     /// Writing the commit-graph: commits read so far.
     IndexingHistory,
 }
-impl FetchPhase {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Enumerating => "Enumerating",
-            Self::Counting => "Counting",
-            Self::Compressing => "Compressing",
-            Self::Receiving => "Receiving",
-            Self::Resolving => "Resolving",
-            Self::CheckingLfsObjects => "Checking LFS objects",
-            Self::UploadingLfsObjects => "Uploading LFS objects",
-            Self::CheckingRepository => "Checking repository",
-            Self::IndexingHistory => "Indexing commits",
-        }
-    }
-}
 
 /// Best-effort progress from known Git stderr records. This contains only phase
 /// and object counts, never remote-provided prose, URLs, paths, or credentials.

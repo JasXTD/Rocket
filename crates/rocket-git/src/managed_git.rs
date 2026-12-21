@@ -201,27 +201,11 @@ fn candidate_in(directory: &Path) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
-/// Force a full check for Preferences → Verify files. This never executes Git.
-pub fn verify_managed_git(
-    cancel: &CancellationToken,
-    progress: &ManagedGitProgress,
-) -> Result<Arc<ManagedGitRuntime>> {
-    verify_managed_git_logged(cancel, progress, None)
-}
-
-/// The Preferences check, with the same stall diagnostics as automatic discovery.
+/// Force a full file check for Preferences with discovery's stall diagnostics, without running Git.
 pub fn verify_managed_git_with_log(
     cancel: &CancellationToken,
     progress: &ManagedGitProgress,
     log: &crate::DiagnosticLog,
-) -> Result<Arc<ManagedGitRuntime>> {
-    verify_managed_git_logged(cancel, progress, Some(log))
-}
-
-fn verify_managed_git_logged(
-    cancel: &CancellationToken,
-    progress: &ManagedGitProgress,
-    log: Option<&crate::DiagnosticLog>,
 ) -> Result<Arc<ManagedGitRuntime>> {
     let path = managed_git_path()?;
     verify_root(
@@ -229,7 +213,7 @@ fn verify_managed_git_logged(
         cancel,
         progress,
         false,
-        log,
+        Some(log),
     )
 }
 
@@ -433,7 +417,7 @@ fn normal_directory(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-#[cfg(test)]
+#[cfg(all(test, windows))]
 fn verify_inventory(
     root: &Path,
     entries: &BTreeMap<String, Entry<'_>>,

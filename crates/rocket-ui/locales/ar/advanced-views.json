@@ -197,7 +197,6 @@
   "Commits that changed lines {first}–{last} as of this commit, newest first.": "الإيداعات التي غيرت الأسطر {first}–{last} حتى هذا الإيداع، الأحدث أولًا.",
   "Changes from {from} to {to}, the older version first.": "التغييرات من {from} إلى {to}، النسخة الأقدم أولًا.",
   "Full refresh": "تحديث كامل",
-  "History · first 200": "السجل · أول 200",
   "Commit diff": "فروق الإيداع",
   "first 200 commits": "أول 200 إيداع",
   "Repository benchmark": "قياس أداء المستودع",

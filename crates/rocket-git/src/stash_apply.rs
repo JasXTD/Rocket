@@ -90,9 +90,6 @@ impl StashApplyPreview {
     pub fn files(&self) -> &[FileEditPreview] {
         self.patch.files()
     }
-    pub fn patch(&self) -> &[u8] {
-        self.patch.patch()
-    }
 }
 
 impl Repository {

@@ -323,16 +323,6 @@ impl GitFlowState {
     pub fn current(&self) -> Option<&GitFlowBranch> {
         self.branches.iter().find(|b| b.is_head)
     }
-    pub fn production_exists(&self) -> bool {
-        self.config
-            .as_ref()
-            .is_some_and(|c| self.local.contains(&c.master))
-    }
-    pub fn develop_exists(&self) -> bool {
-        self.config
-            .as_ref()
-            .is_some_and(|c| self.local.contains(&c.develop))
-    }
     /// Values for Initialize: the effective ones where set, else git-flow's defaults,
     /// with `main` or `master` (or the current branch) as the production branch.
     pub fn suggested(&self) -> GitFlowConfig {

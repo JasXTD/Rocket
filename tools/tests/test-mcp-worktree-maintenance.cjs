@@ -39,16 +39,12 @@ async function resize(width,height){await client.tool('rocket_resize',{width,hei
 async function scroll(target,direction='down',pixels=600){await client.tool('rocket_scroll',{target,direction,pixels,expected_tab:state.active_tab});await settle();await stable();}
 
 async function open(f){if(state?.dialog)await click('dialog-cancel');await client.tool('rocket_open',{path:f.repo});await settle();await resize(1480,920);if(control('console-close'))await click('console-close');await click('view-commits');}
-async function refresh(){await click('refresh');await settle();}
 async function submit(){await click('dialog-submit');await settle();}
 function latest(){return state.activities.at(-1);}
 async function closeWindow(){if(state?.dialog&&!state.write)await click('dialog-cancel');await client.tool('rocket_close');let confirmed=false;await until(s=>{if(['closed','not_started'].includes(s.window))return true;return s.dialog?.kind==='quit'&&!s.input_pending;},'Close window or exit confirmation');if(state.dialog?.kind==='quit'){assert.equal(state.state_error,null);await client.tool('rocket_click',{target:'dialog-submit',expected_tab:state.active_tab});confirmed=true;await until(s=>['closed','not_started'].includes(s.window),'Closed window');}return confirmed;}
 
 const FILE='src/検索/結果 🚀 é.rs';
 const sh=value=>"'"+value.replaceAll("'","'\\''")+"'";
-// Windows Git marks .git hidden; truncating an existing handle preserves that
-// attribute, whereas Node's CREATE_ALWAYS open mode refuses hidden files.
-function writeExisting(file,text){const fd=fs.openSync(file,'r+');try{const bytes=Buffer.from(text);fs.writeSync(fd,bytes,0,bytes.length,0);fs.ftruncateSync(fd,bytes.length);}finally{fs.closeSync(fd);}}
 const normal=p=>p.replace(/^\\\\\?\\/,'').replaceAll('/','\\').toLowerCase();
 function setup(name){const f=fixture(name);f.write(FILE,'base\n');f.write('.gitignore','ignored/\n');f.base=f.commit('PRIVATE_BASE 中文');f.write(FILE,'second\n');f.tip=f.commit('PRIVATE_SECOND 🚀');return f;}
 function snapshot(f){return{head:f.git(['rev-parse','HEAD']),index:f.git(['ls-files','--stage','-z']),file:fs.readFileSync(path.join(f.repo,FILE),'utf8'),config:hash(path.join(f.repo,'.git/config'))};}
@@ -57,8 +53,6 @@ function destination(f,name,branchName){const dest=path.join(root,name);fs.write
 function wt(){return state.dialog?.worktrees;}
 async function browse(){if(state.dialog?.kind==='worktrees')return;if(control('view-worktrees'))await click('view-worktrees');else{await click('menu-view');await click('view-goto');await click('goto-worktrees')}assert(wt()?.entries,JSON.stringify(state.dialog));}
 async function select(dest){const i=wt().entries.findIndex(e=>normal(e.path)===normal(dest));assert(i>=0,'Missing worktree '+dest);for(let n=0;!control('dialog-worktree-row-'+i)&&n<30;n++)await scroll('dialog-worktree-list-scroll');await click('dialog-worktree-row-'+i);assert.equal(normal(wt().selected),normal(dest));}
-async function createPlan(dest,branchName,target='HEAD',existing=false){await browse();await click('dialog-worktree-create');await type('dialog-worktree-path',dest);await type('dialog-worktree-branch',branchName);await click(existing?'dialog-worktree-existing':'dialog-worktree-new');if(!existing)await type('dialog-worktree-target',target);assert(!control('dialog-submit').enabled);await click('dialog-preview-refresh');}
-async function removePlan(dest){await browse();await select(dest);await click('dialog-worktree-remove');}
 async function closeDialog(){for(let i=0;state.dialog&&i<3;i++)await click('dialog-cancel');assert.equal(state.dialog,null);}
 function ref(f,name){const r=cp.spawnSync('git',['-C',f.repo,'rev-parse','--verify',name],{env,windowsHide:true,encoding:'utf8'});return r.status===0?r.stdout.trim():null;}
 async function expectError(code){assert(state.dialog.error?.includes('['+code+']'),JSON.stringify({dialog:state.dialog,activity:latest()}));assert(!control('dialog-submit')?.enabled);await capture(code);}

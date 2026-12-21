@@ -25,7 +25,7 @@ async function until(predicate,label='UI state'){
  const start=performance.now();for(;;){state=await client.tool('rocket_state');if(predicate(state))return state;assert(performance.now()-start<90000,label+' timed out; '+JSON.stringify({dialog:state.dialog,write:state.write,notice:state.notice}));await delay(100);}
 }
 async function settle(){return until(s=>!s.busy&&!s.input_pending&&!s.write&&!s.dialog?.bisect?.loading&&!s.dialog?.bisect?.applying&&!(s.tabs||[]).some(t=>t.loading||t.search.running));}
-const active=()=>state.tabs.find(t=>t.id===state.active_tab),control=id=>state.controls.find(c=>c.id===id),latest=()=>state.activities.at(-1),session=()=>state.dialog?.bisect?.session;
+const control=id=>state.controls.find(c=>c.id===id),latest=()=>state.activities.at(-1),session=()=>state.dialog?.bisect?.session;
 async function stable(){let last='',n=0;await until(s=>{let next=JSON.stringify(s.controls);n=next===last?n+1:0;last=next;return n>=3},'Stable controls');}
 async function scroll(target,direction='down',pixels=500){await client.tool('rocket_scroll',{target,direction,pixels,expected_tab:state.active_tab});await settle();await stable();}
 async function visible(id){

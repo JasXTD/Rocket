@@ -44,7 +44,6 @@ async function menuItem(id){await click('menu-repository');await scroll('reposit
 async function open(f){if(state?.dialog)await click('dialog-cancel');await client.tool('rocket_open',{path:f.repo});await settle();await resize(1480,920);if(control('console-close'))await click('console-close');await click('view-commits');}
 async function refresh(){await click('refresh');await settle();}
 async function submit(){await click('dialog-submit');await settle();}
-function latest(){return state.activities.at(-1);}
 async function closeWindow(){if(state?.dialog&&!state.write)await click('dialog-cancel');await client.tool('rocket_close');let confirmed=false;await until(s=>{if(['closed','not_started'].includes(s.window))return true;return s.dialog?.kind==='quit'&&!s.input_pending;},'Close window or exit confirmation');if(state.dialog?.kind==='quit'){assert.equal(state.state_error,null);await client.tool('rocket_click',{target:'dialog-submit',expected_tab:state.active_tab});confirmed=true;await until(s=>['closed','not_started'].includes(s.window),'Closed window');}return confirmed;}
 
 const FILE='src/検索/結果 🚀 é.rs';

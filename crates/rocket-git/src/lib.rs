@@ -35,7 +35,7 @@ mod system_languages;
 pub use system_languages::{SystemLanguages, system_languages};
 mod advisory_tool;
 mod managed_git;
-pub use managed_git::{MANAGED_GIT_VERSION, MANAGED_GIT_MANIFEST_SHA256, ManagedGitProgress, ManagedGitRuntime, managed_git_path, verify_managed_git, verify_managed_git_with_log};
+pub use managed_git::{MANAGED_GIT_VERSION, MANAGED_GIT_MANIFEST_SHA256, ManagedGitProgress, ManagedGitRuntime, managed_git_path, verify_managed_git_with_log};
 pub use advisory_tool::{OSV_VERSION, OsvOutput, osv_file_digest, osv_platform, run_offline_osv, sha256_bytes, sha256_reader, verify_osv_scanner};
 mod bisect;
 mod branch;
@@ -199,7 +199,7 @@ pub use commit_actions::{
 pub use commit_draft::{
     CONFLICT_PROPOSAL_TIMEOUT, CommitDraft, DRAFT_DIFF_LIMIT, DRAFT_LANGUAGE_LIMIT,
     DRAFT_READ_LIMIT, DRAFT_TIMEOUT, DraftFailure, DraftProvider, DraftRequest, DraftScope,
-    DraftStyle, claude_executable, default_claude_path, default_codex_path,
+    DraftStyle, default_claude_path,
 };
 pub use commit_message::CommitTemplate;
 pub use commit_prediction::{CommitPrediction, PredictionKind, PredictionReason};

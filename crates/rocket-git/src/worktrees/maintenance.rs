@@ -15,13 +15,6 @@ impl WorktreeMaintenance {
             Self::Prune => "worktree-prune",
         }
     }
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Move => "Move worktree",
-            Self::Repair => "Repair worktree",
-            Self::Prune => "Prune registration",
-        }
-    }
 }
 #[derive(Clone, Debug)]
 pub(super) struct Plan {
