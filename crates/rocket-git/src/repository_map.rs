@@ -60,10 +60,19 @@ fn source_utf16(path: &[u8], bytes: &[u8]) -> Option<String> {
         [0xfe, 0xff, rest @ ..] => (false, rest),
         _ => return None,
     };
-    let words = body.chunks_exact(2);
-    if !words.remainder().is_empty() { return None; }
-    char::decode_utf16(words.map(|p| if little { u16::from_le_bytes([p[0], p[1]]) } else { u16::from_be_bytes([p[0], p[1]]) }))
+    let (words, remainder) = body.as_chunks::<2>();
+    if !remainder.is_empty() { return None; }
+    let decode = if little { u16::from_le_bytes } else { u16::from_be_bytes };
+    char::decode_utf16(words.iter().copied().map(decode))
         .collect::<std::result::Result<String, _>>().ok().filter(|s| !s.contains('\0'))
+}
+
+/// Projects and source blobs from the same committed tree. Missing projects
+/// prevent us from identifying a unique declaration in a sibling project.
+struct ProjectCatalog<'a> {
+    groups: &'a [packages::Found],
+    blobs: &'a BTreeMap<&'a [u8], (ObjectId, usize)>,
+    incomplete: bool,
 }
 
 #[derive(Default)]
@@ -1279,6 +1288,20 @@ fn canonical(name: &[u8], email: &[u8], aliases: &[Alias]) -> (Vec<u8>, Vec<u8>)
 #[cfg(test)]
 mod text_tests {
     use super::*;
+
+    #[test]
+    fn utf16_sources_require_complete_words_and_valid_surrogate_pairs() {
+        for (path, mut bytes) in [
+            (b"App.cs".as_slice(), vec![0xff, 0xfe, 0x3d, 0xd8, 0x80, 0xde]),
+            (b"run.ps1".as_slice(), vec![0xfe, 0xff, 0xd8, 0x3d, 0xde, 0x80]),
+        ] {
+            assert_eq!(source_text(path, &bytes).as_deref(), Some("🚀"));
+            bytes.push(0x41);
+            assert_eq!(source_text(path, &bytes), None);
+            assert_eq!(source_text(path, &bytes[..4]), None);
+        }
+    }
+
     #[test]
     fn overlong_unicode_labels_are_bounded_at_a_character_boundary() {
         let mut text = "界🚀".repeat(2000).into_bytes();

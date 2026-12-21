@@ -896,9 +896,16 @@ fn visit_links(links: &CodeLinks, data: &RepositoryMap, f: &Facts, layout: &Pict
 }
 
 fn arrows(links: &CodeLinks, data: &RepositoryMap, f: &Facts, layout: &mut Picture, focus: Option<usize>) {
+    #[derive(Default)]
+    struct ArrowLinks {
+        files: HashSet<usize>,
+        edges: Vec<(usize, usize)>,
+        names: Vec<String>,
+    }
+
     // Keep the first pairs in card order, independent of source-read order. In
     // Connected only, all arrows touching the selection fit before the others.
-    let mut gathered: BTreeMap<_, (HashSet<usize>, Vec<(usize, usize)>, Vec<String>)> = BTreeMap::new();
+    let mut gathered: BTreeMap<_, ArrowLinks> = BTreeMap::new();
     let mut cut = false;
     visit_links(links, data, f, layout, |a, b, source, l| {
         let key = (focus.is_some_and(|i| a != i && b != i), a, b);
@@ -913,18 +920,18 @@ fn arrows(links: &CodeLinks, data: &RepositoryMap, f: &Facts, layout: &mut Pictu
                 cut = true;
             }
         }
-        let e = gathered.entry(key).or_default();
-        e.0.insert(source);
-        e.1.push((l.from, l.to));
+        let arrow = gathered.entry(key).or_default();
+        arrow.files.insert(source);
+        arrow.edges.push((l.from, l.to));
         for n in &l.names {
-            if e.2.len() < 6 && !e.2.contains(n) {
-                e.2.push(n.clone());
+            if arrow.names.len() < 6 && !arrow.names.contains(n) {
+                arrow.names.push(n.clone());
             }
         }
     });
     layout.cut |= cut;
     let mut list = Vec::with_capacity(gathered.len());
-    for ((_, from, to), (files, edges, names)) in gathered {
+    for ((_, from, to), ArrowLinks { files, edges, names }) in gathered {
         let groups = [from, to].map(|i| {
             let card = &layout.placed[i];
             match card.item {

@@ -10,7 +10,8 @@ use std::collections::{HashMap, HashSet};
 /// Names kept per connection.
 const NAMES: usize = 64;
 const OUTSIDE_NAMES: usize = 256;
-type Sites = Vec<(SourceLocation, &'static str)>;
+type Site = (SourceLocation, &'static str);
+type Sites = Vec<Site>;
 
 #[derive(Clone, Debug)]
 pub(super) struct Unit {
@@ -52,7 +53,7 @@ pub(super) struct Built {
 }
 impl Built {
     fn package_reference(&mut self, from: usize, to: Option<usize>, source: &[u8], target: &packages::ImportTarget<'_>,
-        language: ModuleLanguage, location: SourceLocation, kind: &'static str) {
+        language: ModuleLanguage, (location, kind): Site) {
         let dest = if target.path.is_empty() { b"." } else { target.path };
         let Some(site) = self.package_references.insert(source, dest, location, kind) else { return };
         for dir in [parent(source), &self.units[from].path, target.folder] {
@@ -931,7 +932,7 @@ pub(super) fn java(index: &jvm::Index, project: &[u8], files_of_project: &[Vec<u
             let linked = if let Some((target, prefix)) = index.resolve(project, import, packages::kotlin_file(path)) {
                 let to = (target.project == project).then(|| unit_of[target.name]);
                 let kind = if import.is_static { "import static" } else { "import" };
-                built.package_reference(from, to, path, &target, ModuleLanguage::Java, import.site, kind);
+                built.package_reference(from, to, path, &target, ModuleLanguage::Java, (import.site, kind));
                 let Some(to) = to else {
                     built.outside_package(from, &target);
                     continue;
@@ -989,7 +990,7 @@ pub(super) fn java(index: &jvm::Index, project: &[u8], files_of_project: &[Vec<u
                 && (declaration.is_type || packages::kotlin_file(path) && q.ends_at(n))
             {
                 let target = packages::ImportTarget { project, name, folder: &package.folder, path: file };
-                built.package_reference(from, Some(to), path, &target, ModuleLanguage::Java, q.site(n), "qualified name");
+                built.package_reference(from, Some(to), path, &target, ModuleLanguage::Java, (q.site(n), "qualified name"));
             }
         }
         if !f.outline.is_empty() {
@@ -1179,7 +1180,7 @@ pub(super) fn csharp(index: &csharp::Index, project: &[u8], paths: &[Vec<u8>], c
                     (false, false) => "using", (false, true) => "using static",
                     (true, false) => "global using", (true, true) => "global using static",
                 };
-                built.package_reference(from, to, path, &target, ModuleLanguage::CSharp, u.site, kind);
+                built.package_reference(from, to, path, &target, ModuleLanguage::CSharp, (u.site, kind));
                 let Some(to) = to else {
                     built.outside_package(from, &target);
                     continue;
@@ -1257,7 +1258,7 @@ pub(super) fn csharp(index: &csharp::Index, project: &[u8], paths: &[Vec<u8>], c
             if to == caller || !declared.get(&to).is_some_and(|d| d.contains(&parts[n])) { continue; }
             built.uses(caller, to, [parts[n].clone()]);
             if let Some(target) = target {
-                built.package_reference(caller, Some(to), path, &target, ModuleLanguage::CSharp, q.name.site(n), "qualified name");
+                built.package_reference(caller, Some(to), path, &target, ModuleLanguage::CSharp, (q.name.site(n), "qualified name"));
             }
         }
         for (to, names) in used {

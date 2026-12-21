@@ -593,9 +593,7 @@ pub(super) fn show(
                         s.show = filter;
                         s.filter_changed();
                     }
-                    let number = chosen
-                        .selected
-                        .or_else(|| if retry { s.detail.number } else { None });
+                    let number = chosen.selected.or(if retry { s.detail.number } else { None });
                     if let (Some(number), Some(connection), Some(backend)) =
                         (number, &s.connection, backend)
                     {

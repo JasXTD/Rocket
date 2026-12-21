@@ -611,7 +611,7 @@ pub(super) fn dialog(
     backend: Option<&Backend>,
     scope: Option<PathBuf>,
 ) -> Option<String> {
-    let Some(e) = state.as_mut() else { return None };
+    let e = state.as_mut()?;
     let mut browse = None;
     let mut save = false;
     // The title, the line under it, and what the file holds, for each kind of export.
@@ -916,10 +916,8 @@ pub(super) fn dialog(
     if let Some(close) = widgets.get("dialog-close").copied() {
         widgets.insert("insights-export-close".into(), close);
     }
-    if save {
-        if let Some(backend) = backend {
-            e.save(ctx, scope, backend.log.clone());
-        }
+    if save && let Some(backend) = backend {
+        e.save(ctx, scope, backend.log.clone());
     }
     if response.should_close() {
         if e.running() {

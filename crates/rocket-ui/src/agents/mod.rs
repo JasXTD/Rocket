@@ -154,7 +154,9 @@ impl Session {
     }
     fn observe_event(&mut self, e:events::Event)->bool {
         if self.phase==Phase::Stopping || e.at<=self.event_at {return false;}
-        if let Some(id)=&self.record.conversation {if id!=&e.id{return false;}}
+        if let Some(id) = &self.record.conversation && id != &e.id {
+            return false;
+        }
         if e.kind!=events::Activity::Ready && !e.new_turn
             && let (Some(current),Some(incoming))=(&self.event_turn,&e.turn) && current!=incoming {return false;}
         self.record.conversation=Some(e.id);
@@ -670,8 +672,10 @@ impl State {
                 f.propose();
             }
         }
-        if self.form.as_ref().is_some_and(|f|f.mode==Mode::Resume&&f.plan.is_some()) {
-            if let Err(e)=self.confirm(){self.notice=Some(user_error(&e));}
+        if self.form.as_ref().is_some_and(|f| f.mode == Mode::Resume && f.plan.is_some())
+            && let Err(e) = self.confirm()
+        {
+            self.notice = Some(user_error(&e));
         }
         let mut removed = Vec::new();
         if self.pane!=Pane::Integrate || !visible || self.integration.review.as_ref().is_some_and(|r|Some(r.owner.id)!=self.selected) {

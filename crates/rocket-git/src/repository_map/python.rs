@@ -288,7 +288,7 @@ fn unaliased<'t, 's>(tokens: &'t [&'s str]) -> &'t [&'s str] {
 }
 
 fn dotted<'a>(tokens: &[&'a str]) -> Option<Vec<&'a str>> {
-    if tokens.len() % 2 == 0 || !tokens.iter().skip(1).step_by(2).all(|&t| t == ".") {
+    if tokens.len().is_multiple_of(2) || !tokens.iter().skip(1).step_by(2).all(|&t| t == ".") {
         return None;
     }
     tokens.iter().step_by(2).map(|&part| identifier(part).then_some(part)).collect()

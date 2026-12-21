@@ -14,7 +14,9 @@ pub fn lifecycle_launch(args:&[std::ffi::OsString])->Option<Result<(),String>> {
     if values.first().is_some_and(|a|a=="resume") && values.len()>=2 {
         resume=Some(values.remove(1));values.remove(0);
     }
-    if values.get(0).map(String::as_str)!=Some("-c") || values.get(1).map(String::as_str)!=Some("rocket_agent_fixture=lifecycle") {return None;}
+    if values.first().map(String::as_str) != Some("-c") || values.get(1).map(String::as_str) != Some("rocket_agent_fixture=lifecycle") {
+        return None;
+    }
     for pair in values[2..].chunks(2) {
         if pair.len()!=2{return Some(Err("Incomplete lifecycle probe arguments".into()));}
         match pair[0].as_str() {

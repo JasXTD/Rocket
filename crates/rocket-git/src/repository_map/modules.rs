@@ -819,7 +819,8 @@ impl Repository {
             let found = &others[chosen - packages.len()];
             let package = map.module_packages[chosen].node.unwrap_or_default();
             let go = if found.language == ModuleLanguage::Go { golang::Modules::new(&others, &small) } else { golang::Modules::default() };
-            return self.map_other(map, package, found, &others, limited.contains(&found.language), &go, &blobs, cancel);
+            let catalog = ProjectCatalog { groups: &others, blobs: &blobs, incomplete: limited.contains(&found.language) };
+            return self.map_other(map, package, found, catalog, &go, cancel);
         }
         map.notes.push("Read from the committed Rust files of one package. Connections follow use lines, paths into the package and literal files embedded by include_str! or include_bytes!. Names from use …::* are matched by name. Macro expansion and cfg evaluation are outside this analysis.".into());
         let package = chosen;
@@ -1039,9 +1040,10 @@ impl Repository {
 
     /// One JavaScript, Python or Go package: its files read as text within Rust's limits,
     /// then its units, connections, outline and outside imports.
-    fn map_other(&self, map: &mut RepositoryMap, package: usize, found: &packages::Found, groups: &[packages::Found], catalog_limited: bool,
-        go: &golang::Modules, blobs: &BTreeMap<&[u8], (ObjectId, usize)>, cancel: &CancellationToken) -> Result<()> {
+    fn map_other(&self, map: &mut RepositoryMap, package: usize, found: &packages::Found,
+        mut catalog: ProjectCatalog<'_>, go: &golang::Modules, cancel: &CancellationToken) -> Result<()> {
         let op = "map-modules";
+        let blobs = catalog.blobs;
         let mut details = ModuleMap {
             package,
             language: found.language,
@@ -1099,14 +1101,14 @@ impl Repository {
                     map.limited |= !fits;
                     fits
                 };
-                let incomplete = catalog_limited || details.unlinked.iter().any(|(_, reason)| *reason == UnlinkedReason::Limit);
+                catalog.incomplete |= details.unlinked.iter().any(|(_, reason)| *reason == UnlinkedReason::Limit);
                 let built = if found.language == ModuleLanguage::Java {
-                    let index = self.declaration_index(op, groups, &selected, &texts, blobs, reserve, incomplete, cancel)?;
+                    let index = self.declaration_index(op, &catalog, &selected, &texts, reserve, cancel)?;
                     let mut built = units::java(&index, &found.folder, &found.files, cancel)?;
                     index.root_cards(&mut built.package_references);
                     built
                 } else {
-                    let index = self.declaration_index(op, groups, &selected, &texts, blobs, reserve, incomplete, cancel)?;
+                    let index = self.declaration_index(op, &catalog, &selected, &texts, reserve, cancel)?;
                     let mut built = units::csharp(&index, &found.folder, &found.files, cancel)?;
                     index.root_cards(&mut built.package_references);
                     built

@@ -165,22 +165,21 @@ pub(super) fn calls(tokens: &[Token], sites: &[SourceLocation], bindings: &std::
             "include_bytes" => Some("include_bytes!"),
             _ => None,
         };
-        if let Some(kind) = kind {
-            if builtin(&tokens[..i], (textual | imported) & embed_bit(name) != 0)
-                && let [_, Str(path), rest @ ..] = tail
-            {
-                let rest = rest.strip_prefix(&[Punct(",")]).unwrap_or(rest);
-                if matches!(rest.first(), Some(Punct(p)) if *p == end) {
-                    if *used >= MAP_LINKS {
-                        facts.limited = true;
-                        break;
-                    }
-                    *used += 1;
-                    if !path.is_empty() && path.len() <= LABEL_BYTES {
-                        let literal = sites[open + 1];
-                        let site = if literal.line == sites[i].line { literal } else { sites[i] };
-                        facts.embeds.push((kind, path.clone(), site));
-                    }
+        if let Some(kind) = kind
+            && builtin(&tokens[..i], (textual | imported) & embed_bit(name) != 0)
+            && let [_, Str(path), rest @ ..] = tail
+        {
+            let rest = rest.strip_prefix(&[Punct(",")]).unwrap_or(rest);
+            if matches!(rest.first(), Some(Punct(p)) if *p == end) {
+                if *used >= MAP_LINKS {
+                    facts.limited = true;
+                    break;
+                }
+                *used += 1;
+                if !path.is_empty() && path.len() <= LABEL_BYTES {
+                    let literal = sites[open + 1];
+                    let site = if literal.line == sites[i].line { literal } else { sites[i] };
+                    facts.embeds.push((kind, path.clone(), site));
                 }
             }
         }

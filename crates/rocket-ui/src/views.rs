@@ -3469,17 +3469,16 @@ fn change_row(
             ui.close();
         }
         ui.separator();
-        if !conflict {
-            if ui
+        if !conflict
+            && ui
                 .add_enabled(
                     writable,
                     Button::new(if staged { tr("Unstage file") } else { tr("Stage file") }),
                 )
                 .clicked()
-            {
-                intents.push(Intent::Execute(tab.id, crate::change_drag::file_action(entry, staged)));
-                ui.close();
-            }
+        {
+            intents.push(Intent::Execute(tab.id, crate::change_drag::file_action(entry, staged)));
+            ui.close();
         }
         if ui
             .add_enabled(

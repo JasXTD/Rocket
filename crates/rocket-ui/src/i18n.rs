@@ -168,7 +168,7 @@ impl Language {
     pub(crate) fn plural(self, n: u64) -> Plural {
         match self {
             Language::French if n <= 1 => Plural::One,
-            Language::French if n % 1_000_000 == 0 => Plural::Many,
+            Language::French if n.is_multiple_of(1_000_000) => Plural::Many,
             Language::Russian | Language::Ukrainian => {
                 let (last, last_two) = (n % 10, n % 100);
                 if last == 1 && last_two != 11 {
@@ -505,7 +505,7 @@ fn pseudo(english: &'static str) -> &'static str {
     static MADE: Mutex<Option<HashMap<&'static str, &'static str>>> = Mutex::new(None);
     let mut made = MADE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     // Each English string is stretched once and kept, as catalog text is.
-    *made.get_or_insert_with(HashMap::new).entry(english).or_insert_with(|| Box::leak(stretch(english).into_boxed_str()))
+    made.get_or_insert_with(HashMap::new).entry(english).or_insert_with(|| Box::leak(stretch(english).into_boxed_str()))
 }
 
 /// "Stage all" → "[Šţåĝé åļļ ~~~~]": accented letters, slots kept, about 40% longer.

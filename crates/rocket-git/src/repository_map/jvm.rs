@@ -568,9 +568,9 @@ impl Index {
     }
 
     pub fn folders(&self) -> impl Iterator<Item = (&str, &[u8])> {
-        self.packages.iter().filter_map(|(name, projects)| {
-            (projects.len() == 1).then(|| (name.as_str(), projects.values().next().unwrap().folder.as_slice()))
-        })
+        self.packages.iter()
+            .filter(|(_, projects)| projects.len() == 1)
+            .map(|(name, projects)| (name.as_str(), projects.values().next().unwrap().folder.as_slice()))
     }
 
     pub fn resolve(&self, project: &[u8], import: &Import, kotlin: bool) -> Option<(packages::ImportTarget<'_>, usize)> {

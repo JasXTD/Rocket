@@ -416,12 +416,11 @@ pub(super) fn read(
                     } else {
                         checkouts.insert(dir.unwrap_or_default());
                     }
-                } else if let Some(dir) = local_reference(&uses.text) {
-                    if (uses.text.starts_with("$/") || !shadowed(&dir, &checkouts))
-                        && let Some(path) = local_action(&dir, known)
-                    {
-                        found("uses", path, uses.location(0..uses.text.len(), &lines));
-                    }
+                } else if let Some(dir) = local_reference(&uses.text)
+                    && (uses.text.starts_with("$/") || !shadowed(&dir, &checkouts))
+                    && let Some(path) = local_action(&dir, known)
+                {
+                    found("uses", path, uses.location(0..uses.text.len(), &lines));
                 }
                 continue;
             }

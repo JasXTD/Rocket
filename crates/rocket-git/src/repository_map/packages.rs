@@ -310,10 +310,10 @@ pub(super) fn lua(paths: &[&[u8]], manifests: &[Vec<u8>], small: &BTreeMap<Vec<u
 fn script_folders(paths: &[&[u8]]) -> BTreeMap<ModuleLanguage, BTreeMap<Vec<u8>, Vec<Vec<u8>>>> {
     let mut groups: BTreeMap<_, BTreeMap<_, Vec<_>>> = BTreeMap::new();
     for &path in paths {
-        if let Some(language) = script_language(path) {
-            if !path.split(|&b| b == b'/').any(|part| part == b"node_modules") {
-                groups.entry(language).or_default().entry(top_folder(path).to_vec()).or_default().push(path.to_vec());
-            }
+        if let Some(language) = script_language(path)
+            && !path.split(|&b| b == b'/').any(|part| part == b"node_modules")
+        {
+            groups.entry(language).or_default().entry(top_folder(path).to_vec()).or_default().push(path.to_vec());
         }
     }
     groups

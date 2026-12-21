@@ -328,8 +328,8 @@ fn date(s: &str) -> Option<u64> {
     } else {
         rest
     };
-    if zone != "Z" && zone != "z" {
-        if zone.len() != 6
+    if !matches!(zone, "Z" | "z")
+        && (zone.len() != 6
             || !matches!(zone.as_bytes()[0], b'+' | b'-')
             || zone.as_bytes()[3] != b':'
             || !zone[1..3]
@@ -337,10 +337,9 @@ fn date(s: &str) -> Option<u64> {
                 .chain(zone[4..6].bytes())
                 .all(|b| b.is_ascii_digit())
             || zone[1..3].parse::<u32>().ok()? > 23
-            || zone[4..6].parse::<u32>().ok()? > 59
-        {
-            return None;
-        }
+            || zone[4..6].parse::<u32>().ok()? > 59)
+    {
+        return None;
     }
     checks::timestamp(s)
 }

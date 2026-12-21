@@ -799,7 +799,7 @@ pub(crate) fn fit_path(ui: &Ui, path: &str, width: f32) -> String {
 
 /// Keep's three steps, the running one from the write's progress.
 fn keep_progress(ui: &mut Ui, stage: usize, progress: &str, fraction: Option<f32>, destination: Option<&Path>) {
-    let place = destination.map_or_else(String::new, |p| crate::views::display_path(p));
+    let place = destination.map_or_else(String::new, crate::views::display_path);
     for (i, label) in [tr("Download the rest of the file history").to_owned(), trf!("Copy to {place}", place), tr("Check out the default branch").to_owned()].iter().enumerate() {
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);

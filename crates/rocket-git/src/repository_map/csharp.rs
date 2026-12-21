@@ -698,14 +698,16 @@ pub(super) struct Index {
     incomplete: bool,
 }
 
+/// A type within its namespace, scoped to the declaring file for file-local types.
+type TypeKey = (String, Option<Arc<[u8]>>);
+
 #[derive(Default)]
 struct Members<'a> {
     primary: Vec<&'a Vec<u8>>,
     secondary: Vec<&'a Vec<u8>>,
     lines: usize,
-    /// Unique declaring file and whether every declaration is partial. File-local
-    /// types use a separate entry in each source file.
-    types: BTreeMap<(String, Option<Arc<[u8]>>), TypeParts>,
+    /// Unique declaring file and whether every declaration is partial.
+    types: BTreeMap<TypeKey, TypeParts>,
 }
 
 struct TypeParts {

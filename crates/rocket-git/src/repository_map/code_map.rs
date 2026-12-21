@@ -463,9 +463,10 @@ impl Repository {
         let mut texts = self.code_texts("read-sources", &batch, cancel)?;
         drop(batch);
         let selected = |language| planned.iter().filter(|(p, _, _)| p.language == language).map(|(p, _, _)| p.folder.as_slice()).collect();
+        let catalog = ProjectCatalog { groups: &others, blobs: &blobs, incomplete: false };
         let mut reserve = |n, size| budget.reserve(n, size);
-        let jvm: jvm::Index = self.declaration_index("map-code-links", &others, &selected(ModuleLanguage::Java), &texts, &blobs, &mut reserve, false, cancel)?;
-        let csharp: csharp::Index = self.declaration_index("map-code-links", &others, &selected(ModuleLanguage::CSharp), &texts, &blobs, reserve, false, cancel)?;
+        let jvm: jvm::Index = self.declaration_index("map-code-links", &catalog, &selected(ModuleLanguage::Java), &texts, &mut reserve, cancel)?;
+        let csharp: csharp::Index = self.declaration_index("map-code-links", &catalog, &selected(ModuleLanguage::CSharp), &texts, reserve, cancel)?;
         for (path, text) in &texts {
             out.lines.insert(path.clone(), text.lines().count().max(1));
         }
@@ -592,13 +593,15 @@ impl Repository {
     /// Read sibling declarations out of the same snapshot budget.
     /// Selected projects already have their source and take priority.
     pub(super) fn declaration_index<I: packages::DeclarationIndex>(
-        &self, op: &'static str, groups: &[packages::Found], selected: &HashSet<&[u8]>,
-        texts: &BTreeMap<Vec<u8>, String>, blobs: &BTreeMap<&[u8], (ObjectId, usize)>,
-        mut reserve: impl FnMut(usize, usize) -> bool, mut incomplete: bool, cancel: &CancellationToken,
+        &self, op: &'static str, catalog: &ProjectCatalog<'_>, selected: &HashSet<&[u8]>,
+        texts: &BTreeMap<Vec<u8>, String>, mut reserve: impl FnMut(usize, usize) -> bool,
+        cancel: &CancellationToken,
     ) -> Result<I> {
         let mut index = I::default();
         if selected.is_empty() { return Ok(index); }
-        let projects = || groups.iter().filter(|f| f.language == I::LANGUAGE);
+        let blobs = catalog.blobs;
+        let mut incomplete = catalog.incomplete;
+        let projects = || catalog.groups.iter().filter(|f| f.language == I::LANGUAGE);
         for group in projects().filter(|g| selected.contains(g.folder.as_slice())) {
             incomplete |= group.files.iter().any(|p| blobs.get(p.as_slice()).is_none_or(|(_, size)| *size > FILE_BYTES));
             index.add_project(&group.folder, &group.files, texts, true, cancel)?;

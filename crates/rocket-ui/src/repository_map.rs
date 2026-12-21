@@ -966,8 +966,7 @@ pub(crate) fn view(
     let branches = revision_choices(tab);
     let downloads = crate::preview_tab::downloads(tab);
     let views = code_views(&tab.map);
-    let mermaid = &mut tab.map.mermaid;
-    let s = &mut tab.map.pages[index(kind)];
+    let s = tab.map.page_mut();
     s.rebuild();
     let line = snapshot_line(s, kind);
     if low {
@@ -988,10 +987,12 @@ pub(crate) fn view(
             |ui| header_actions(ui, s, kind, compact, intents, widgets),
         );
     }
-    toolbar(ui, s, kind, compact, &branches, &views, mermaid, intents, widgets);
+    toolbar(ui, &mut tab.map, compact, &branches, &views, intents, widgets);
+    let mermaid = tab.map.mermaid && matches!(kind, MapKind::Code | MapKind::Modules);
+    let s = tab.map.page_mut();
     strips(ui, s, kind, intents, widgets);
     s.rebuild();
-    body(ui, s, kind, compact, *mermaid && matches!(kind, MapKind::Code | MapKind::Modules), intents, widgets, downloads.as_ref());
+    body(ui, s, kind, compact, mermaid, intents, widgets, downloads.as_ref());
     if s.export.is_some() {
         export::dialog(ui.ctx(), s, intents, widgets);
     }
@@ -1054,15 +1055,12 @@ fn header_actions(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn toolbar(
     ui: &mut Ui,
-    s: &mut MapPage,
-    kind: MapKind,
+    state: &mut State,
     compact: bool,
     branches: &[(String, bool)],
     views: &CodeViews,
-    mermaid: &mut bool,
     intents: &mut Vec<Intent>,
     widgets: &mut HashMap<String, UiControl>,
 ) {
@@ -1079,7 +1077,7 @@ fn toolbar(
             // The revision keeps its own column on the right; everything else wraps
             // into rows beside it, so a narrow window never stacks the toolbar
             // over the map.
-            let folders = kind == MapKind::Code && !s.alternate;
+            let folders = state.kind == MapKind::Code && !state.page().alternate;
             let field = if compact { 110. } else { 150. };
             let right = field + if folders { 108. } else { 0. };
             ui.horizontal_top(|ui| {
@@ -1092,11 +1090,12 @@ fn toolbar(
                         ui.spacing_mut().item_spacing = vec2(8., 8.);
                         // Controls move to the next row instead of breaking their labels.
                         ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
-                        controls(ui, s, kind, compact, views, mermaid, intents, widgets);
+                        controls(ui, state, compact, views, intents, widgets);
                     },
                 );
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.;
+                    let s = state.page_mut();
                     revision_picker(ui, s, branches, field, intents, widgets);
                     if folders
                         && button(
@@ -1234,14 +1233,14 @@ fn revision_picker(
 /// Search, the view's modes and its filters, left to right.
 fn controls(
     ui: &mut Ui,
-    s: &mut MapPage,
-    kind: MapKind,
+    state: &mut State,
     compact: bool,
     views: &CodeViews,
-    mermaid: &mut bool,
     intents: &mut Vec<Intent>,
     widgets: &mut HashMap<String, UiControl>,
 ) {
+    let kind = state.kind;
+    let s = &mut state.pages[index(kind)];
     let hint = match kind {
         MapKind::Code => tr("Find a package, folder or file"),
         MapKind::History => tr("Find a commit, author or branch"),
@@ -1290,10 +1289,10 @@ fn controls(
             }
             let title = "Mermaid";
             room(ui, text_width(ui, title) + 22.);
-            let toggle = crate::activity_history::chip(ui, title, None, *mermaid, CONTROL)
+            let toggle = crate::activity_history::chip(ui, title, None, state.mermaid, CONTROL)
                 .on_hover_text(tr("Mermaid preview"));
             register(ui, widgets, "map-mermaid", &toggle);
-            if toggle.clicked() { *mermaid = !*mermaid; }
+            if toggle.clicked() { state.mermaid = !state.mermaid; }
             if modules {
                 modules::package_picker(ui, s, &views.list, intents, widgets);
             } else if !s.alternate && s.data.is_some() {

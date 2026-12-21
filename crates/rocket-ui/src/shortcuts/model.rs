@@ -363,7 +363,6 @@ impl Binding {
             mac_cmd: self.modifiers & 8 != 0,
             alt: self.modifiers & 2 != 0,
             shift: self.modifiers & 4 != 0,
-            ..Modifiers::NONE
         }
     }
 }
