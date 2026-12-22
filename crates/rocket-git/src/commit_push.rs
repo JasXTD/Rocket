@@ -31,7 +31,7 @@ impl CommitPushPreview {
     /// Configuration and URL contents never leave this opaque digest.
     pub fn review_digest(&self) -> Result<String> {
         crate::saved_work::review_digest(&[
-            b"commit-push-v1", self.repository.as_os_str().as_encoded_bytes(),
+            b"commit-push-v2", self.repository.as_os_str().as_encoded_bytes(),
             format!("{:?}", self.head).as_bytes(), &self.index, &self.config, &self.url,
             &self.remote, &self.branch, &self.destination, self.message.as_bytes(),
         ])
@@ -75,7 +75,14 @@ impl Repository {
             .success("commit-push")
     }
     fn commit_push_index(&self, c: &CancellationToken) -> Result<Vec<u8>> {
-        let bytes = self.commit_push_read(&["ls-files", "--stage", "-v", "-z"], c)?;
+        let mut bytes = self.commit_push_read(&["ls-files", "--stage", "-v", "-z"], c)?;
+        // Intent-to-add and a staged empty file have identical blob, mode and
+        // ls-files tag. Bind the paths Git would actually commit as well.
+        bytes.push(0);
+        bytes.extend(self.commit_push_read(&[
+            "diff", "--cached", "--name-only", "-z", "--no-renames", "--ita-invisible-in-index",
+            "--no-relative", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--",
+        ], c)?);
         if bytes.len() > 32 * 1024 * 1024 {
             return Err(invalid("commit_push_limit: index review exceeds 32 MiB."));
         }
@@ -125,6 +132,7 @@ impl Repository {
                 self.require_worktree(c)?;
                 self.require_idle(c)?;
                 self.branch_argument(destination, c)?;
+                let index = self.commit_push_index(c)?;
                 let status = self.status(c)?;
                 let branch = match &status.head {
                     Head::Branch { name, .. } => name.clone(),
@@ -152,7 +160,7 @@ impl Repository {
                 let p = CommitPushPreview {
                     repository: self.info().git_dir.clone(),
                     head: status.head,
-                    index: self.commit_push_index(c)?,
+                    index,
                     config: self.commit_push_read(&["config", "--null", "--list"], c)?,
                     url: self.commit_push_url(remote, c)?,
                     remote: remote.to_vec(),

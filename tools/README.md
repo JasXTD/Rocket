@@ -321,6 +321,8 @@ complete file hashes. `tools/New-UpdateArchive.ps1 -Bundle <folder> -Version <ve
 can create that ZIP from an already verified local bundle. Neither tool uploads it.
 Packages include the user wiki; UI.md, COORDINATION.md, VALIDATION.md and generated
 test/build folders stay outside the release.
+Run `tests/test-portable-document-links.ps1` to check local Markdown links against
+the files shipped in both portable packages. It uses a temporary ZIP and needs no build.
 See [app updates and publishing requirements](../docs/wiki/App-updates.md).
 Affected checks: `test-mcp-app-updates.cjs` and `test-app-update-installer.cjs` in
 `tools/tests`, using only temporary installations, local Git and loopback HTTP.

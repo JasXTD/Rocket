@@ -145,6 +145,67 @@ fn a_refused_remote_checkout_leaves_no_branch_behind() {
 }
 
 #[test]
+fn refused_checkout_keeps_a_branch_advanced_by_another_writer() {
+    let f = base();
+    let repo = f.repo();
+    f.run(&["remote", "add", "origin", "https://example.invalid/rocket.git"]);
+    f.run(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    f.run(&["switch", "-c", "other"]);
+    f.write("other", "independent commit\n");
+    f.commit("another writer");
+    let advanced = oid(&repo);
+    f.run(&["switch", "main"]);
+    f.write("file", "main\n");
+    f.commit("main");
+    f.write("file", "local edits\n");
+    // Synchronize the second writer with branch creation, without a timing race.
+    hook(&f, "reference-transaction", r#"#!/bin/sh
+if test "$1" = committed && grep -q ' refs/heads/topic$'; then
+    git -c core.hooksPath=no-hooks update-ref refs/heads/topic refs/heads/other refs/remotes/origin/topic
+fi
+"#);
+    let (status, branches) = rejected(
+        repo.check_out_remote_branch("topic", b"refs/remotes/origin/topic", &token()).unwrap(),
+    );
+    assert_eq!(head_name(&status.head), b"main");
+    assert_eq!(branch(&branches, b"topic").target, advanced);
+    assert_eq!(fs::read(f.repository.join("file")).unwrap(), b"local edits\n");
+}
+
+#[test]
+fn refused_checkout_keeps_a_branch_taken_by_another_worktree() {
+    let f = base();
+    f.run(&["remote", "add", "origin", "https://example.invalid/rocket.git"]);
+    f.run(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    hook(&f, "reference-transaction", r#"#!/bin/sh
+if test "$1" = committed && grep -q ' refs/heads/topic$'; then
+    git -c core.hooksPath=no-hooks worktree add ../linked topic
+fi
+"#);
+    let (status, branches) = rejected(
+        f.repo().check_out_remote_branch("topic", b"refs/remotes/origin/topic", &token()).unwrap(),
+    );
+    assert_eq!(head_name(&status.head), b"main");
+    let linked = f.root.join("linked");
+    let topic = branch(&branches, b"topic");
+    assert_eq!(topic.checked_out_at.as_ref().unwrap().canonicalize().unwrap(), linked.canonicalize().unwrap());
+    assert_eq!(f.run_at(&linked, &["rev-parse", "HEAD"]), f.run(&["rev-parse", "HEAD"]));
+}
+
+#[test]
+fn failed_post_checkout_hook_keeps_the_checked_out_branch() {
+    let f = base();
+    f.run(&["remote", "add", "origin", "https://example.invalid/rocket.git"]);
+    f.run(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    hook(&f, "post-checkout", "#!/bin/sh\nexit 1\n");
+    let (status, branches) = rejected(
+        f.repo().check_out_remote_branch("topic", b"refs/remotes/origin/topic", &token()).unwrap(),
+    );
+    assert_eq!(head_name(&status.head), b"topic");
+    assert_eq!(branch(&branches, b"topic").upstream.as_deref(), Some(b"refs/remotes/origin/topic".as_slice()));
+}
+
+#[test]
 fn create_from_head_or_a_commit_preserves_checkout_index_and_working_files() {
     let fixture = base();
     let repo = fixture.repo();

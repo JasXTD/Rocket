@@ -104,6 +104,30 @@ fn commit_push_success_preserves_working_changes_and_supports_first_commit() {
     )
 }
 #[test]
+fn commit_push_rejects_promoted_intent_to_add_even_for_the_empty_blob() {
+    case("commit_push_rejects_promoted_intent_to_add_even_for_the_empty_blob", || {
+        let f = base();
+        let destination = remote(&f);
+        staged(&f);
+        f.write("empty", "");
+        f.run(&["add", "-N", "empty"]);
+        let repo = f.repo();
+        let preview = || repo.preview_commit_push("review", b"origin", b"main", &c()).unwrap();
+        let before = preview();
+        assert_eq!(before.staged_files(), 1);
+        let head = id(&f, "HEAD");
+        f.run(&["add", "empty"]);
+        let after = preview();
+        assert_eq!(after.staged_files(), 2);
+        let result = repo.apply_commit_push(&before, &c());
+        assert!(matches!(result, Err(Error::InvalidInput(ref e)) if e.contains("commit_push_stale")));
+        assert_ne!(before.review_digest().unwrap(), after.review_digest().unwrap());
+        assert_eq!(id(&f, "HEAD"), head);
+        assert!(f.run_at(&destination, &["for-each-ref"]).is_empty());
+    });
+}
+
+#[test]
 fn commit_push_rejects_stale_index_destination_empty_and_precancel() {
     case(
         "commit_push_rejects_stale_index_destination_empty_and_precancel",

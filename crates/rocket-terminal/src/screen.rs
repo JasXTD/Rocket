@@ -91,6 +91,8 @@ pub struct Screen {
     // Soft wraps carry their used width (a wide glyph may wrap before the edge).
     wrapped: Vec<Option<usize>>,
     history_wrapped: VecDeque<Option<usize>>,
+    // Only the alternate screen has a saved primary buffer. Snapshots share it.
+    primary: Option<Arc<Screen>>,
     replies: Vec<u8>,
     /// Answer "which terminal is this?" (primary device attributes). ConPTY answers it
     /// itself; on Linux the program asks the screen, and fish waits for the answer.
@@ -119,6 +121,7 @@ impl Screen {
             previous: None,
             wrapped: vec![None; rows],
             history_wrapped: VecDeque::new(),
+            primary: None,
             replies: Vec::new(),
             device_attributes: false,
         }
@@ -148,6 +151,9 @@ impl Screen {
         std::mem::take(&mut self.replies)
     }
     pub fn clear_scrollback(&mut self) {
+        if let Some(primary) = &mut self.primary {
+            Arc::make_mut(primary).clear_scrollback();
+        }
         self.scrollback.clear();
         self.history_wrapped.clear();
         self.revision += 1;
@@ -343,7 +349,7 @@ impl Screen {
     fn scroll_up(&mut self) {
         let row = self.cells.remove(self.region.0);
         let wrapped = self.wrapped.remove(self.region.0);
-        if self.region == (0, self.rows - 1) {
+        if self.primary.is_none() && self.region == (0, self.rows - 1) {
             self.scrollback.push_back(row);
             self.history_wrapped.push_back(wrapped);
             if self.scrollback.len() > 1000 {
@@ -362,6 +368,36 @@ impl Screen {
             .insert(self.region.0, Row::blank(self.columns));
         self.wrapped.insert(self.region.0, None);
     }
+    fn alternate_screen(&mut self, enable: bool) {
+        use std::mem::swap;
+        if enable == self.primary.is_some() {
+            return;
+        }
+        let mut other = if let Some(primary) = self.primary.take() {
+            let mut primary = Arc::unwrap_or_clone(primary);
+            if (primary.columns, primary.rows) != (self.columns, self.rows) {
+                primary.resize(self.columns as u16, self.rows as u16);
+            }
+            primary
+        } else {
+            Self::new(self.columns as u16, self.rows as u16)
+        };
+        // Keep the parser, pending input and replies, and terminal-wide modes
+        // live across the switch, including the remainder of this feed.
+        swap(&mut self.cells, &mut other.cells);
+        swap(&mut self.wrapped, &mut other.wrapped);
+        swap(&mut self.scrollback, &mut other.scrollback);
+        swap(&mut self.history_wrapped, &mut other.history_wrapped);
+        swap(&mut self.cursor, &mut other.cursor);
+        swap(&mut self.saved, &mut other.saved);
+        swap(&mut self.region, &mut other.region);
+        swap(&mut self.style, &mut other.style);
+        swap(&mut self.wrap, &mut other.wrap);
+        swap(&mut self.previous, &mut other.previous);
+        if enable {
+            self.primary = Some(Arc::new(other));
+        }
+    }
     fn csi(&mut self, sequence: &str, command: char) {
         let private = sequence.starts_with('?');
         let values: Vec<usize> = sequence
@@ -372,26 +408,24 @@ impl Screen {
             .collect();
         let first = values.first().copied().unwrap_or(0);
         let n = first.clamp(1, 1000);
-        // SGR and cursor visibility do not move the cursor or break an ongoing
-        // grapheme. In particular, SGR must preserve delayed right-margin wrap.
-        if !matches!(command, 'm' | 'n' | 'c') && !(private && first == 25) {
-            self.wrap = false;
-            self.previous = None;
-        }
         if private {
             if command == 'h' || command == 'l' {
-                if values.contains(&2004) { self.bracketed_paste = command == 'h'; }
-                if first == 25 {
-                    self.cursor_visible = command == 'h';
-                } else if first == 1049 {
-                    for row in &mut self.cells {
-                        row.fill(Cell::default());
+                let enabled = command == 'h';
+                for mode in values {
+                    match mode {
+                        25 => self.cursor_visible = enabled,
+                        1049 => self.alternate_screen(enabled),
+                        2004 => self.bracketed_paste = enabled,
+                        _ => {}
                     }
-                    self.cursor = (0, 0);
-                    self.wrapped.fill(None);
                 }
             }
             return;
+        }
+        // SGR and reports preserve delayed right-margin wrap and graphemes.
+        if !matches!(command, 'm' | 'n' | 'c') {
+            self.wrap = false;
+            self.previous = None;
         }
         match command {
             'n' if sequence == "6" && self.replies.len() < 4000 => {
@@ -627,6 +661,54 @@ mod tests {
         screen.feed(b"\x1b[?2004h\x1bc");
         assert_eq!(screen.paste_input(text), text.as_bytes());
     }
+    #[test]
+    fn private_modes_apply_each_parameter_without_breaking_delayed_wrap() {
+        let mut s = Screen::new(20, 4);
+        s.feed(b"\x1b[?25l12345678901234567890\x1b[?2004;2");
+        s.feed(b"5hX");
+        assert!(s.bracketed_paste() && s.cursor_visible);
+        assert_eq!(s.cursor, (1, 1));
+        s.feed(b"\x1b[?2004;25l");
+        assert!(!s.bracketed_paste() && !s.cursor_visible);
+    }
+
+    #[test]
+    fn alternate_screen_restores_shell_and_never_contributes_scrollback() {
+        let mut s = Screen::new(20, 4);
+        s.feed(b"first\r\nsecond\r\nthird\r\nfourth\r\nshell> ");
+        let original = s.clone();
+        s.feed(b"\x1b[?25;1049hfull1\x1b[?1049h");
+        assert!(s.text().starts_with("full1"));
+        s.feed(b"\r\nfull2\r\nfull3\r\nfull4\r\nfull5");
+        assert!(s.scrollback.is_empty());
+        let snapshot = s.clone();
+        s.feed(b"\x1b[?1049l\x1b[?1049l");
+        assert_eq!(s.text(), original.text());
+        assert_eq!(s.cursor, original.cursor);
+        assert_eq!(s.scrollback.len(), original.scrollback.len());
+        assert!(snapshot.text().contains("full5"));
+        s.feed(b"\x1b[?1049hother\x1b[?1049lecho");
+        assert!(s.text().ends_with("shell> echo"));
+    }
+
+    #[test]
+    fn alternate_resize_restores_reflowed_primary_and_reset_forgets_it() {
+        let mut s = Screen::new(40, 6);
+        s.feed("abc中文 long shell line with a prompt> ".as_bytes());
+        let mut expected = s.clone();
+        expected.resize(20, 4);
+        s.feed(b"\x1b[?1049h");
+        s.feed(&[b'x'; 220]);
+        s.resize(20, 4);
+        assert!(s.scrollback.is_empty());
+        s.feed(b"\x1b[?1049l");
+        assert_grid(&s);
+        assert_eq!(s.text(), expected.text());
+        assert_eq!(s.cursor, expected.cursor);
+        s.feed(b"\x1b[?1049h\x1bc\x1b[?1049lnew");
+        assert_eq!(s.text().trim(), "new");
+    }
+
     #[test]
     fn snapshots_share_unchanged_rows_and_keep_text_after_edits_resize_and_clear() {
         let mut live = Screen::new(40, 4);

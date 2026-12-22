@@ -522,6 +522,19 @@ fn duplicates_name_their_folders_so_one_copy_can_go() {
 }
 
 #[test]
+fn removal_lists_disabled_offline_connections_with_saved_settings() {
+    let mut store = profiles::empty();
+    let saved = profiles::connection_mut(&mut store, "notes", "default");
+    saved["name"] = json!("Work");
+    saved["settings"] = json!({"prefix":"Project"});
+    saved["enabled"] = json!(true);
+    *profiles::connection_mut(&mut store, "notes", "unused") = profiles::default_connection("Unused");
+    profiles::disable(&mut store, "notes");
+    profiles::validate(&store).unwrap();
+    assert_eq!(profiles::saved_connections(&store, "notes"), ["Work"]);
+}
+
+#[test]
 fn one_review_covers_the_connections_and_the_switch_reads_saved_state() {
     let f = Fixture::new();
     let root = f.0.join("integrations");

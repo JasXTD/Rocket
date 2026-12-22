@@ -944,31 +944,40 @@ pub(super) fn timestamp(s: &str) -> Option<u64> {
     }
     let n = |r: std::ops::Range<usize>| s.get(r).filter(|t| t.bytes().all(|c| c.is_ascii_digit())).and_then(|t| t.parse::<i64>().ok());
     let (y, mo, d, h, mi, se) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
+    // Reject invalid dates before civil conversion can normalize them.
+    let days_in_month = match mo {
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return None,
+    };
+    if !(1..=days_in_month).contains(&d) || h > 23 || mi > 59 || se > 60 {
         return None;
     }
     let mut rest = &s[19..];
     if let Some(fraction) = rest.strip_prefix('.') {
         let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
         rest = &fraction[digits..];
     }
     let offset = match rest {
         "Z" | "z" => 0,
         r if r.len() == 6 && r.is_ascii() && matches!(r.as_bytes()[0], b'+' | b'-') && r.as_bytes()[3] == b':' => {
-            let hours: i64 = r[1..3].parse().ok()?;
-            let minutes: i64 = r[4..6].parse().ok()?;
+            let start = s.len() - r.len();
+            let hours = n(start + 1..start + 3)?;
+            let minutes = n(start + 4..start + 6)?;
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
             let sign = if &r[..1] == "-" { -1 } else { 1 };
             sign * (hours * 3600 + minutes * 60)
         }
         _ => return None,
     };
-    // Days from civil, Howard Hinnant's algorithm.
-    let (y, m) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * m + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146097 + doe - 719468;
+    let days = crate::statistics::days_from_civil(y as i32, mo as u32, d as u32);
     let secs = days * 86400 + h * 3600 + mi * 60 + se - offset;
     u64::try_from(secs).ok()
 }
@@ -1195,7 +1204,13 @@ mod tests {
         assert_eq!(timestamp("2026-11-04T09:12:03Z"), Some(1_793_783_523));
         assert_eq!(timestamp("2026-11-04T17:12:03+08:00"), Some(1_793_783_523));
         assert_eq!(timestamp("2026-11-04T09:12:03.123Z"), Some(1_793_783_523));
-        for bad in ["", "2026-11-04", "2026-13-04T00:00:00Z", "2026-11-04T09:12:03", "2026-11-04T09:12:03+0800"] {
+        assert!(timestamp("2000-02-29T00:00:00Z").is_some());
+        for bad in [
+            "", "2026-11-04", "2026-13-04T00:00:00Z", "2026-11-04T09:12:03", "2026-11-04T09:12:03+0800",
+            "2026-02-30T00:00:00Z", "2100-02-29T00:00:00Z", "2026-04-31T00:00:00Z",
+            "2026-12-01T01:23:45.Z", "2026-12-01T01:23:45+24:00", "2026-12-01T01:23:45-00:60",
+            "2026-12-01T01:23:45.123++1:00",
+        ] {
             assert_eq!(timestamp(bad), None, "{bad}");
         }
         assert_eq!(ci_duration_text(55), "55s");

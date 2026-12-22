@@ -182,6 +182,26 @@ fn file_rows_protect_the_staged_parent_and_unselected_children() {
 }
 
 #[test]
+fn file_rows_preserve_unselected_intent_to_add_children() {
+    let f = Fixture::new();
+    f.write("slot", "original\n");
+    f.commit("base");
+    f.run(&["rm", "slot"]);
+    f.write("slot/a", "working file\n");
+    f.run(&["add", "-N", "slot/a"]);
+    let before = f.run(&["status", "--porcelain=v2", "-z"]);
+    let repo = f.repo();
+    assert!(matches!(
+        repo.unstage_files(&paths(&["slot"]), &token()),
+        Err(Error::InvalidInput(_))
+    ));
+    assert_eq!(f.run(&["status", "--porcelain=v2", "-z"]), before);
+    success(repo.unstage_files(&paths(&["slot", "slot/a"]), &token()).unwrap());
+    assert_eq!(tracked(&f, ":slot"), b"original\n");
+    assert_eq!(fs::read(f.repository.join("slot/a")).unwrap(), b"working file\n");
+}
+
+#[test]
 fn file_rows_protect_a_directory_replaced_by_a_file() {
     let f = Fixture::new();
     f.write("slot/a", "one\n");

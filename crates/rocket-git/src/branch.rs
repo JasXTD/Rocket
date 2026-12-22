@@ -36,10 +36,9 @@ impl Repository {
 
     /// Check out a remote-tracking branch as a new local branch: create `name` at the
     /// commit `upstream` (a `refs/remotes/` ref) points to, set `upstream` as its
-    /// upstream, then switch to it, all under one write gate. All or nothing: when Git
-    /// refuses the upstream (no remote's fetch refspec maps it, or two do) or the switch
-    /// (local changes in the way), or a step is stopped, the new branch is deleted again
-    /// and that step's failure is reported. An existing local branch is never replaced,
+    /// upstream, then switch to it, all under one write gate. If a later step fails,
+    /// clean up only an unchanged branch that is not checked out in any worktree.
+    /// An existing local branch is never replaced,
     /// and the switch keeps `switch_branch`'s protections.
     ///
     /// The steps stay separate on purpose: Git's own `switch -c <name> --track` updates
@@ -70,22 +69,20 @@ impl Repository {
         arguments.push(name.clone());
         match self.execute_branch_write(WriteOperation::CreateBranch, &arguments, cancel) {
             Ok(tracked) if tracked.write.result.is_ok() => {}
-            failed => return self.remove_created_branch(name, WriteOperation::CreateBranch, failed),
+            failed => return self.remove_created_branch(name, &start, WriteOperation::CreateBranch, failed),
         }
         match self.switch_branch_to(name.clone(), cancel) {
             Ok(switched) if switched.write.result.is_ok() => Ok(switched),
-            failed => self.remove_created_branch(name, WriteOperation::SwitchBranch, failed),
+            failed => self.remove_created_branch(name, &start, WriteOperation::SwitchBranch, failed),
         }
     }
 
-    /// [`Repository::check_out_remote_branch`] after a later step failed: delete the
-    /// branch it created (and the upstream it may have set), then report the failed
-    /// step with the state read after the removal. Git refuses to delete a branch that
-    /// is checked out, so a stopped switch that got as far as HEAD keeps it, and the
-    /// branch list then shows it. The caller holds the write gate.
+    /// The write gate doesn't cover other Git processes. Check worktree ownership
+    /// and have Git compare the original tip while holding the ref lock.
     fn remove_created_branch(
         &self,
         name: OsString,
+        start: &ObjectId,
         operation: WriteOperation,
         failed: Result<BranchWriteReport>,
     ) -> Result<BranchWriteReport> {
@@ -96,21 +93,48 @@ impl Repository {
             },
             Err(error) => error,
         };
-        let mut arguments = args(&["branch", "--delete", "--force", "--"]);
-        arguments.push(name);
-        // A fresh token: the Stop that ended the step must not also stop the removal.
-        let removed = self.execute_branch_write(
-            WriteOperation::DeleteBranch,
-            &arguments,
-            &CancellationToken::new(),
-        )?;
+        let fresh = CancellationToken::new();
+        let mut reference = OsString::from("refs/heads/");
+        reference.push(&name);
+        let matching = |b: &Branch| b.reference == reference.as_encoded_bytes();
+        let mut branches = self.branches(&fresh);
+        if let Ok(list) = &branches
+            && let Some(branch) = list.iter().find(|b| matching(b))
+            && branch.target == *start
+            && branch.symbolic_target.is_none()
+            && !branch.is_head
+            && branch.checked_out_at.is_none()
+        {
+            let tracked = branch.upstream.is_some();
+            let mut delete = args(&["update-ref", "--no-deref", "-d"]);
+            delete.extend([reference.clone(), start.as_str().into()]);
+            let removed = self.runner.write(self.cwd(), &delete, vec![], &fresh)?;
+            branches = self.branches(&fresh);
+            if removed.status.success()
+                && tracked
+                && branches.as_ref().is_ok_and(|list| !list.iter().any(matching))
+            {
+                // update-ref leaves config intact. Remove just the tracking keys,
+                // preserving any unrelated settings for this name.
+                for suffix in [".remote", ".merge"] {
+                    let mut key = OsString::from("branch.");
+                    key.push(&name);
+                    key.push(suffix);
+                    let mut unset = args(&["config", "--local", "--unset-all"]);
+                    unset.push(key);
+                    self.runner
+                        .write(self.cwd(), &unset, vec![], &fresh)?
+                        .success("remove branch upstream")?;
+                }
+            }
+        }
         Ok(BranchWriteReport {
             write: WriteReport {
                 operation,
                 result: Err(failure),
-                status: removed.write.status,
+                status: self.status(&fresh),
             },
-            branches: removed.branches,
+            branches,
         })
     }
 

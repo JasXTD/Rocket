@@ -99,6 +99,7 @@ pub fn saved_connections(store: &Value, package: &str) -> Vec<String> {
         .filter(|(_, c)| {
             c["enabled"] == true
                 || c.get("draft").is_some()
+                || c["settings"].as_object().is_some_and(|settings| !settings.is_empty())
                 || ["origin", "token", "credential"].iter().any(|k| c[*k].as_str().is_some_and(|s| !s.is_empty()))
         })
         .map(|(_, c)| c["name"].as_str().unwrap_or("Default").to_owned())

@@ -1,6 +1,6 @@
 //! Read-only PR metrics over an explicitly bounded, deduplicated list snapshot.
 //! Never infer a merge time from updated_at: comments can change it after merging.
-use super::*;
+use super::{checks::timestamp as date, *};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -294,55 +294,6 @@ impl ForgePullTrend {
     }
 }
 
-// Validate calendar and zone fields before the shared conversion. Malformed dates
-// are missing evidence, never zero-duration PRs or normalized into another day.
-fn date(s: &str) -> Option<u64> {
-    if !s.is_ascii() || s.len() < 20 {
-        return None;
-    }
-    let number = |r: std::ops::Range<usize>| s.get(r)?.parse::<u32>().ok();
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = match month {
-        2 => {
-            if leap {
-                29
-            } else {
-                28
-            }
-        }
-        4 | 6 | 9 | 11 => 30,
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        _ => return None,
-    };
-    if day == 0 || day > days {
-        return None;
-    }
-    let rest = s.get(19..)?;
-    let zone = if let Some(frac) = rest.strip_prefix('.') {
-        let n = frac.bytes().take_while(u8::is_ascii_digit).count();
-        if n == 0 {
-            return None;
-        }
-        &frac[n..]
-    } else {
-        rest
-    };
-    if !matches!(zone, "Z" | "z")
-        && (zone.len() != 6
-            || !matches!(zone.as_bytes()[0], b'+' | b'-')
-            || zone.as_bytes()[3] != b':'
-            || !zone[1..3]
-                .bytes()
-                .chain(zone[4..6].bytes())
-                .all(|b| b.is_ascii_digit())
-            || zone[1..3].parse::<u32>().ok()? > 23
-            || zone[4..6].parse::<u32>().ok()? > 59)
-    {
-        return None;
-    }
-    checks::timestamp(s)
-}
 pub(super) fn timing(provider: ForgeProvider, v: &Json) -> ForgePullTiming {
     let state = v.str("state").or_else(|| v.str("status")).unwrap_or("");
     let created_key = match provider {

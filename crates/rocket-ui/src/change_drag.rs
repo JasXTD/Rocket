@@ -119,7 +119,11 @@ impl Payload {
         if self.staged == target_staged || self.entries.is_empty() {
             return Err(tr("Drop onto the opposite group to stage or unstage files."));
         }
-        let current: HashMap<_, _> = status.entries.iter().map(|e| (&e.path, e)).collect();
+        // A staged deletion and an untracked replacement can share a path.
+        let current: HashMap<_, _> = status.entries.iter()
+            .filter(|e| belongs(e, self.staged))
+            .map(|e| (&e.path, e))
+            .collect();
         if self.refresh != tab.refresh_count
             || self.head != status.head
             || self.entries.iter().any(|entry| {
@@ -442,6 +446,29 @@ mod tests {
             }],
         );
         wait(ctx, app);
+    }
+
+    #[test]
+    fn drag_unstages_deletion_with_untracked_replacement_at_same_path() {
+        common::isolated(
+            "ROCKET_CHANGE_DRAG_CASE",
+            "change_drag::tests::drag_unstages_deletion_with_untracked_replacement_at_same_path",
+            || {
+                let f = common::Fixture::new();
+                f.write("file", "base\n");
+                f.commit("base");
+                f.run(&["rm", "--cached", "file"]);
+                f.write("file", "new work\n");
+                let ctx = Context::default();
+                let mut app = open(&ctx, &f);
+                changes(&ctx, &mut app);
+                assert!(enabled(&ctx, &mut app, &key("file", false)));
+                drag(&ctx, &mut app, &key("file", true), "change-drop-unstaged");
+                wait(&ctx, &mut app);
+                assert_eq!(f.run(&["show", ":file"]), b"base\n");
+                assert_eq!(std::fs::read(f.repository.join("file")).unwrap(), b"new work\n");
+            },
+        );
     }
 
     #[test]

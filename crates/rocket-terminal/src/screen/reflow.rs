@@ -79,7 +79,7 @@ impl Screen {
         }
         // Keep the cursor visible when an application has output below it.
         let top = output.len().saturating_sub(rows).min(cursor.1);
-        let keep = top.saturating_sub(1000);
+        let keep = if self.primary.is_some() { top } else { top.saturating_sub(1000) };
         self.scrollback = output[keep..top].iter().cloned().collect();
         self.history_wrapped = wraps[keep..top].iter().copied().collect();
         self.cells = output.into_iter().skip(top).take(rows).collect();

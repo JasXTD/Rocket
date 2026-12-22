@@ -14,14 +14,8 @@ if (Test-Path -LiteralPath $bundle) { throw "Release $version already exists; ch
 & (Join-Path $PSScriptRoot 'Build-Local.ps1') -Offline:$Offline
 $source = Join-Path $packageRoot 'target/release'
 $binaries = @('rocket.exe','rocket-mcp.exe','rocket-cli.exe','rocket-rebase-editor.exe','rocket-terminal-host.exe','rocket-lua-host.exe','rocket-ssh.exe')
-$documents = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'portable-documents.list'))
-$documents += @('tools/Verify-Release.ps1','runtime/conpty/1.25.260930003/README.md',
-    'runtime/git/README.md','tools/Git-Runtime.ps1','runtime/vc/README.md')
-# User-facing wiki pages ship with the app. Developer/test notes stay local,
-# matching their source-publication exclusions in .gitignore.
-$documents += @(Get-ChildItem -LiteralPath (Join-Path $packageRoot 'docs/wiki') -File -Filter '*.md' | ForEach-Object { 'docs/wiki/' + $_.Name })
-$documents += @(Get-ChildItem -LiteralPath (Join-Path $packageRoot 'docs/releases') -File -Filter '*.md' |
-    Where-Object Name -Match '^\d+\.\d+\.\d+\.md$' | ForEach-Object { 'docs/releases/' + $_.Name })
+$documents = @(& (Join-Path $PSScriptRoot 'Get-PortableDocuments.ps1'))
+$documents += @('tools/Verify-Release.ps1','tools/Git-Runtime.ps1')
 foreach ($name in $binaries) {
     if (-not (Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) { throw "Missing build output: $name" }
 }

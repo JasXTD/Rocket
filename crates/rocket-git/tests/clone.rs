@@ -120,6 +120,33 @@ fn task(f: &Fixture, destination: &Path) -> WriteTask<CloneReport> {
         .unwrap()
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_clone_allows_extra_path_length_for_the_staging_workspace() {
+    run_case("windows_clone_allows_extra_path_length_for_the_staging_workspace", || {
+        let f = Fixture::new();
+        global(&f, "core.longpaths", "false");
+        f.write("example.txt", "ok");
+        f.commit("base");
+        let parent = f.root.join("z".repeat(152usize.saturating_sub(f.root.as_os_str().len()).max(1)));
+        fs::create_dir(&parent).unwrap();
+        let destination = parent.join("rocket");
+        let report = clone_to(&f, &destination);
+        success(&report);
+        assert_eq!(fs::read(destination.join("example.txt")).unwrap(), b"ok");
+        let bare = parent.join("preview");
+        let report = f.git.clone_repository_with(
+            &CloneSource::Local(f.repository.clone()),
+            &bare,
+            &CloneOptions { bare: true, ..Default::default() },
+            None,
+            &CancellationToken::new(),
+        ).unwrap();
+        success(&report);
+        assert_eq!(f.run_at(&bare, &["rev-parse", "HEAD"]), f.run(&["rev-parse", "HEAD"]));
+    });
+}
+
 #[test]
 fn local_clone_is_independent_and_emits_progress() {
     run_case("local_clone_is_independent_and_emits_progress", || {

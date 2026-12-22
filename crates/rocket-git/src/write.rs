@@ -63,9 +63,10 @@ impl Repository {
         let mut replaced = HashSet::new();
         let mut command = if let Some(target) = restore {
             // A deleted parent exists only in HEAD. Unstaging a child alone
-            // does not touch that parent, but restoring the parent is recursive.
+            // does not touch that parent, but restoring the parent is recursive,
+            // even for intent-to-add children hidden by ordinary cached diffs.
             args(&[
-                "diff", "--cached", "--name-status", "-z", "--no-renames",
+                "diff", "--cached", "--ita-visible-in-index", "--name-status", "-z", "--no-renames",
                 "--no-color", "--no-relative", "--no-ext-diff", "--no-textconv",
                 "--ignore-submodules=none", target.as_str(),
             ])

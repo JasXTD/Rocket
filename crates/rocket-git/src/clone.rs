@@ -97,6 +97,10 @@ impl GitClient {
             let mut hooks_option = OsString::from("core.hooksPath=");
             hooks_option.push(git_path(&template));
             let mut arguments = vec![OsString::from("-c"), hooks_option];
+            // The temporary sibling and Git's pack filenames can exceed MAX_PATH
+            // even when the published checkout fits. Keep this override local to Git.
+            #[cfg(windows)]
+            arguments.extend(args(&["-c", "core.longpaths=true"]));
             arguments.extend(args(&[
                 "clone",
                 "--progress",
@@ -485,11 +489,19 @@ fn create_workspace(parent: &Path) -> Result<PathBuf> {
         .unwrap_or_default()
         .as_nanos();
     for _ in 0..16 {
-        let path = parent.join(format!(
-            ".rocket-clone-{}-{time:x}-{}",
-            std::process::id(),
-            NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed)
-        ));
+        let sequence = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        // Git for Windows can still apply MAX_PATH to pack files when longpaths
+        // is explicitly off. Bound the staging overhead. create_dir below is
+        // exclusive, so a collision always retries with a fresh name.
+        #[cfg(windows)]
+        let name = {
+            let nonce = (time as u32 ^ pid).wrapping_add(sequence as u32);
+            format!(".rocket-clone-{nonce:08x}")
+        };
+        #[cfg(not(windows))]
+        let name = format!(".rocket-clone-{pid}-{time:x}-{sequence}");
+        let path = parent.join(name);
         match fs::create_dir(&path) {
             Ok(()) => return Ok(path),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
