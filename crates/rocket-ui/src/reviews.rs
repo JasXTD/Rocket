@@ -77,6 +77,7 @@ impl Review {
     fn load(&mut self) {
         self.error = None;
         self.notice = None;
+        self.tab.patch_error = None;
         self.tab.image.clear();
         let backend = self.backend.clone();
         let repo = self.repository.clone();
@@ -95,9 +96,7 @@ impl Review {
         if let Some(t) = &self.read {
             t.cancel();
         }
-        if let Some(t) = &self.tab.diff {
-            t.cancel();
-        }
+        self.tab.cancel_diff();
         self.tab.file_history.stop();
         self.tab.image.stop();
         self.tab.diff_tools.cancel();
@@ -107,7 +106,6 @@ impl Review {
         self.cancel();
         self.closed = true;
         self.read = None;
-        self.tab.diff = None;
         self.tab.file_history = Default::default();
         self.tab.diff_tools.cancel();
         self.tab.image.clear();
@@ -160,7 +158,7 @@ impl Review {
                         let backend = self.backend.clone();
                         let repo = self.repository.clone();
                         let id = self.request.commit.clone();
-                        match ReadTask::spawn(move |cancel| {
+                        if let Err(e) = self.tab.start_diff(ctx, Some(id.clone()), move |cancel| {
                             backend.diff(
                                 &repo,
                                 &DiffOptions {
@@ -170,8 +168,7 @@ impl Review {
                                 &cancel,
                             )
                         }) {
-                            Ok(task) => self.tab.diff = Some(task),
-                            Err(e) => self.error = Some(user_error(&e)),
+                            self.error = Some(user_error(&e));
                         }
                     }
                 }
@@ -181,8 +178,7 @@ impl Review {
                 Err(e) => self.error = Some(user_error(&e)),
             }
         }
-        if let Some(result) = self.tab.diff.as_mut().and_then(ReadTask::try_finish) {
-            self.tab.diff = None;
+        if let Some(result) = self.tab.poll_diff() {
             match result {
                 Ok(mut p) => {
                     file_history::readable_headers(&mut p);
@@ -191,6 +187,7 @@ impl Review {
                 Err(Error::Cancelled) => {
                     self.notice = Some(mark("Diff cancelled. Retry to reload."))
                 }
+                Err(Error::TimedOut) => self.error = Some(tr("Timed out").into()),
                 Err(e) => self.error = Some(user_error(&e)),
             }
         }
@@ -396,7 +393,7 @@ impl Review {
                         false,
                         &mut self.widgets
                     ),
-                    Some(Intent::ReloadImage)
+                    Some(Intent::ReloadImage | Intent::RetryDiff)
                 ) {
                     self.load();
                 }

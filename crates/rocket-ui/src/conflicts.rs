@@ -473,7 +473,7 @@ impl Rocket {
             return;
         };
         tab.view = View::Conflict;
-        tab.diff = None;
+        tab.cancel_diff();
         let state = &mut tab.conflict;
         state.ai.reset();
         state.task = None;

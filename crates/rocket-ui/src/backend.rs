@@ -2333,25 +2333,43 @@ impl Backend {
         options: &DiffOptions,
         cancel: &CancellationToken,
     ) -> Result<crate::diff::Patch> {
+        self.tab_diff(repository, options, None, cancel)
+    }
+
+    pub(crate) fn tab_diff(
+        &self,
+        repository: &Repository,
+        options: &DiffOptions,
+        snapshot: Option<(u64, u64)>,
+        cancel: &CancellationToken,
+    ) -> Result<crate::diff::Patch> {
         self.log.request("diff", |log| {
+            cancel.check()?;
             let repository = repository.with_log(log.clone());
             if let DiffTarget::Commit { id } = &options.target {
-                // Independent fresh reads overlap; both workers settle before the
-                // result is published. No cached Git result or detached worker.
-                let (mut patch, files) = std::thread::scope(|scope| -> Result<_> {
-                    let metadata = std::thread::Builder::new()
-                        .name("rocket-diff-identities".into())
-                        .spawn_scoped(scope, || repository.file_comparisons(options, cancel))
-                        .map_err(|source| Error::Io { action: "start diff identity worker", source })?;
-                    let patch = repository.diff(options, cancel)
-                        .map(|diff| self.display_cache.parse(&diff.patch));
-                    let files = metadata.join().map_err(|_| Error::WorkerPanicked)?;
-                    Ok((patch?, files?))
-                })?;
+                let key = snapshot
+                    .filter(|_| !repository.is_preview() && options.paths.is_empty()
+                        && options.context_lines == DiffOptions::default().context_lines)
+                    .map(|(tab, refresh)| crate::diff::cache::CommitKey { tab, refresh, commit: id.clone() });
+                if let Some(patch) = key.as_ref().and_then(|key| self.display_cache.commit(key)) {
+                    cancel.check()?;
+                    return Ok(patch);
+                }
+                let (diff, files) = repository.commit_diff_with_files(options, cancel)?;
+                cancel.check()?;
+                let mut patch = if key.is_some() {
+                    crate::diff::Patch::parse_cancellable(&diff.patch, cancel)?
+                } else {
+                    self.display_cache.parse_cancellable(&diff.patch, cancel)?
+                };
+                cancel.check()?;
                 patch.bind_command_paths(id.clone(), &files);
-                patch.load_submodules_for_files(&repository, &files, cancel)?;
+                let has_gitlinks = patch.load_submodules_for_files(&repository, &files, cancel)?;
                 patch.bind_images(files.into_iter().filter(|f| rocket_git::image_path(f.path().as_bytes())).collect());
                 cancel.check()?;
+                if let Some(key) = key.filter(|_| !has_gitlinks) {
+                    self.display_cache.remember_commit(key, &patch);
+                }
                 return Ok(patch);
             }
             let mut patch = if options.paths.len() == 1
@@ -2362,7 +2380,7 @@ impl Backend {
                     matches!(options.target, DiffTarget::Staged),
                     cancel,
                 )?;
-                self.display_cache.parse(review.patch()).with_review(review)
+                self.display_cache.parse_cancellable(review.patch(), cancel)?.with_review(review)
             } else if options.paths.len() == 2
                 && matches!(options.target, DiffTarget::Staged | DiffTarget::Unstaged)
             {
@@ -2377,12 +2395,12 @@ impl Backend {
                     cancel,
                 )?;
                 if review.patch() == requested {
-                    self.display_cache.parse(review.patch()).with_review(review)
+                    self.display_cache.parse_cancellable(review.patch(), cancel)?.with_review(review)
                 } else {
-                    self.display_cache.parse(&requested)
+                    self.display_cache.parse_cancellable(&requested, cancel)?
                 }
             } else {
-                self.display_cache.parse(&repository.diff(options, cancel)?.patch)
+                self.display_cache.parse_cancellable(&repository.diff(options, cancel)?.patch, cancel)?
             };
             if patch
                 .files

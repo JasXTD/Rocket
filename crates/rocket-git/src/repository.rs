@@ -826,6 +826,22 @@ impl Repository {
     }
 
     fn diff_with_objects(&self, options: &DiffOptions, cancel: &CancellationToken, recorded: bool) -> Result<Diff> {
+        let arguments = self.prepared_diff_arguments(options, recorded, cancel)?;
+        let patch = if recorded {
+            self.read_recorded_objects("diff", &arguments, cancel)?
+        } else {
+            self.read_diff("diff", &arguments, cancel)?
+        };
+        cancel.check()?;
+        Ok(Diff { patch })
+    }
+
+    pub(crate) fn prepared_diff_arguments(
+        &self,
+        options: &DiffOptions,
+        recorded: bool,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<OsString>> {
         let arguments = self.diff_arguments_for(options, recorded, cancel)?;
         if self.is_preview() {
             // The revisions are already resolved: the two IDs before "--" for Between.
@@ -843,13 +859,7 @@ impl Repository {
                 _ => {}
             }
         }
-        let patch = if recorded {
-            self.read_recorded_objects("diff", &arguments, cancel)?
-        } else {
-            self.read_diff("diff", &arguments, cancel)?
-        };
-        cancel.check()?;
-        Ok(Diff { patch })
+        Ok(arguments)
     }
 
     pub(crate) fn diff_arguments(

@@ -10,6 +10,92 @@ fn options(target: DiffTarget) -> DiffOptions {
     }
 }
 
+fn check_commit(repo: &Repository, options: &DiffOptions, cancel: &CancellationToken) -> Vec<ImageComparison> {
+    let (diff, files) = repo.commit_diff_with_files(options, cancel).unwrap();
+    assert_eq!(diff.patch, repo.diff(options, cancel).unwrap().patch);
+    let expected = repo.file_comparisons(options, cancel).unwrap();
+    assert!(files.iter().map(|f| f.path()).eq(expected.iter().map(|f| f.path())));
+    files
+}
+
+#[test]
+fn combined_commit_read_preserves_root_rename_paths_and_empty_patches() {
+    isolated(
+        "ROCKET_IMAGE_TEST",
+        "combined_commit_read_preserves_root_rename_paths_and_empty_patches",
+        || {
+            for format in ["sha1", "sha256"] {
+                let f = Fixture::with_format(format);
+                f.write(NAME, b"old\0image");
+                f.write("hello.txt", "first\n");
+                f.commit("root");
+                let repo = f.repo();
+                let cancel = CancellationToken::new();
+                let head = || options(DiffTarget::Commit {
+                    id: repo.resolve_commit("HEAD", &cancel).unwrap(),
+                });
+                let files = check_commit(&repo, &head(), &cancel);
+                assert_eq!(files.len(), 2);
+                let image = files.iter().find(|file| file.path().as_bytes() == NAME.as_bytes()).unwrap();
+                let versions = repo.image_versions(image, &cancel).unwrap();
+                assert!(versions.before.is_none());
+                assert_eq!(versions.after.as_deref(), Some(b"old\0image".as_slice()));
+                f.run(&["mv", "--", NAME, "assets/renamed [a].png"]);
+                f.write("hello.txt", "second\n");
+                f.commit("rename");
+                let mut renamed = head();
+                let files = check_commit(&repo, &renamed, &cancel);
+                assert_eq!(files.len(), 2);
+                let versions = repo.image_versions(&files[0], &cancel).unwrap();
+                assert_eq!(versions.before, versions.after);
+                assert!(versions.after.is_some());
+                renamed.paths = vec![RepoPath::new("hello.txt").unwrap()];
+                assert_eq!(check_commit(&repo, &renamed, &cancel).len(), 1);
+                f.run(&["commit", "--allow-empty", "-m", "empty"]);
+                assert!(check_commit(&repo, &head(), &cancel).is_empty());
+                cancel.cancel();
+                assert!(matches!(repo.commit_diff_with_files(&renamed, &cancel), Err(Error::Cancelled)));
+            }
+        },
+    );
+}
+
+#[test]
+fn combined_commit_read_respects_individual_limits_and_recorded_objects() {
+    isolated(
+        "ROCKET_IMAGE_TEST",
+        "combined_commit_read_respects_individual_limits_and_recorded_objects",
+        || {
+            let f = Fixture::new();
+            f.write("original.txt", "original line\n".repeat(1024));
+            f.commit("original");
+            let repo = f.repo();
+            let cancel = CancellationToken::new();
+            let id = repo.resolve_commit("HEAD", &cancel).unwrap();
+            let original = options(DiffTarget::Commit { id: id.clone() });
+            let expected = repo.diff(&original, &cancel).unwrap().patch;
+            let limited = |stdout_bytes| {
+                GitClient::new(f.git.executable(), CommandLimits { stdout_bytes, ..Default::default() })
+                    .unwrap().open(&f.repository, &cancel).unwrap()
+            };
+            let (diff, files) = limited(expected.len()).commit_diff_with_files(&original, &cancel).unwrap();
+            assert_eq!(diff.patch, expected);
+            assert_eq!(files.len(), 1);
+            assert!(matches!(
+                limited(expected.len() - 1).commit_diff_with_files(&original, &cancel),
+                Err(Error::OutputLimit { stream: "stdout", .. })
+            ));
+            f.write("other.txt", "different\n");
+            f.commit("replacement");
+            f.run(&["replace", id.as_str(), "HEAD"]);
+            let (diff, files) = repo.commit_diff_with_files(&original, &cancel).unwrap();
+            assert_eq!(diff.patch, expected);
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0].path().as_bytes(), b"original.txt");
+        },
+    );
+}
+
 #[test]
 fn image_versions_are_literal_pinned_read_only_and_rename_aware() {
     isolated(
@@ -187,7 +273,14 @@ fn merge_and_between_images_use_the_requested_parents() {
                     target: merged.as_str().into(),
                 },
             ] {
-                let entries = repo.image_comparisons(&options(target), &cancel).unwrap();
+                let options = options(target);
+                let entries = repo.image_comparisons(&options, &cancel).unwrap();
+                if matches!(options.target, DiffTarget::Commit { .. }) {
+                    let combined = check_commit(&repo, &options, &cancel);
+                    let merged = repo.image_versions(&combined[0], &cancel).unwrap();
+                    assert_eq!(merged.before.as_deref(), Some(b"base\0image".as_slice()));
+                    assert_eq!(merged.after.as_deref(), Some(b"feature\0image".as_slice()));
+                }
                 assert_eq!(entries.len(), 1);
                 let versions = repo.image_versions(&entries[0], &cancel).unwrap();
                 assert_eq!(versions.before.as_deref(), Some(b"base\0image".as_slice()));

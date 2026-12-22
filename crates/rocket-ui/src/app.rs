@@ -119,6 +119,8 @@ pub struct Tab {
     pub refresh: Option<ReadTask<Refresh>>,
     pub more: Option<ReadTask<HistoryPage>>,
     pub diff: Option<ReadTask<Patch>>,
+    diff_deadline: Option<Instant>,
+    pending_commit: Option<ObjectId>,
     pub background_refresh: bool,
     pub refresh_pending: Option<Instant>,
     last_change: Instant,
@@ -198,6 +200,8 @@ impl Tab {
             refresh: None,
             more: None,
             diff: None,
+            diff_deadline: None,
+            pending_commit: None,
             background_refresh: false,
             refresh_pending: None,
             last_change: Instant::now(),
@@ -218,6 +222,41 @@ impl Tab {
     pub fn loading(&self) -> bool {
         self.refresh.is_some() && !self.background_refresh
     }
+
+    pub(crate) fn start_diff(
+        &mut self,
+        ctx: &Context,
+        commit: Option<ObjectId>,
+        read: impl FnOnce(CancellationToken) -> rocket_git::Result<Patch> + Send + 'static,
+    ) -> rocket_git::Result<()> {
+        // The per-process timeout starts after spawn. Bound the entire wait,
+        // including config, process startup, parsing and submodule reads.
+        let deadline = Instant::now() + Duration::from_secs(15);
+        self.diff = Some(crate::read_task::spawn(ctx, read)?);
+        self.pending_commit = commit;
+        self.diff_deadline = Some(deadline);
+        ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
+        Ok(())
+    }
+
+    pub(crate) fn poll_diff(&mut self) -> Option<rocket_git::Result<Patch>> {
+        let task = self.diff.as_mut()?;
+        let result = task.try_finish().or_else(|| {
+            self.diff_deadline.filter(|deadline| Instant::now() >= *deadline)
+                .map(|_| Err(Error::TimedOut))
+        })?;
+        // Dropping the receiver cancels the worker without joining it on the
+        // UI thread. A late result cannot replace a retry's patch.
+        self.cancel_diff();
+        Some(result)
+    }
+
+    pub(crate) fn cancel_diff(&mut self) {
+        self.diff = None;
+        self.pending_commit = None;
+        self.diff_deadline = None;
+    }
+
     pub fn worktree(&self) -> bool {
         self.snapshot
             .as_ref()
@@ -478,6 +517,7 @@ pub enum Intent {
     /// Reopen the most recently closed repository (Ctrl+Shift+T).
     ReopenTab,
     Refresh,
+    RetryDiff,
     ReloadImage,
     More,
     History(Option<String>),
@@ -1338,7 +1378,7 @@ impl Rocket {
         if !background {
             tab.search_state.stop();
             tab.more = None;
-            tab.diff = None; // Dropped readers cancel; old results have no receiver in this tab.
+            tab.cancel_diff();
             tab.patch = None;
         }
         tab.background_refresh = background;
@@ -1390,32 +1430,50 @@ impl Rocket {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
+        let commit = match &target {
+            DiffTarget::Commit { id } if paths.is_empty() => Some(id.clone()),
+            _ => None,
+        };
+        let requested = if tab.diff.is_some() {
+            tab.pending_commit.as_ref()
+        } else {
+            tab.patch.as_ref().and_then(|p| p.command_commit.as_ref())
+        };
+        if commit.is_some() && commit.as_ref() == requested && tab.patch_error.is_none() {
+            return;
+        }
         if !matches!(&target, DiffTarget::Commit { id } if tab.image_reload.as_ref().is_some_and(|(commit, _)| commit == id))
         {
             tab.image_reload = None;
         }
-        tab.diff = None;
+        tab.cancel_diff();
         tab.image.clear();
         tab.diff_tools.cancel();
         tab.patch = None;
         tab.patch_error = None;
         tab.patch_file = 0;
-        let Some(repository) = tab.snapshot.as_ref().map(|s| s.repository.clone()) else {
+        let Some(snapshot) = tab.snapshot.as_ref() else {
             return;
         };
-        match crate::read_task::spawn(&self.context, move |cancel| {
-            backend.diff(
+        let repository = snapshot.repository.clone();
+        let scope = (commit.is_some()
+            && tab.refresh.is_none()
+            && tab.refresh_pending.is_none()
+            && (!self.auto_refresh || snapshot.refresh_base().is_some()))
+            .then_some((tab.id, tab.refresh_count));
+        if let Err(error) = tab.start_diff(&self.context, commit, move |cancel| {
+            backend.tab_diff(
                 &repository,
                 &DiffOptions {
                     target,
                     paths,
                     ..Default::default()
                 },
+                scope,
                 &cancel,
             )
         }) {
-            Ok(task) => tab.diff = Some(task),
-            Err(error) => tab.patch_error = Some(user_error(&error)),
+            tab.patch_error = Some(user_error(&error));
         }
     }
 
@@ -1428,7 +1486,7 @@ impl Rocket {
         if matches!(tab.view, View::Compare | View::BranchReview) {
             return;
         }
-        tab.diff = None;
+        tab.cancel_diff();
         tab.image.clear();
         tab.diff_tools.cancel();
         tab.patch = None;
@@ -1451,13 +1509,12 @@ impl Rocket {
                     let path = path.clone();
                     let side = tab.conflict_side;
                     let repository = tab.snapshot.as_ref().unwrap().repository.clone();
-                    if let Some(backend) = self.backend.clone() {
-                        match crate::read_task::spawn(&self.context, move |cancel| {
+                    if let Some(backend) = self.backend.clone()
+                        && let Err(error) = tab.start_diff(&self.context, None, move |cancel| {
                             backend.conflict_preview(&repository, &path, side, &cancel)
-                        }) {
-                            Ok(task) => tab.diff = Some(task),
-                            Err(error) => tab.patch_error = Some(user_error(&error)),
-                        }
+                        })
+                    {
+                        tab.patch_error = Some(user_error(&error));
                     }
                     return;
                 }
@@ -1474,13 +1531,12 @@ impl Rocket {
                 {
                     let path = path.clone();
                     let repository = tab.snapshot.as_ref().unwrap().repository.clone();
-                    if let Some(backend) = self.backend.clone() {
-                        match crate::read_task::spawn(&self.context, move |cancel| {
+                    if let Some(backend) = self.backend.clone()
+                        && let Err(error) = tab.start_diff(&self.context, None, move |cancel| {
                             backend.preview(&repository, &path, &cancel)
-                        }) {
-                            Ok(task) => tab.diff = Some(task),
-                            Err(error) => tab.patch_error = Some(user_error(&error)),
-                        }
+                        })
+                    {
+                        tab.patch_error = Some(user_error(&error));
                     }
                     return;
                 }
@@ -1531,7 +1587,7 @@ impl Rocket {
         tab.refresh = None;
         tab.refresh_pending = None;
         tab.more = None;
-        tab.diff = None;
+        tab.cancel_diff();
         let path = tab.path.clone();
         let label = action.label().to_owned();
         // Another operation ends the one-action Undo offer. A failed Undo can
@@ -1969,6 +2025,11 @@ impl Rocket {
                     self.refresh(tab.id);
                 }
             }
+            Intent::RetryDiff => {
+                if let Some(tab) = self.tab() {
+                    self.current_diff(tab.id);
+                }
+            }
             Intent::ReloadImage => {
                 if self.tab().is_some_and(|t| t.view == View::Compare) {
                     self.compare_intent(crate::compare::CompareIntent::Retry);
@@ -2057,6 +2118,11 @@ impl Rocket {
             }
             Intent::SelectChange(entry, staged) => {
                 if let Some(tab) = self.tabs.get_mut(self.active) {
+                    if tab.view == View::Changes && tab.diff.is_some() && tab.conflict_side == 0
+                        && tab.selected_change.as_ref().is_some_and(|(path, side)| path == &entry.path && *side == staged)
+                    {
+                        return;
+                    }
                     tab.view = View::Changes;
                     tab.selected_change = Some((entry.path.clone(), staged));
                     tab.conflict_side = 0;
@@ -2099,7 +2165,7 @@ impl Rocket {
             Intent::Search => {
                 if let Some(tab) = self.tabs.get_mut(self.active) {
                     tab.restart_search();
-                    tab.diff = None;
+                    tab.cancel_diff();
                     tab.patch = None;
                     tab.selected_commit = None;
                     tab.selected_commits.clear();
@@ -2835,8 +2901,7 @@ impl Rocket {
                     Err(error) => tab.error = Some(user_error(&error)),
                 }
             }
-            if let Some(result) = tab.diff.as_mut().and_then(ReadTask::try_finish) {
-                tab.diff = None;
+            if let Some(result) = tab.poll_diff() {
                 let image_reload = tab.image_reload.take();
                 match result {
                     Ok(patch) => {
@@ -2853,6 +2918,7 @@ impl Rocket {
                         }
                         tab.patch = Some(patch);
                     }
+                    Err(Error::TimedOut) => tab.patch_error = Some(tr("Timed out").into()),
                     Err(error) => tab.patch_error = Some(user_error(&error)),
                 }
             }
@@ -3508,6 +3574,56 @@ mod tests {
         sync::atomic::{AtomicBool, Ordering},
         thread,
     };
+
+    #[test]
+    fn a_stalled_diff_can_be_cancelled_and_retried_without_a_late_result() {
+        use crate::batch::flow_tests::{click, enabled, open, wait};
+        common::isolated(
+            "ROCKET_DIFF_TIMEOUT_CASE",
+            "app::tests::a_stalled_diff_can_be_cancelled_and_retried_without_a_late_result",
+            || {
+                let f = common::Fixture::new();
+                f.write("file", "original\n");
+                f.commit("first");
+                f.write("file", "newer\n");
+                f.commit("second");
+                let ctx = Context::default();
+                let mut app = open(&ctx, &f);
+                app.show_details = true;
+                let tab = &mut app.tabs[0];
+                let id = tab.commits()[1].id.clone();
+                tab.view = View::Commits;
+                tab.selected_commit = Some(id.clone());
+                tab.patch = None;
+                let (started, ready) = mpsc::channel();
+                let (release, gate) = mpsc::channel();
+                tab.start_diff(&ctx, Some(id.clone()), move |token| {
+                    started.send(token).unwrap();
+                    gate.recv_timeout(Duration::from_secs(60)).unwrap();
+                    Ok(Patch::parse(b"stale"))
+                }).unwrap();
+                let token = ready.recv_timeout(Duration::from_secs(10)).unwrap();
+                let deadline = tab.diff_deadline.unwrap();
+                app.dispatch(Intent::SelectCommit(id.clone()));
+                assert!(!token.is_cancelled());
+                assert_eq!(app.tabs[0].diff_deadline, Some(deadline));
+                // Expire just this request, keeping the worker blocked as in a slow OS spawn.
+                app.tabs[0].diff_deadline = Some(Instant::now());
+                app.poll(&ctx);
+                assert!(token.is_cancelled());
+                assert!(app.tabs[0].diff.is_none());
+                assert_eq!(app.tabs[0].patch_error.as_deref(), Some(tr("Timed out")));
+                assert!(enabled(&ctx, &mut app, "diff-retry"));
+                click(&ctx, &mut app, "diff-retry");
+                release.send(()).unwrap();
+                wait(&ctx, &mut app);
+                let patch = app.tabs[0].patch.as_ref().unwrap();
+                assert_eq!(patch.command_commit.as_ref(), Some(&id));
+                assert!(patch.files[0].lines.iter().any(|line| line.text == "+original"));
+                assert!(app.tabs[0].patch_error.is_none());
+            },
+        );
+    }
 
     #[test]
     fn keep_steps_follow_clone_events_in_every_language() {

@@ -44,7 +44,7 @@ pub(crate) fn patch_view(
             });
         }
         if stop {
-            tab.diff = None;
+            tab.cancel_diff();
             tab.patch_error = Some(tr("Diff loading cancelled. Refresh or select a file to retry.").into());
         }
         return None;
@@ -54,11 +54,14 @@ pub(crate) fn patch_view(
         if let Some(retry) = crate::preview_tab::not_downloaded(ui, downloads.as_ref(), "diff-retry", widgets) {
             return retry.then_some(Intent::Refresh);
         }
-        placeholder.show(ui, |ui| ui.colored_label(MUTED(), error));
-        return None;
+        return placeholder.show(ui, |ui| {
+            ui.colored_label(MUTED(), error);
+            let retry = ui.button(tr("Retry"));
+            widgets.insert("diff-retry".into(), (&retry).into());
+            retry.clicked().then_some(Intent::RetryDiff)
+        }).inner;
     }
-    // While the repository is read, the selected diff loads right after it: one loading
-    // state for both, not "select a file" in between.
+    // A repository refresh precedes the diff worker and has its own lifecycle.
     let selected = match tab.view {
         crate::app::View::Changes => tab.selected_change.is_some(),
         _ => tab.selected_commit.is_some(),
@@ -66,7 +69,7 @@ pub(crate) fn patch_view(
     let waiting = tab.loading() && selected;
     let Some(patch) = &mut tab.patch else {
         if waiting {
-            crate::pages::loading(ui, tr("Loading diff…"));
+            crate::pages::loading(ui, tr("Reading the repository"));
         } else {
             placeholder.show(ui, |ui| ui.colored_label(MUTED(), tr("Select a file to view its diff.")));
         }

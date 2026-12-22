@@ -70,6 +70,7 @@ Operations that change a repository open a review first. The dialog shows what w
 
 ### Diff overview
 
+- If a selected diff is still loading after 15 seconds, Rocket stops waiting and offers Retry. You can also click Stop and retry the selection. Returning to a recent text commit can reuse its diff until the repository refreshes. Press F5 to read it again.
 - Long text diffs have a narrow overview at the right: green for added rows, red for removed rows, and a blue outline for the current viewport. It describes the loaded diff, not omitted context or content beyond a preview limit. Unified and side-by-side views use their own row positions.
 - Click or drag the overview to scroll. With it focused, use arrows, Page Up/Down, Home or End. It never selects lines for staging or changes files. It hides when the diff fits; image and binary previews keep their existing controls.
 - A diff's header follows the pane's width, not its height: one row from about 760 px, two rows below that. Find (Ctrl+F) shows its match count, ↑ ↓ (F3 and Shift+F3) and × inside the box. Under 440 px Side by side reads Split and Words moves into the ··· menu.

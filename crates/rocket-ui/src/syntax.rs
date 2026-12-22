@@ -910,6 +910,10 @@ fn quote(lang: Language, rest: &str) -> Option<(usize, Mode)> {
 }
 
 pub fn prepare(file: &mut FilePatch) {
+    prepare_for_read(file, None);
+}
+
+pub(crate) fn prepare_for_read(file: &mut FilePatch, cancel: Option<&rocket_git::CancellationToken>) {
     file.syntax_limited = false;
     file.syntax_spans = 0;
     let Some(language) = Language::detect(&file.label) else {
@@ -919,6 +923,9 @@ pub fn prepare(file: &mut FilePatch) {
     let (mut old, mut new) = (Lexer::new(language), Lexer::new(language));
     let (mut bytes, mut spans) = (0, 0);
     for line in Arc::make_mut(&mut file.lines) {
+        if cancel.is_some_and(|token| token.is_cancelled()) {
+            return;
+        }
         line.syntax.clear();
         if line.kind == Kind::Hunk {
             old = Lexer::new(language);

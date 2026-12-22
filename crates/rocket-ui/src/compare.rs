@@ -119,7 +119,7 @@ impl State {
 }
 
 fn clear_patch(tab: &mut Tab) {
-    tab.diff = None;
+    tab.cancel_diff();
     tab.image.clear();
     tab.image_reload = None;
     tab.diff_tools.cancel();

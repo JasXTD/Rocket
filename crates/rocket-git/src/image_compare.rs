@@ -35,8 +35,12 @@ impl ImageComparison {
     pub fn bind_comparison(&mut self, comparison: std::sync::Arc<Comparison>) {
         self.comparison_guard = Some(comparison);
     }
+    /// True when either side records a submodule (Git mode 160000).
+    pub fn is_gitlink(&self) -> bool {
+        matches!(self.before, Source::Gitlink(_)) || matches!(self.after, Source::Gitlink(_))
+    }
     pub(crate) fn gitlinks(&self) -> Option<(Option<ObjectId>, Option<ObjectId>)> {
-        if !matches!(self.before, Source::Gitlink(_)) && !matches!(self.after, Source::Gitlink(_)) { return None; }
+        if !self.is_gitlink() { return None; }
         let id = |source: &Source| if let Source::Gitlink(id) = source { Some(id.clone()) } else { None };
         Some((id(&self.before), id(&self.after)))
     }
@@ -66,6 +70,43 @@ pub fn image_path(path: &[u8]) -> bool {
 }
 
 impl Repository {
+    /// Read a pinned commit's patch and file identities from one Git process.
+    /// Both halves use the recorded objects, including the blobs for external tools.
+    pub fn commit_diff_with_files(
+        &self,
+        options: &DiffOptions,
+        cancel: &CancellationToken,
+    ) -> Result<(Diff, Vec<ImageComparison>)> {
+        if !matches!(options.target, DiffTarget::Commit { .. }) {
+            return Err(Error::InvalidInput("Select a commit for this diff.".into()));
+        }
+        let mut arguments = self.prepared_diff_arguments(options, true, cancel)?;
+        let raw = ["--raw", "-z", "--no-abbrev"];
+        arguments.splice(1..1, args(&raw));
+        let mut bytes = match self.read_recorded_objects("diff", &arguments, cancel) {
+            // Each part used to have its own limit. Preserve that boundary for
+            // large commits without increasing any single command's allowance.
+            Err(Error::OutputLimit { stream: "stdout", .. }) => {
+                arguments.drain(1..1 + raw.len());
+                let patch = self.read_recorded_objects("diff", &arguments, cancel)?;
+                return Ok((Diff { patch }, self.file_comparisons(options, cancel)?));
+            }
+            result => result?,
+        };
+        cancel.check()?;
+        if bytes.is_empty() {
+            return Ok((Diff { patch: bytes }, Vec::new()));
+        }
+        // With -z each raw path ends in NUL. A further NUL separates the
+        // list from the patch. Neither a newline nor a label delimits a path.
+        let end = bytes.windows(2).position(|p| p == b"\0\0").ok_or_else(invalid)?;
+        let files = parse_images(
+            self.info().git_dir.clone(), &bytes[..=end], false, "First parent", "Commit", cancel,
+        )?;
+        bytes.drain(..end + 2);
+        Ok((Diff { patch: bytes }, files))
+    }
+
     /// Discover exact before/after object identities without reading image bodies.
     pub fn image_comparisons(
         &self,

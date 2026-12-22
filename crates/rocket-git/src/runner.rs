@@ -1119,6 +1119,8 @@ fn run_process_tracked(
         timings.verify = Some(phase.elapsed());
         verified?;
     }
+    // Setup and runtime verification can outlast a superseded request.
+    cancel.check()?;
     let phase = Instant::now();
     let child = command.spawn();
     timings.spawn = Some(phase.elapsed());
@@ -1141,6 +1143,14 @@ fn run_process_tracked(
             return Err(Error::io("own Git process tree", error));
         }
     };
+    // The OS can block in spawn. If the selection changed meanwhile, reap
+    // the contained child now, before starting any of the pipe workers.
+    if cancel.is_cancelled() {
+        tree.terminate().map_err(|e| Error::io("terminate Git process tree", e))?;
+        child.wait().map_err(|e| Error::io("reap Git", e))?;
+        timings.cancel_to_stop = cancel.elapsed_since_request();
+        return Err(Error::Cancelled);
+    }
     let stdout = child.stdout.take().expect("stdout was piped");
     let stderr = child.stderr.take().expect("stderr was piped");
     let stdin = child.stdin.take().expect("stdin was piped");

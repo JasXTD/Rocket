@@ -32,6 +32,9 @@ fn diff_selection_reuses_repository_setup_but_reads_fresh_content() {
             let f = Fixture::new();
             f.write("private [literal].rs", "base\n");
             f.commit("base");
+            // Startup loads HEAD. Select its uncached parent in the measured part.
+            f.write("other.txt", "tip\n");
+            f.commit("tip");
             f.write("private [literal].rs", "staged\n");
             f.run(&["--literal-pathspecs", "add", "--", "private [literal].rs"]);
             f.write("private [literal].rs", "first edit\n");
@@ -53,7 +56,7 @@ fn diff_selection_reuses_repository_setup_but_reads_fresh_content() {
                 assert!(Instant::now() < deadline, "composer startup timeout");
                 thread::sleep(Duration::from_millis(10));
             }
-            let commit = app.tab().unwrap().commits()[0].id.clone();
+            let commit = app.tab().unwrap().commits()[1].id.clone();
             let entry = app
                 .tab()
                 .unwrap()
@@ -94,12 +97,11 @@ fn diff_selection_reuses_repository_setup_but_reads_fresh_content() {
             );
             let after = std::fs::read_to_string(logs.join("rocket.jsonl")).unwrap();
             let diff_log = after.strip_prefix(&before).unwrap();
-            // Each diff checks filter config and indexed gitlinks. The commit
-            // patch and exact file identities use separate show reads, each
-            // checking filters. No selection should rediscover the repository.
+            // Working reads check filters and indexed gitlinks. A commit's
+            // patch and raw identities share one guarded show.
             assert_eq!(snapshot::commands(snapshot::records(diff_log).iter()), [
-                "config", "config", "config", "config", "config",
-                "diff", "diff", "diff", "ls-files", "ls-files", "ls-files", "show", "show",
+                "config", "config", "config", "config",
+                "diff", "diff", "diff", "ls-files", "ls-files", "ls-files", "show",
             ]);
             assert!(!diff_log.contains("verify_git"));
             assert!(!diff_log.contains("repository_discovery"));
@@ -108,6 +110,58 @@ fn diff_selection_reuses_repository_setup_but_reads_fresh_content() {
             assert!(!diff_log.contains("private [literal]"));
             assert!(!diff_log.contains("second edit"));
             assert_eq!(app.backend.as_ref().unwrap().log.health().dropped_events, 0);
+        },
+    );
+}
+
+#[test]
+fn history_reuses_only_the_current_snapshot_and_keeps_repeated_clicks() {
+    common::isolated(
+        "ROCKET_UI_TEST_CASE",
+        "history_reuses_only_the_current_snapshot_and_keeps_repeated_clicks",
+        || {
+            let f = Fixture::new();
+            // Literal source text resembling a submodule must not defeat reuse.
+            for version in ["one", "two\nSubproject commit example", "three"] {
+                f.write("hello.txt", version);
+                f.commit(version.lines().next().unwrap());
+            }
+            let ctx = eframe::egui::Context::default();
+            let logs = f.root.join("logs");
+            let mut app = Rocket::with_log_directory(&ctx, vec![f.repository.clone()], logs.clone());
+            wait(&mut app, &ctx);
+            app.auto_refresh = false;
+            app.poll(&ctx);
+            let ids: Vec<_> = app.tabs[0].commits().iter().map(|c| c.id.clone()).collect();
+            let reads = || {
+                let text = std::fs::read_to_string(logs.join("rocket.jsonl")).unwrap();
+                snapshot::records(&text).iter().filter(|e| e["event"] == "git_start" && e["operation"] == "show").count()
+            };
+            let before = reads();
+            for _ in 0..5 {
+                app.dispatch(Intent::SelectCommit(ids[1].clone()));
+            }
+            wait(&mut app, &ctx);
+            assert_eq!(reads(), before + 1);
+            let file = &app.tabs[0].patch.as_ref().unwrap().files[0];
+            let first_id = file.id;
+            let first_lines = file.lines.clone();
+            assert!(first_lines.iter().any(|line| line.text == "+two"));
+            app.dispatch(Intent::SelectCommit(ids[1].clone()));
+            assert!(!app.busy());
+            assert_eq!(app.tabs[0].patch.as_ref().unwrap().files[0].id, first_id);
+            app.dispatch(Intent::SelectCommit(ids[2].clone()));
+            wait(&mut app, &ctx);
+            app.dispatch(Intent::SelectCommit(ids[1].clone()));
+            wait(&mut app, &ctx);
+            let file = &app.tabs[0].patch.as_ref().unwrap().files[0];
+            assert_eq!(reads(), before + 2, "revisit should not run Git");
+            assert_ne!(file.id, first_id);
+            assert!(std::sync::Arc::ptr_eq(&first_lines, &file.lines));
+            assert_eq!(file.command_path.as_ref().unwrap().as_bytes(), b"hello.txt");
+            app.dispatch(Intent::Refresh);
+            wait(&mut app, &ctx);
+            assert_eq!(reads(), before + 3, "refresh must re-read even the same commit");
         },
     );
 }

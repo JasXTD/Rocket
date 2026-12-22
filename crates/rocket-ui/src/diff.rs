@@ -67,9 +67,19 @@ impl Patch {
     pub(crate) fn needs_submodules(&self) -> bool {
         self.files.iter().any(|f| f.lines.iter().any(|l| l.text.contains("Subproject commit ")))
     }
-    pub(crate) fn load_submodules_for_files(&mut self, repo: &rocket_git::Repository, files: &[rocket_git::ImageComparison], cancel: &rocket_git::CancellationToken) -> rocket_git::Result<()> {
-        if self.needs_submodules() { self.bind_submodules(repo.submodule_diffs_for_files(files, cancel)?); }
-        Ok(())
+    /// Git modes, unlike text in a source file, identify real submodule changes.
+    /// Report them even when ambiguous display labels prevent attaching a summary.
+    pub(crate) fn load_submodules_for_files(
+        &mut self,
+        repo: &rocket_git::Repository,
+        files: &[rocket_git::ImageComparison],
+        cancel: &rocket_git::CancellationToken,
+    ) -> rocket_git::Result<bool> {
+        let has_gitlinks = files.iter().any(rocket_git::ImageComparison::is_gitlink);
+        if has_gitlinks {
+            self.bind_submodules(repo.submodule_diffs_for_files(files, cancel)?);
+        }
+        Ok(has_gitlinks)
     }
     fn bind_submodules(&mut self, summaries: Vec<rocket_git::SubmoduleDiff>) {
         let mut seen = std::collections::HashSet::new();
@@ -109,14 +119,32 @@ impl Patch {
             image: Some(image),
             ..Default::default()
         });
-        patch.layout();
+        patch.layout(None);
         patch
     }
     pub fn parse(bytes: &[u8]) -> Self {
+        Self::parse_inner(bytes, None)
+    }
+
+    pub(crate) fn parse_cancellable(
+        bytes: &[u8],
+        cancel: &rocket_git::CancellationToken,
+    ) -> rocket_git::Result<Self> {
+        cancel.check()?;
+        let patch = Self::parse_inner(bytes, Some(cancel));
+        // Never publish or cache an interrupted parse or syntax pass.
+        cancel.check()?;
+        Ok(patch)
+    }
+
+    fn parse_inner(bytes: &[u8], cancel: Option<&rocket_git::CancellationToken>) -> Self {
         let mut result = Self::default();
         let (mut old, mut new) = (0_u64, 0_u64);
         let mut in_hunk = false;
         for (index, raw) in bytes.split(|b| *b == b'\n').enumerate() {
+            if cancel.is_some_and(|token| token.is_cancelled()) {
+                return result;
+            }
             if index >= 50_000 {
                 result.limited = true;
                 break;
@@ -207,7 +235,7 @@ impl Patch {
             }
             Arc::make_mut(&mut file.lines).push(line);
         }
-        result.layout();
+        result.layout(cancel);
         result
     }
 
@@ -268,7 +296,7 @@ impl Patch {
             file.added = file.lines.len();
         }
         patch.files.push(file);
-        patch.layout();
+        patch.layout(None);
         patch
     }
 
@@ -279,11 +307,14 @@ impl Patch {
         }
     }
 
-    fn layout(&mut self) {
+    fn layout(&mut self, cancel: Option<&rocket_git::CancellationToken>) {
         // Compute once on the read worker, rather than scan the whole file every frame.
         self.assign_ids();
         for file in &mut self.files {
-            crate::diff_tools::prepare(file);
+            crate::syntax::prepare_for_read(file, cancel);
+            if cancel.is_some_and(|token| token.is_cancelled()) {
+                return;
+            }
             file.visible = file
                 .lines
                 .iter()

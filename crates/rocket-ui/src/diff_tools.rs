@@ -12,9 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 mod row_cache;
-pub(crate) fn prepare(file: &mut FilePatch) {
-    crate::syntax::prepare(file);
-}
 #[derive(Clone, Debug)]
 pub struct Hit {
     pub line: usize,

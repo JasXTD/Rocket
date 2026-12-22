@@ -171,7 +171,7 @@ impl Rocket {
         match intent {
             TreeIntent::OpenSelected => {
                 tab.view = View::Tree;
-                tab.diff = None;
+                tab.cancel_diff();
                 tab.tree.revision = tab
                     .selected_commit
                     .as_ref()
@@ -231,7 +231,7 @@ impl Rocket {
             TreeIntent::ShowResults => tab.tree.search.show_file = false,
             TreeIntent::FocusSearch => {
                 tab.view = View::Tree;
-                tab.diff = None;
+                tab.cancel_diff();
                 if tab.tree.listing.is_none() && !tab.tree.running() {
                     tab.tree.revision = "HEAD".into();
                     tab.tree.load(backend, repo, Vec::new());
@@ -241,7 +241,7 @@ impl Rocket {
             }
             TreeIntent::SearchAt(commit) => {
                 tab.view = View::Tree;
-                tab.diff = None;
+                tab.cancel_diff();
                 tab.tree.revision = commit.to_string();
                 tab.tree.load(backend, repo, Vec::new());
                 tab.tree.search.scope = crate::code_search::Scope::Revision;

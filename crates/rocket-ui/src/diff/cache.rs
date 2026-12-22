@@ -1,5 +1,6 @@
-//! Bounded memoization of display parsing, never Git state or write authority.
+//! One bounded cache for parsed bytes and read-only history displays.
 use super::{FilePatch, Patch};
+use rocket_git::ObjectId;
 use std::{collections::VecDeque, sync::Mutex};
 
 const MAX_ENTRIES: usize = 8;
@@ -14,52 +15,100 @@ struct Entries {
     bytes: usize,
 }
 
+/// Tab IDs are unique for the life of the app. Every new snapshot advances
+/// the refresh count, including a manual refresh of an unchanged HEAD.
+#[derive(PartialEq)]
+pub(crate) struct CommitKey {
+    pub tab: u64,
+    pub refresh: u64,
+    pub commit: ObjectId,
+}
+
+#[derive(PartialEq)]
+enum Source {
+    Bytes(Vec<u8>),
+    Commit(CommitKey),
+}
+
 struct Entry {
-    source: Vec<u8>,
+    source: Source,
     files: Vec<FilePatch>,
     limited: bool,
     bytes: usize,
 }
 
 impl Cache {
-    pub fn parse(&self, source: &[u8]) -> Patch {
-        // Only exact bytes hit. Metadata, images, submodules and sealed reviews
-        // are attached by the caller from this request's fresh repository reads.
-        if let Some(patch) = self.lookup(source) {
-            return patch;
-        }
-        // Parsing does not hold the shared lock: other tabs can read concurrently.
-        let patch = Patch::parse(source);
-        let bytes = source.len() + display_bytes(&patch.files);
-        if bytes <= MAX_BYTES
-            && let Ok(mut entries) = self.0.lock()
-        {
-            // Two simultaneous misses can compute the same display data.
-            if !entries.items.iter().any(|entry| entry.source == source) {
-                while entries.items.len() >= MAX_ENTRIES || entries.bytes + bytes > MAX_BYTES {
-                    if let Some(entry) = entries.items.pop_front() {
-                        entries.bytes -= entry.bytes;
-                    }
-                }
-                entries.bytes += bytes;
-                entries.items.push_back(Entry {
-                    source: source.to_vec(),
-                    files: patch.files.clone(),
-                    limited: patch.limited,
-                    bytes,
-                });
-            }
-        }
-        patch
+    #[cfg(test)]
+    fn parse(&self, source: &[u8]) -> Patch {
+        self.parse_cancellable(source, &Default::default()).unwrap()
     }
 
-    fn lookup(&self, source: &[u8]) -> Option<Patch> {
+    pub fn parse_cancellable(
+        &self,
+        source: &[u8],
+        cancel: &rocket_git::CancellationToken,
+    ) -> rocket_git::Result<Patch> {
+        cancel.check()?;
+        // Only exact bytes hit. Metadata, images, submodules and sealed reviews
+        // are attached by the caller from this request's fresh repository reads.
+        if let Some(patch) = self.lookup(|s| matches!(s, Source::Bytes(bytes) if bytes == source)) {
+            return Ok(patch);
+        }
+        // Parsing does not hold the shared lock: other tabs can read concurrently.
+        let patch = Patch::parse_cancellable(source, cancel)?;
+        let bytes = source.len() + display_bytes(&patch.files);
+        if bytes <= MAX_BYTES {
+            self.insert(Source::Bytes(source.to_vec()), &patch, bytes);
+        }
+        Ok(patch)
+    }
+
+    pub fn commit(&self, key: &CommitKey) -> Option<Patch> {
+        let mut patch = self.lookup(|s| matches!(s, Source::Commit(k) if k == key))?;
+        patch.command_commit = Some(key.commit.clone());
+        Some(patch)
+    }
+
+    pub fn remember_commit(&self, key: CommitKey, patch: &Patch) {
+        // Images and gitlinks may need fresh local data or a download. Never
+        // reuse a partial result, a sealed change review or its write authority.
+        if patch.limited || patch.review.is_some() || patch.notice.is_some()
+            || patch.command_commit.as_ref() != Some(&key.commit)
+            || patch.files.iter().any(|f| f.image.is_some() || f.submodule.is_some())
+        {
+            return;
+        }
+        let bytes = key.commit.as_str().len() + display_bytes(&patch.files);
+        if bytes <= MAX_BYTES {
+            self.insert(Source::Commit(key), patch, bytes);
+        }
+    }
+
+    fn insert(&self, source: Source, patch: &Patch, bytes: usize) {
+        let Ok(mut entries) = self.0.lock() else { return };
+        if entries.items.iter().any(|entry| entry.source == source) {
+            return;
+        }
+        while entries.items.len() >= MAX_ENTRIES || entries.bytes + bytes > MAX_BYTES {
+            let Some(entry) = entries.items.pop_front() else { return };
+            entries.bytes -= entry.bytes;
+        }
+        entries.bytes += bytes;
+        entries.items.push_back(Entry {
+            source,
+            files: patch.files.clone(),
+            limited: patch.limited,
+            bytes,
+        });
+    }
+
+    fn lookup(&self, matches: impl Fn(&Source) -> bool) -> Option<Patch> {
         // Cache failures only disable reuse; the authoritative read still runs.
         let mut entries = self.0.lock().ok()?;
         let index = entries
             .items
             .iter()
-            .position(|entry| entry.source == source)?;
+            .position(|entry| matches(&entry.source))?;
         let entry = entries.items.remove(index)?;
         let mut patch = Patch {
             files: entry.files.clone(),
@@ -80,6 +129,7 @@ fn display_bytes(files: &[FilePatch]) -> usize {
             .iter()
             .map(|file| {
                 file.label.capacity()
+                    + file.command_path.as_ref().map_or(0, |p| p.as_bytes().len())
                     + file.lines.capacity() * std::mem::size_of::<super::Line>()
                     + file
                         .lines
@@ -92,6 +142,8 @@ fn display_bytes(files: &[FilePatch]) -> usize {
                         .sum::<usize>()
                     + file.visible.capacity() * std::mem::size_of::<usize>()
                     + file.split.capacity() * std::mem::size_of::<(Option<usize>, Option<usize>)>()
+                    // Each overview uses at most one byte per row.
+                    + file.overview.iter().map(|o| o.rows).sum::<usize>()
             })
             .sum::<usize>()
 }
@@ -129,6 +181,33 @@ mod tests {
                 .iter()
                 .any(|line| line.text == "+changed")
         );
+    }
+
+    #[test]
+    fn commit_entries_are_isolated_from_other_tabs_refreshes_and_byte_reads() {
+        let cache = Cache::default();
+        let bytes = source("hello");
+        let commit = ObjectId::parse(&"a".repeat(40)).unwrap();
+        let key = |tab, refresh| CommitKey { tab, refresh, commit: commit.clone() };
+        let mut first = Patch::parse(&bytes);
+        first.command_commit = Some(commit.clone());
+        first.files[0].command_path = Some(rocket_git::RepoPath::new("a.rs").unwrap());
+        first.limited = true;
+        cache.remember_commit(key(1, 2), &first);
+        assert!(cache.commit(&key(1, 2)).is_none());
+        first.limited = false;
+        cache.remember_commit(key(1, 2), &first);
+        assert!(cache.commit(&key(2, 2)).is_none());
+        assert!(cache.commit(&key(1, 3)).is_none());
+        let hit = cache.commit(&key(1, 2)).unwrap();
+        assert_eq!(hit.command_commit, first.command_commit);
+        assert_eq!(hit.files[0].command_path, first.files[0].command_path);
+        assert_ne!(hit.files[0].id, first.files[0].id);
+        let unbound = cache.parse(&bytes);
+        assert!(unbound.command_commit.is_none() && unbound.files[0].command_path.is_none());
+        let cancel = rocket_git::CancellationToken::new();
+        cancel.cancel();
+        assert!(matches!(cache.parse_cancellable(&bytes, &cancel), Err(rocket_git::Error::Cancelled)));
     }
 
     #[test]
