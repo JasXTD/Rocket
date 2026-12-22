@@ -52,11 +52,14 @@ guide.
 > Pick your package on the [download page](https://jasxtd.github.io/Rocket/get.html), or
 > [build from source](#build-and-run).
 
-**New in 0.92.12** — Filter recent repositories on the redesigned Welcome screen,
-run GitHub workflows and publish releases with verified uploads. Rocket checks
-local Git filters in repositories and nested submodules before showing changes.
-All eleven interface languages are now supported.
-[Release notes](docs/releases/0.92.12.md)
+**New in 0.92.13** — Reopen recent commit diffs without waiting for Git again.
+If a diff stalls, Rocket offers **Retry** after 15 seconds. You can also click
+**Stop** at any time during the read.
+
+This update protects unselected files during staging, rechecks **Commit & Push**
+before sending changes, and refreshes tabs after interrupted fetches. It also
+fixes Windows cloning, terminal redraws and GitHub release drafts.
+[See all changes in 0.92.13](docs/releases/0.92.13.md)
 
 ## Features
 
@@ -64,6 +67,7 @@ All eleven interface languages are now supported.
 
 - Stage files, hunks or single lines; drag between Staged and Unstaged.
 - Unified or side-by-side diffs with syntax and word highlights, search and an overview strip.
+- Revisit recent text diffs in the same tab. Press **F5** to refresh the repository and read the selected diff again.
 - Image compare with overlay, swipe and pixel differences.
 - **Compare** branches, tags, commits, the staging area or the working tree.
 - **Commit & Push**, commit-message spell check, and a **Summary** page with the next step.

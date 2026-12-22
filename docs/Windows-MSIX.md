@@ -60,7 +60,7 @@ product display name `GitRocket`. These public identity strings are not signing 
 
 ```powershell
 .\tools\Package-MSIX.ps1 `
-  -Archive '.\work\msix-portable\Rocket-0.92.12-windows-x64.zip' `
+  -Archive '.\work\msix-portable\Rocket-0.92.13-windows-x64.zip' `
   -ArchiveSha256 '<reviewed ZIP SHA-256>' `
   -MakeAppx '<Windows SDK>\x64\makeappx.exe' `
   -CompareLocalSshKeys
@@ -74,8 +74,8 @@ Use a build including the 0.92.9 Store profile changes. To prepare a local candi
 
 The packager derives the Store version from the reviewed portable ZIP. It adds
 one to the Rocket major version, preserves minor and patch, and appends the
-Store-reserved zero. Rocket 0.92.12 produces MSIX 1.92.12.0, which upgrades
-1.92.11.0 under the same identity and publisher. An explicit `-PackageVersion`
+Store-reserved zero. Rocket 0.92.13 produces MSIX 1.92.13.0, which upgrades
+1.92.12.0 under the same identity and publisher. An explicit `-PackageVersion`
 must match. A disposable `-CompatibilityTest` identity can override it to
 exercise Windows package upgrades with the same Rocket build.
 

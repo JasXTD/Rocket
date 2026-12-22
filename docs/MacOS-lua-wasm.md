@@ -14,8 +14,8 @@ remain separate from this development-runner result.
 
 ## Recommendation
 
-The macOS worker uses **Wasmtime 50.0.4 with the Pulley interpreter** inside App
-Sandbox, following the December 7 dependency security update. The November 25
+The macOS worker uses **Wasmtime 50.0.5 with the Pulley interpreter** inside App
+Sandbox, following the December 22 dependency security update. The November 25
 qualification used 50.0.2: the rebuilt guest passed the VM and worker lifecycle
 tests on Linux, and all 14 Lua responses matched the native reference. The
 November 9 Apple Silicon qualification below used version 50.0.1.

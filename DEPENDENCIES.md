@@ -1,5 +1,19 @@
 # Dependency review
 
+## macOS Lua security patches — 2026-12-22
+
+The macOS Lua helper pins [Wasmtime and Pulley 50.0.5](https://github.com/bytecodealliance/wasmtime/releases/tag/v50.0.5)
+and Cranelift 0.137.5 to address [RUSTSEC-2026-0691](https://rustsec.org/advisories/RUSTSEC-2026-0691.html),
+[RUSTSEC-2026-0692](https://rustsec.org/advisories/RUSTSEC-2026-0692.html) and
+[RUSTSEC-2026-0693](https://rustsec.org/advisories/RUSTSEC-2026-0693.html).
+Only the separate macOS lockfile changes dependencies. The fixed guest,
+interpreter settings and Windows and Linux workers are unchanged.
+
+The 25 updated crates came from Bytecode Alliance release commit
+`94edd127436184ea11bcbb0173830481ef2b9813`. The registry package list still
+contains 125 entries. The downloaded archives matched the approved crates.io
+SHA-256 values before and after a [Microsoft Defender scan](https://github.com/JasXTD/Rocket/actions/runs/51091263564).
+
 ## Yanked versions — 2026-12-15
 
 The workspace, macOS Lua prototype and vendored epaint locks now use the

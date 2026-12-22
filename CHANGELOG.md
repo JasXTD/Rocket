@@ -12,11 +12,22 @@ keep detailed test evidence in `VALIDATION.md`.
 
 ## Unreleased
 
+## 0.92.13 — Faster commit diffs and safer staging
+
+- History reads the patch and file identities together, ignores duplicate
+  selections and reuses eligible text diffs until refresh. Stop cancels work
+  during loading and highlighting. Retry appears after a 15-second timeout.
+  A late result cannot replace a newer selection.
 - Staging an edit to a renamed file leaves a new file at the old name alone.
   Staging a deletion also leaves unselected files in a replacement directory alone.
   Changes refuses to stage or unstage a file if doing so would alter an
   unselected parent or child in the index.
-- Commit & Push keeps the commit local if a hook changes the reviewed message.
+- Dragging a staged deletion to Unstaged works when an untracked replacement
+  has the same name. Unselected intent-to-add entries are protected too.
+- Commit & Push detects changes to the set of files under review, including
+  empty files. It keeps the commit local if a hook rewrites the reviewed message.
+- A failed branch switch preserves a new branch that another writer advanced
+  or a worktree checked out. Windows clones use shorter temporary paths.
 - Unsent release notes stay in their tab across account and remote changes.
   After reconnecting, generating notes again replaces untouched suggestions
   and preserves manual edits.
@@ -25,9 +36,20 @@ keep detailed test evidence in `VALIDATION.md`.
 - Insights counts commits correctly when a filename starts with a control
   character or the treemap cutoff is near the Unix epoch.
 - Resizing the terminal preserves edits in the space before a wrapped wide
-  character.
-- Agent sessions can send longer reviewed messages in one paste. The sidebar
-  keeps scrolling rows clear of the labels button in short windows.
+  character. Exiting a full-screen program restores the shell and scrollback.
+  Combined terminal mode changes now apply each setting.
+- Agent sessions can send longer reviewed messages in one paste. Windows
+  session events can arrive in pieces. The sidebar keeps scrolling rows clear
+  of the labels button in short windows.
+- Removal lists include offline connections with saved settings. Checks and
+  Insights reject malformed dates and offsets consistently.
+- The macOS Lua helper uses Wasmtime and Pulley 50.0.5 and Cranelift 0.137.5
+  for three upstream security fixes. See the [dependency review](DEPENDENCIES.md).
+- Corrected documentation links, expanded portable package checks and made
+  parallel UI tests more reliable. Removed unused helpers and resolved
+  compiler and Clippy warnings.
+
+[Full release notes](docs/releases/0.92.13.md)
 
 ## 0.92.12 — Safer repository checks and GitHub releases
 
